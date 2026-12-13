@@ -26,6 +26,15 @@ jobs:
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: ${{ runner.os }}-cargo-
 
+      # Core must stay free of UI and SQL; fail if gpui or diesel enter its tree.
+      - name: Guard core boundary
+        run: |
+          tree=$(cargo tree -p paperplane-core --prefix none)
+          if echo "$tree" | grep -E '^(gpui|diesel)'; then
+            echo "paperplane-core must not depend on gpui or diesel" >&2
+            exit 1
+          fi
+
       - name: Format
         run: cargo fmt --all --check
 
