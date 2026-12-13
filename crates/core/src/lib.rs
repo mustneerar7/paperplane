@@ -11,5 +11,9 @@ mod ports;
 mod runtime;
 mod services;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
+
 pub use error::{AuthError, CoreError, CoreResult};
 pub use model::{SettingKey, Timestamp};
+pub use ports::SettingsRepository;

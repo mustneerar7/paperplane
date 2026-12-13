@@ -12,5 +12,9 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
+[features]
+# In-memory fakes of the ports, for tests in core and other crates.
+test-support = []
+
 [lints]
 workspace = true
