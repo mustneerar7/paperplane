@@ -5,6 +5,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
 mod error;
+mod migrations;
 mod models;
 mod pool;
 mod repo;
@@ -15,6 +16,7 @@ use std::path::Path;
 
 use paperplane_core::CoreResult;
 
+use crate::error::DbError;
 use crate::pool::DbPool;
 
 #[derive(Clone)]
@@ -25,15 +27,15 @@ pub struct Database {
 
 impl Database {
     pub fn open(path: &Path) -> CoreResult<Self> {
-        Ok(Self {
-            pool: pool::open_file(path)?,
-        })
+        let pool = pool::open_file(path)?;
+        migrations::run(&mut *pool.get().map_err(DbError::from)?, Some(path))?;
+        Ok(Self { pool })
     }
 
     pub fn open_in_memory() -> CoreResult<Self> {
-        Ok(Self {
-            pool: pool::open_in_memory()?,
-        })
+        let pool = pool::open_in_memory()?;
+        migrations::run(&mut *pool.get().map_err(DbError::from)?, None)?;
+        Ok(Self { pool })
     }
 }
 

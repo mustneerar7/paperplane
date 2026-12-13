@@ -3,6 +3,8 @@
 
 [print_schema]
 file = "src/schema.rs"
+# Map `INTEGER PRIMARY KEY` rowid columns, and keys that reference them, to i64 like AccountId.
+sqlite_integer_primary_key_is_bigint = true
 
 [migrations_directory]
 dir = "migrations"

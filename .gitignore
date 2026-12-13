@@ -13,3 +13,6 @@ google-client.toml
 
 # macOS.
 .DS_Store
+
+# Diesel CLI lock file.
+.diesel_lock

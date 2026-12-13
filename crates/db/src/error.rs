@@ -17,6 +17,22 @@ pub(crate) enum DbError {
 
     #[error("query failed: {0}")]
     Query(#[from] diesel::result::Error),
+
+    #[error("database migration failed: {0}")]
+    Migration(String),
+
+    #[error(
+        "this database was created by a newer version of Paperplane; \
+         update Paperplane to open it (unknown migrations: {})",
+        .0.join(", ")
+    )]
+    NewerSchema(Vec<String>),
+}
+
+impl DbError {
+    pub(crate) fn migration(e: Box<dyn std::error::Error + Send + Sync>) -> Self {
+        Self::Migration(e.to_string())
+    }
 }
 
 impl From<DbError> for CoreError {
