@@ -11,4 +11,4 @@ mod ports;
 mod runtime;
 mod services;
 
-// Public re-exports go here as later steps add the types other crates need.
+pub use error::{AuthError, CoreError, CoreResult};

@@ -1,1 +1,73 @@
 //! The core error type returned by every public function.
+//!
+//! Adapters turn their own errors into [`CoreError`] at the boundary, carrying details as
+//! strings so core never depends on diesel, reqwest or keyring. Whoever creates an error
+//! logs the full detail with `tracing` at that point.
+
+use thiserror::Error;
+
+pub type CoreResult<T> = Result<T, CoreError>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum CoreError {
+    #[error("storage error: {0}")]
+    Storage(String),
+
+    #[error("secret store error: {0}")]
+    Secrets(String),
+
+    #[error("authentication error: {0}")]
+    Auth(#[from] AuthError),
+
+    #[error("network error: {0}")]
+    Network(String),
+
+    #[error("not found: {0}")]
+    NotFound(&'static str),
+
+    #[error("cancelled")]
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+pub enum AuthError {
+    #[error("sign-in was denied")]
+    Denied,
+
+    #[error("OAuth state mismatch")]
+    StateMismatch,
+
+    #[error("no refresh token returned")]
+    NoRefreshToken,
+
+    #[error("required scope not granted")]
+    MissingScope,
+
+    #[error("sign-in expired")]
+    Expired,
+}
+
+impl CoreError {
+    pub fn user_message(&self) -> &'static str {
+        match self {
+            Self::Storage(_) => "Paperplane could not read or save its local data.",
+            Self::Secrets(_) => "Paperplane could not access the Keychain.",
+            Self::Auth(e) => e.user_message(),
+            Self::Network(_) => "Paperplane could not reach the server.",
+            Self::NotFound(_) => "The item you asked for no longer exists.",
+            Self::Cancelled => "The operation was cancelled.",
+        }
+    }
+}
+
+impl AuthError {
+    pub fn user_message(&self) -> &'static str {
+        match self {
+            Self::Denied => "Sign-in was cancelled.",
+            Self::StateMismatch => "Sign-in could not be verified, so please try again.",
+            Self::NoRefreshToken => "Sign-in did not complete, so please try again.",
+            Self::MissingScope => "Paperplane needs permission to read your mail.",
+            Self::Expired => "Your sign-in has expired, so please sign in again.",
+        }
+    }
+}
