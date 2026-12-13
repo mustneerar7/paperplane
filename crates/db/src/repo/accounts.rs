@@ -162,3 +162,139 @@ fn status_from_str(value: &str) -> Result<AccountStatus, DbError> {
         _ => Err(DbError::unknown_value("accounts.status", value)),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use diesel::connection::SimpleConnection;
+    use paperplane_core::{AccountId, AccountStatus, CoreError, NewAccount, ProviderKind};
+
+    use crate::Database;
+
+    fn new_account(email: &str, name: &str, scopes: &[&str]) -> NewAccount {
+        NewAccount {
+            provider: ProviderKind::Gmail,
+            email: email.to_owned(),
+            display_name: Some(name.to_owned()),
+            scopes: scopes.iter().map(|s| (*s).to_owned()).collect(),
+            status: AccountStatus::Active,
+        }
+    }
+
+    #[test]
+    fn insert_returns_the_stored_account() {
+        let db = Database::open_in_memory().unwrap();
+        let account = db
+            .accounts()
+            .insert(&new_account(
+                "a@example.com",
+                "Ann",
+                &["gmail.readonly", "openid"],
+            ))
+            .unwrap();
+        assert_eq!(account.email, "a@example.com");
+        assert_eq!(account.scopes, ["gmail.readonly", "openid"]);
+        assert_eq!(db.accounts().get(account.id), Ok(Some(account)));
+    }
+
+    // Also the spec's "upsert with RETURNING works on the bundled SQLite" check.
+    #[test]
+    fn signing_in_again_updates_the_same_row() {
+        let db = Database::open_in_memory().unwrap();
+        let accounts = db.accounts();
+        let first = accounts
+            .insert(&new_account("a@example.com", "Ann", &["one"]))
+            .unwrap();
+        accounts
+            .update_status(first.id, AccountStatus::NeedsReauth)
+            .unwrap();
+
+        let again = accounts
+            .insert(&new_account("a@example.com", "Ann B", &["one", "two"]))
+            .unwrap();
+        assert_eq!(again.id, first.id);
+        assert_eq!(again.created_at, first.created_at);
+        assert_eq!(again.display_name.as_deref(), Some("Ann B"));
+        assert_eq!(again.scopes, ["one", "two"]);
+        assert_eq!(again.status, AccountStatus::Active);
+        assert_eq!(accounts.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn list_is_oldest_first() {
+        let db = Database::open_in_memory().unwrap();
+        let accounts = db.accounts();
+        for email in ["a@example.com", "b@example.com", "c@example.com"] {
+            accounts.insert(&new_account(email, "x", &[])).unwrap();
+        }
+        let emails: Vec<_> = accounts
+            .list()
+            .unwrap()
+            .into_iter()
+            .map(|a| a.email)
+            .collect();
+        assert_eq!(emails, ["a@example.com", "b@example.com", "c@example.com"]);
+    }
+
+    #[test]
+    fn missing_ids() {
+        let db = Database::open_in_memory().unwrap();
+        let accounts = db.accounts();
+        let missing = AccountId::new(999);
+        assert_eq!(accounts.get(missing), Ok(None));
+        assert_eq!(
+            accounts.update_status(missing, AccountStatus::Disabled),
+            Err(CoreError::NotFound("account"))
+        );
+        assert_eq!(accounts.delete(missing), Ok(()));
+    }
+
+    #[test]
+    fn delete_removes_the_account() {
+        let db = Database::open_in_memory().unwrap();
+        let accounts = db.accounts();
+        let account = accounts
+            .insert(&new_account("a@example.com", "Ann", &[]))
+            .unwrap();
+        accounts.delete(account.id).unwrap();
+        assert_eq!(accounts.get(account.id), Ok(None));
+    }
+
+    #[test]
+    fn every_status_round_trips() {
+        let db = Database::open_in_memory().unwrap();
+        let accounts = db.accounts();
+        let account = accounts
+            .insert(&new_account("a@example.com", "Ann", &[]))
+            .unwrap();
+        for status in [
+            AccountStatus::NeedsReauth,
+            AccountStatus::Disabled,
+            AccountStatus::Active,
+        ] {
+            accounts.update_status(account.id, status).unwrap();
+            assert_eq!(
+                accounts.get(account.id).unwrap().map(|a| a.status),
+                Some(status)
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_stored_status_is_an_error_not_a_default() {
+        let db = Database::open_in_memory().unwrap();
+        let account = db
+            .accounts()
+            .insert(&new_account("a@example.com", "Ann", &[]))
+            .unwrap();
+        db.pool
+            .get()
+            .unwrap()
+            .batch_execute("UPDATE accounts SET status = 'banana';")
+            .unwrap();
+        let err = db.accounts().get(account.id).unwrap_err();
+        assert!(
+            matches!(err, CoreError::Storage(ref m) if m.contains("banana")),
+            "{err:?}"
+        );
+    }
+}

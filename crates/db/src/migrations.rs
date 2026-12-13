@@ -80,3 +80,100 @@ fn backup_path(db_file: &Path) -> PathBuf {
     name.push(".bak");
     db_file.with_file_name(name)
 }
+
+#[cfg(test)]
+mod tests {
+    use diesel::connection::SimpleConnection;
+
+    use super::*;
+    use crate::Database;
+    use crate::test_util::{query_int, schema_snapshot, temp_db_path};
+
+    fn migration_count() -> i64 {
+        let all = MigrationSource::<Sqlite>::migrations(&MIGRATIONS).unwrap();
+        i64::try_from(all.len()).unwrap()
+    }
+
+    #[test]
+    fn migrations_apply_cleanly_to_an_empty_database() {
+        let db = Database::open_in_memory().unwrap();
+        let mut conn = db.pool.get().unwrap();
+        assert!(conn.pending_migrations(MIGRATIONS).unwrap().is_empty());
+        let tables = schema_snapshot(&mut conn).join("\n");
+        assert!(tables.contains("table settings"));
+        assert!(tables.contains("table accounts"));
+    }
+
+    #[test]
+    fn opening_twice_runs_migrations_once() {
+        let (_dir, path) = temp_db_path();
+        drop(Database::open(&path).unwrap());
+        let db = Database::open(&path).unwrap();
+        let applied = query_int(
+            &mut db.pool.get().unwrap(),
+            "SELECT count(*) AS v FROM __diesel_schema_migrations",
+        );
+        assert_eq!(applied, migration_count());
+        // Nothing was pending on the second open, so nothing was backed up.
+        assert!(!backup_path(&path).exists());
+    }
+
+    #[test]
+    fn down_then_up_ends_at_the_same_schema() {
+        let db = Database::open_in_memory().unwrap();
+        let mut conn = db.pool.get().unwrap();
+        let before = schema_snapshot(&mut conn);
+        conn.revert_all_migrations(MIGRATIONS).unwrap();
+        assert!(
+            schema_snapshot(&mut conn).is_empty(),
+            "down.sql left tables behind"
+        );
+        conn.run_pending_migrations(MIGRATIONS).unwrap();
+        assert_eq!(schema_snapshot(&mut conn), before);
+    }
+
+    #[test]
+    fn database_from_a_newer_version_is_refused() {
+        let (_dir, path) = temp_db_path();
+        let db = Database::open(&path).unwrap();
+        db.pool
+            .get()
+            .unwrap()
+            .batch_execute(
+                "INSERT INTO __diesel_schema_migrations (version) VALUES ('29991231235959');",
+            )
+            .unwrap();
+        drop(db);
+        let err = Database::open(&path).unwrap_err().to_string();
+        assert!(err.contains("newer version of Paperplane"), "{err}");
+    }
+
+    #[test]
+    fn backup_is_a_complete_copy() {
+        let (_dir, path) = temp_db_path();
+        let db = Database::open(&path).unwrap();
+        let mut conn = db.pool.get().unwrap();
+        // Still in the WAL file, not yet checkpointed into the main file.
+        conn.batch_execute("INSERT INTO settings VALUES ('counter', '42', 0);")
+            .unwrap();
+        back_up(&mut conn, &path).unwrap();
+        let mut copy = SqliteConnection::establish(backup_path(&path).to_str().unwrap()).unwrap();
+        assert_eq!(
+            query_int(
+                &mut copy,
+                "SELECT CAST(value AS INTEGER) AS v FROM settings"
+            ),
+            42
+        );
+        // A second backup replaces the first instead of failing.
+        back_up(&mut conn, &path).unwrap();
+    }
+
+    #[test]
+    fn backup_name_appends_bak() {
+        assert_eq!(
+            backup_path(Path::new("/data/paperplane.db")),
+            Path::new("/data/paperplane.db.bak")
+        );
+    }
+}

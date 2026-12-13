@@ -10,6 +10,8 @@ mod models;
 mod pool;
 mod repo;
 mod schema;
+#[cfg(test)]
+mod test_util;
 
 use std::fmt;
 use std::path::Path;
@@ -51,5 +53,32 @@ impl Database {
 impl fmt::Debug for Database {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Database").finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use diesel::connection::SimpleConnection;
+
+    use super::*;
+    use crate::test_util::query_int;
+
+    // Mail search in M2 relies on FTS5 being compiled into the bundled SQLite.
+    #[test]
+    fn fts5_is_available() {
+        let db = Database::open_in_memory().unwrap();
+        let mut conn = db.pool.get().unwrap();
+        conn.batch_execute(
+            "CREATE VIRTUAL TABLE search USING fts5(body);
+             INSERT INTO search (body) VALUES ('hello paperplane'), ('other mail');",
+        )
+        .unwrap();
+        assert_eq!(
+            query_int(
+                &mut conn,
+                "SELECT count(*) AS v FROM search WHERE search MATCH 'paperplane'"
+            ),
+            1
+        );
     }
 }

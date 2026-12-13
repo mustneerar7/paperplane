@@ -76,3 +76,68 @@ struct JournalMode {
     #[diesel(sql_type = Text)]
     journal_mode: String,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::{query_int, query_text, temp_db_path};
+
+    #[test]
+    fn file_database_creates_missing_folders() {
+        let (dir, _) = temp_db_path();
+        let path = dir
+            .path()
+            .join("nested")
+            .join("folder")
+            .join("paperplane.db");
+        open_file(&path).unwrap();
+        assert!(path.exists());
+    }
+
+    #[test]
+    fn journal_mode_is_wal() {
+        let (_dir, path) = temp_db_path();
+        let pool = open_file(&path).unwrap();
+        let mode = query_text(
+            &mut pool.get().unwrap(),
+            "SELECT journal_mode AS v FROM pragma_journal_mode",
+        );
+        assert_eq!(mode, "wal");
+    }
+
+    #[test]
+    fn every_pooled_connection_has_the_pragmas() {
+        let (_dir, path) = temp_db_path();
+        let pool = open_file(&path).unwrap();
+        // Hold them all at once so each is a distinct connection.
+        let mut conns: Vec<_> = (0..FILE_POOL_SIZE).map(|_| pool.get().unwrap()).collect();
+        for conn in &mut conns {
+            assert_eq!(
+                query_int(conn, "SELECT foreign_keys AS v FROM pragma_foreign_keys"),
+                1
+            );
+            assert_eq!(
+                query_int(conn, "SELECT timeout AS v FROM pragma_busy_timeout"),
+                5000
+            );
+            // 1 is NORMAL.
+            assert_eq!(
+                query_int(conn, "SELECT synchronous AS v FROM pragma_synchronous"),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn in_memory_database_keeps_data_between_checkouts() {
+        let pool = open_in_memory().unwrap();
+        pool.get()
+            .unwrap()
+            .batch_execute("CREATE TABLE t (x INTEGER); INSERT INTO t VALUES (7);")
+            .unwrap();
+        assert_eq!(
+            query_int(&mut pool.get().unwrap(), "SELECT x AS v FROM t"),
+            7
+        );
+    }
+}
