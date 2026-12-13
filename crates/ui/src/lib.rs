@@ -9,4 +9,13 @@ mod store;
 mod theme;
 mod views;
 
+use gpui::App;
+
+use crate::theme::Theme;
+
+// Grows a `core` parameter when the store arrives in step 03.
+pub fn init(cx: &mut App) {
+    cx.set_global(Theme::light());
+}
+
 pub fn run() {}
