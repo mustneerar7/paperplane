@@ -71,3 +71,89 @@ fn apply(
     bus.emit(CoreEvent::CounterChanged(new));
     Ok(new)
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use futures::FutureExt;
+    use futures::executor::block_on;
+    use futures::future::join_all;
+
+    use crate::test_support::InMemorySettings;
+    use crate::{Core, CoreBuilder, CoreRuntime};
+
+    use super::*;
+
+    fn core() -> (Core, Arc<InMemorySettings>) {
+        let settings = Arc::new(InMemorySettings::new());
+        let core = CoreBuilder::new(CoreRuntime::new().unwrap())
+            .settings(settings.clone())
+            .build()
+            .unwrap();
+        (core, settings)
+    }
+
+    #[test]
+    fn starts_at_zero_with_empty_settings() {
+        let (core, _) = core();
+        assert_eq!(block_on(core.counter().get()), Ok(0));
+    }
+
+    #[test]
+    fn increment_then_decrement_gives_back_start() {
+        let (core, settings) = core();
+        settings.set(SettingKey::Counter, "5").unwrap();
+        assert_eq!(block_on(core.counter().increment()), Ok(6));
+        assert_eq!(block_on(core.counter().decrement()), Ok(5));
+        assert_eq!(settings.get(SettingKey::Counter), Ok(Some("5".to_owned())));
+    }
+
+    #[test]
+    fn concurrent_increments_lose_no_updates() {
+        let (core, _) = core();
+        let tasks: Vec<_> = (0..100).map(|_| core.counter().increment()).collect();
+        for result in block_on(join_all(tasks)) {
+            assert!(result.is_ok());
+        }
+        assert_eq!(block_on(core.counter().get()), Ok(100));
+    }
+
+    #[test]
+    fn every_change_emits_exactly_one_event_with_new_value() {
+        let (core, _) = core();
+        let mut events = core.events();
+        let values = [
+            block_on(core.counter().increment()),
+            block_on(core.counter().increment()),
+            block_on(core.counter().decrement()),
+        ];
+        assert_eq!(values, [Ok(1), Ok(2), Ok(1)]);
+        for expected in [1, 2, 1] {
+            assert_eq!(
+                block_on(events.recv()),
+                Ok(CoreEvent::CounterChanged(expected))
+            );
+        }
+        assert!(
+            events.recv().now_or_never().is_none(),
+            "unexpected extra event"
+        );
+    }
+
+    #[test]
+    fn reads_emit_no_events() {
+        let (core, _) = core();
+        let mut events = core.events();
+        assert_eq!(block_on(core.counter().get()), Ok(0));
+        assert!(events.recv().now_or_never().is_none());
+    }
+
+    #[test]
+    fn corrupt_stored_value_resets_to_zero() {
+        let (core, settings) = core();
+        settings.set(SettingKey::Counter, "not-a-number").unwrap();
+        assert_eq!(block_on(core.counter().get()), Ok(0));
+        assert_eq!(block_on(core.counter().increment()), Ok(1));
+    }
+}

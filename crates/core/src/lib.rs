@@ -118,3 +118,23 @@ pub enum CoreBuildError {
     #[error("core cannot start: the {0} port was not provided")]
     MissingPort(&'static str),
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::InMemorySettings;
+
+    #[test]
+    fn build_without_settings_port_fails() {
+        let result = CoreBuilder::new(CoreRuntime::new().unwrap()).build();
+        assert_eq!(result.err(), Some(CoreBuildError::MissingPort("settings")));
+    }
+
+    #[test]
+    fn build_with_settings_port_succeeds() {
+        let result = CoreBuilder::new(CoreRuntime::new().unwrap())
+            .settings(Arc::new(InMemorySettings::new()))
+            .build();
+        assert!(result.is_ok());
+    }
+}

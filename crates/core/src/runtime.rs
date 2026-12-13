@@ -100,3 +100,83 @@ impl<T> Future for CoreTask<T> {
             .map(|received| received.unwrap_or(Err(CoreError::Cancelled)))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::Instant;
+
+    use futures::executor::block_on;
+
+    use super::*;
+
+    // Tasks are awaited with `futures`' executor, not tokio, to prove executor neutrality.
+
+    #[test]
+    fn spawn_delivers_value() {
+        let rt = CoreRuntime::new().unwrap();
+        assert_eq!(block_on(rt.spawn(async { Ok(42) })), Ok(42));
+    }
+
+    #[test]
+    fn spawn_blocking_delivers_value_on_core_thread() {
+        let rt = CoreRuntime::new().unwrap();
+        let name =
+            block_on(rt.spawn_blocking(|| Ok(std::thread::current().name().map(str::to_owned))));
+        assert_eq!(name, Ok(Some("paperplane-core".to_owned())));
+    }
+
+    #[test]
+    fn task_error_passes_through() {
+        let rt = CoreRuntime::new().unwrap();
+        let result: CoreResult<()> = block_on(rt.spawn(async { Err(CoreError::NotFound("x")) }));
+        assert_eq!(result, Err(CoreError::NotFound("x")));
+    }
+
+    #[test]
+    fn dropped_task_yields_cancelled() {
+        let rt = CoreRuntime::new().unwrap();
+        let task = rt.spawn(std::future::pending::<CoreResult<()>>());
+        drop(rt);
+        assert_eq!(block_on(task), Err(CoreError::Cancelled));
+    }
+
+    #[test]
+    fn panicking_task_yields_cancelled() {
+        let rt = CoreRuntime::new().unwrap();
+        let task = rt.spawn_blocking::<_, ()>(|| panic!("expected test panic"));
+        assert_eq!(block_on(task), Err(CoreError::Cancelled));
+    }
+
+    #[test]
+    fn shutdown_finishes_within_timeout() {
+        let rt = CoreRuntime::new().unwrap();
+        let (started_tx, started_rx) = mpsc::channel();
+        let _stuck = rt.spawn_blocking(move || {
+            let _ = started_tx.send(());
+            std::thread::sleep(Duration::from_secs(30));
+            Ok(())
+        });
+        // Make sure the blocking task is running, so shutdown really has to wait for it.
+        started_rx.recv().unwrap();
+
+        let start = Instant::now();
+        drop(rt);
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < SHUTDOWN_TIMEOUT + Duration::from_secs(1),
+            "shutdown took {elapsed:?}"
+        );
+    }
+
+    #[test]
+    fn drop_inside_async_context_does_not_panic() {
+        let outer = CoreRuntime::new().unwrap();
+        let inner = CoreRuntime::new().unwrap();
+        let dropped = block_on(outer.spawn(async move {
+            drop(inner);
+            Ok(())
+        }));
+        assert_eq!(dropped, Ok(()));
+    }
+}

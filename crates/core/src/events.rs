@@ -73,3 +73,45 @@ pub enum EventRecvError {
     #[error("event bus closed")]
     Closed,
 }
+
+#[cfg(test)]
+mod tests {
+    use futures::executor::block_on;
+
+    use super::*;
+
+    #[test]
+    fn emit_without_subscribers_is_fine() {
+        EventBus::new().emit(CoreEvent::CounterChanged(1));
+    }
+
+    #[test]
+    fn two_subscribers_both_receive_one_emit() {
+        let bus = EventBus::new();
+        let (mut a, mut b) = (bus.subscribe(), bus.subscribe());
+        bus.emit(CoreEvent::CounterChanged(7));
+        assert_eq!(block_on(a.recv()), Ok(CoreEvent::CounterChanged(7)));
+        assert_eq!(block_on(b.recv()), Ok(CoreEvent::CounterChanged(7)));
+    }
+
+    #[test]
+    fn slow_subscriber_gets_lagged_then_continues() {
+        let bus = EventBus::new();
+        let mut slow = bus.subscribe();
+        let sent = CAPACITY as i64 + 44;
+        for i in 0..sent {
+            bus.emit(CoreEvent::CounterChanged(i));
+        }
+        assert_eq!(block_on(slow.recv()), Err(EventRecvError::Lagged(44)));
+        // After the lag it resumes with the oldest event still held.
+        assert_eq!(block_on(slow.recv()), Ok(CoreEvent::CounterChanged(44)));
+    }
+
+    #[test]
+    fn dropped_bus_closes_receivers() {
+        let bus = EventBus::new();
+        let mut rx = bus.subscribe();
+        drop(bus);
+        assert_eq!(block_on(rx.recv()), Err(EventRecvError::Closed));
+    }
+}
