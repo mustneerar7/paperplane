@@ -22,7 +22,8 @@ paperplane-ui = { path = "crates/ui" }
 # UI.
 gpui = "0.3.0"
 # runtime_shaders: builds without full Xcode (`xcrun metal` is missing); see decisions.md.
-gpui_platform = { version = "0.3.0", features = ["runtime_shaders"] }
+# font-kit: the macOS text backend; without it GPUI draws no text at all.
+gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit"] }
 
 # Async runtime, owned by core.
 tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "sync", "time", "macros"] }

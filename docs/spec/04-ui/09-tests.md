@@ -27,5 +27,8 @@
 
 ### 4. Bridge caveat
 - Core work runs on real tokio threads, outside GPUI's deterministic test executor.
-- Tests await completion through core's `CoreTask` before calling `run_until_parked`.
-- If that proves flaky, add a core test mode that runs tasks inline, and document it here.
+- Tests call `cx.executor().allow_parking()`, so the test executor may wait for wake-ups from core's threads.
+- Without it, GPUI's deterministic executor panics with "Your test is not deterministic".
+- Tests wait with `cx.condition(&entity, predicate)`, which re-checks on every notify and fails after 3 seconds.
+- `run_until_parked` alone is not enough: it does not wait for answers still on core's threads.
+- This has not been flaky, so core needs no inline test mode.

@@ -2,3 +2,5 @@
 
 mod counter;
 mod root;
+
+pub(crate) use root::RootView;

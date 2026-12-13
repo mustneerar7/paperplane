@@ -1,24 +1,26 @@
 //! A minimal colour palette, stored as a GPUI global.
-// Views read the theme from step 06.
-#![expect(dead_code, reason = "views read the theme from step 06")]
 
 use gpui::{App, Global, Hsla, rgb};
 
-/// Every colour the UI uses; views never hard-code one.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Theme {
     pub(crate) background: Hsla,
     pub(crate) surface: Hsla,
+    #[expect(dead_code, reason = "buttons stay unstyled on hover for now")]
     pub(crate) surface_hover: Hsla,
     pub(crate) text: Hsla,
     pub(crate) text_muted: Hsla,
+    #[expect(dead_code, reason = "nothing is accented yet")]
     pub(crate) accent: Hsla,
 }
 
 impl Global for Theme {}
 
 impl Theme {
-    // Accents are plain white on dark and black on light until a brand colour is chosen.
+    #[allow(
+        dead_code,
+        reason = "one theme is installed until it follows the system"
+    )]
     pub(crate) fn dark() -> Self {
         Self {
             background: rgb(0x16171a).into(),
@@ -30,6 +32,10 @@ impl Theme {
         }
     }
 
+    #[allow(
+        dead_code,
+        reason = "one theme is installed until it follows the system"
+    )]
     pub(crate) fn light() -> Self {
         Self {
             background: rgb(0xf7f7f8).into(),
