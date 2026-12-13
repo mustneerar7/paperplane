@@ -27,9 +27,20 @@ pub(crate) enum DbError {
         .0.join(", ")
     )]
     NewerSchema(Vec<String>),
+
+    // Never fall back to a default silently: a bad value means a bug or a damaged file.
+    #[error("unrecognised value {value:?} stored in {column}")]
+    UnknownValue { column: &'static str, value: String },
 }
 
 impl DbError {
+    pub(crate) fn unknown_value(column: &'static str, value: &str) -> Self {
+        Self::UnknownValue {
+            column,
+            value: value.to_owned(),
+        }
+    }
+
     pub(crate) fn migration(e: Box<dyn std::error::Error + Send + Sync>) -> Self {
         Self::Migration(e.to_string())
     }

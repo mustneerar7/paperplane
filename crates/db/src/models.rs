@@ -1,6 +1,4 @@
 //! Row structs that map tables to Rust, converted to core domain types in the repositories.
-// Settings models are used from step 05, account models from M1.
-#![expect(dead_code, reason = "repositories arrive in step 05 and M1")]
 
 use diesel::prelude::*;
 use diesel::sqlite::Sqlite;
@@ -9,6 +7,10 @@ use crate::schema::{accounts, settings};
 
 #[derive(Debug, Queryable, Selectable)]
 #[diesel(table_name = settings, check_for_backend(Sqlite))]
+#[expect(
+    dead_code,
+    reason = "settings reads select only `value`; kept for whole-row reads"
+)]
 pub(crate) struct SettingRow {
     pub(crate) key: String,
     pub(crate) value: String,
@@ -33,7 +35,6 @@ pub(crate) struct AccountRow {
     pub(crate) scopes: String,
     pub(crate) status: String,
     pub(crate) created_at: i64,
-    pub(crate) updated_at: i64,
 }
 
 #[derive(Debug, Insertable)]

@@ -13,15 +13,16 @@ mod schema;
 
 use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 
-use paperplane_core::CoreResult;
+use paperplane_core::{AccountRepository, CoreResult, SettingsRepository};
 
 use crate::error::DbError;
 use crate::pool::DbPool;
+use crate::repo::{DieselAccounts, DieselSettings};
 
 #[derive(Clone)]
 pub struct Database {
-    #[expect(dead_code, reason = "read by the repositories from step 05")]
     pool: DbPool,
 }
 
@@ -36,6 +37,14 @@ impl Database {
         let pool = pool::open_in_memory()?;
         migrations::run(&mut *pool.get().map_err(DbError::from)?, None)?;
         Ok(Self { pool })
+    }
+
+    pub fn settings(&self) -> Arc<dyn SettingsRepository> {
+        Arc::new(DieselSettings::new(self.pool.clone()))
+    }
+
+    pub fn accounts(&self) -> Arc<dyn AccountRepository> {
+        Arc::new(DieselAccounts::new(self.pool.clone()))
     }
 }
 
