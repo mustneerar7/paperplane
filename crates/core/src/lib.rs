@@ -11,6 +11,7 @@ mod error;
 mod events;
 mod model;
 mod ports;
+mod provider;
 mod runtime;
 mod services;
 
@@ -21,6 +22,7 @@ pub use error::{AuthError, CoreError, CoreResult};
 pub use events::{CoreEvent, EventBus, EventReceiver, EventRecvError};
 pub use model::{SettingKey, Timestamp};
 pub use ports::SettingsRepository;
+pub use provider::{AuthProvider, MailProvider};
 pub use runtime::{CoreRuntime, CoreTask};
 pub use services::CounterService;
 
