@@ -16,6 +16,9 @@ cargo run -p paperplane    # start the app
 cargo test --workspace     # run all tests
 ```
 
+The first build compiles GPUI and takes a while: `cargo build -p paperplane-ui` took
+about 1.5 minutes (257 crates) on an Apple M1 with 8 cores. Later builds take seconds.
+
 ## Spec
 
 The plan lives in [docs/spec/README.md](docs/spec/README.md).

@@ -6,7 +6,17 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+# No tokio here: all async work goes through core's handles (CoreTask, EventReceiver).
 [dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+paperplane-core.workspace = true
+futures.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+paperplane-core = { workspace = true, features = ["test-support"] }
 
 [lints]
 workspace = true
