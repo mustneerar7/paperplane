@@ -1,0 +1,56 @@
+# Decisions (checked 2026-12-13)
+
+## Toolchain
+- The machine runs rustc and cargo 1.100.1 from Homebrew, with clippy and rustfmt but no rustup.
+- Only Xcode Command Line Tools are installed, and `xcrun metal` is missing.
+
+## UI framework: GPUI 0.3.0 from crates.io
+- Use `gpui = "0.3.0"` plus `gpui_platform = "0.3.0"`, both Apache-2.0.
+- In 0.3 the app starts with `gpui_platform::application()`, not `Application::new()`.
+- GPUI follows the latest stable Rust and promises no MSRV, so we keep the toolchain current.
+- The macOS backend compiles Metal shaders with `xcrun metal` at build time.
+- We enable `gpui_platform`'s `runtime_shaders` feature so the build works without full Xcode.
+- Dropping `runtime_shaders` once full Xcode is installed gives faster startup for release builds.
+- GPUI's own `examples/testing.rs` is a counter with actions, focus and tests, and it is our reference.
+
+## UI add-ons: deferred
+- `gpui-component 0.13` depends on `gpui-pre =0.3.16`, a different package from `gpui 0.3.0`.
+- A hello-world counter needs no widget library, so we revisit this when the mail UI starts.
+- `gpui-tokio-bridge 0.1` targets GPUI 0.2.2, so we write our own small bridge.
+
+## Async runtime boundary
+- GPUI runs its own executor, while reqwest and the Gmail stack need tokio.
+- Core owns one multi-thread tokio runtime, and the UI never calls tokio directly.
+- Results come back through `futures::channel::oneshot`, which any executor can await.
+- Live events use `tokio::sync::broadcast`, whose receivers do not need a tokio runtime.
+
+## Database: Diesel 2.4.1 on bundled SQLite
+- Use `diesel` with features `sqlite`, `r2d2` and `returning_clauses_for_sqlite_3_35`.
+- Use `diesel_migrations 2.4.0` with `embed_migrations!` so the schema ships inside the binary.
+- Use `libsqlite3-sys` with the `bundled` feature, at the version Diesel resolves to (0.40 worked).
+- A local prototype passed tests for in-memory DBs, WAL, foreign keys, FTS5 and upsert with RETURNING.
+- Diesel is synchronous, so core calls it inside `spawn_blocking` on its tokio runtime.
+- SeaORM 2.0.4 was rejected because it pulls in sqlx and checks less at compile time.
+- sqlx 0.9 was rejected because it is not an ORM and its macros need a live DB or offline data.
+- rusqlite 0.44 was rejected because the brief asked for an ORM-style layer.
+
+## Mail protocol for Gmail: REST API, not IMAP
+- The Gmail API gives native labels, threads and `historyId` incremental sync.
+- IMAP with XOAUTH2 needs the broad `https://mail.google.com/` scope.
+- IMAP and SMTP stay the plan for non-Gmail providers behind the same `MailProvider` trait.
+
+## Auth and secrets
+- Google sign-in uses a Desktop OAuth client, the system browser, a loopback redirect and PKCE S256.
+- `oauth2 5.0.0` handles PKCE, state and URL building.
+- `oauth2 5.0.0` depends on reqwest 0.12, so we pin reqwest 0.12 workspace-wide to keep one copy.
+- Refresh tokens live in the macOS Keychain through `keyring 4.2`, never in SQLite.
+- `keyring 4.2`'s default `v1` feature keeps the classic `Entry` API on the native Keychain store.
+- The Google client id and secret come from a local config file that git ignores.
+
+## Other crates
+- tokio 1.54, futures 0.3, thiserror 2, anyhow 1, tracing 0.1 and tracing-subscriber.
+- directories 6 resolves the data and config folders.
+- serde and serde_json handle Gmail API payloads, and mail-parser 1.0 handles raw messages.
+
+## Crate names
+- Package names carry a prefix (`paperplane-core`), because a crate called `core` would shadow std's `core`.
