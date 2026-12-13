@@ -1,0 +1,8 @@
+# Diesel CLI config, for developers only; the app never runs the CLI.
+# Install: cargo install diesel_cli --no-default-features --features sqlite-bundled
+
+[print_schema]
+file = "src/schema.rs"
+
+[migrations_directory]
+dir = "migrations"
