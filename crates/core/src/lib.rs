@@ -12,3 +12,4 @@ mod runtime;
 mod services;
 
 pub use error::{AuthError, CoreError, CoreResult};
+pub use model::{SettingKey, Timestamp};
