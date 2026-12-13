@@ -77,6 +77,8 @@ impl Drop for CoreRuntime {
             runtime.shutdown_background();
         } else {
             runtime.shutdown_timeout(SHUTDOWN_TIMEOUT);
+            // On macOS this is the app's last log line: AppKit exits the process right after.
+            tracing::info!("core stopped");
         }
     }
 }

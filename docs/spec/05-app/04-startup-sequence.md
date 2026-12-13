@@ -36,6 +36,12 @@
 ### 7. Exit
 - Log "shutdown complete".
 - Return `Ok(())`.
+- On macOS `run` never returns: AppKit exits the process right after GPUI's quit hooks. Core stops inside the UI's quit hook and logs "core stopped", which is the last line on macOS. "shutdown complete" only appears on platforms where `run` returns.
+
+### Failures
+- `main` returns `ExitCode` and runs the steps in a `run() -> anyhow::Result<()>`.
+- A failure is printed once, as `{error:#}` (every context on one line). It goes through `tracing` when logging is up, so it reaches the log file too, and to stderr before that.
+- Let `Database` go out of scope before `run`, so core holds the only pool and SQLite closes cleanly at quit.
 
 ### 8. Rules
 - Do no network work during startup, so the window opens even when offline.

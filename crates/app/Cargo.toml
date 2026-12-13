@@ -6,7 +6,23 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[[bin]]
+name = "paperplane"
+path = "src/main.rs"
+
+# The composition root: the only crate that depends on every layer.
+# Cargo warns about unused dependencies, so each step adds its own as it starts using them.
 [dependencies]
+paperplane-core.workspace = true
+paperplane-db.workspace = true
+paperplane-ui.workspace = true
+anyhow.workspace = true
+directories.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true
