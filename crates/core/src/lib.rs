@@ -15,6 +15,7 @@ mod services;
 pub mod test_support;
 
 pub use error::{AuthError, CoreError, CoreResult};
+pub use events::{CoreEvent, EventBus, EventReceiver, EventRecvError};
 pub use model::{SettingKey, Timestamp};
 pub use ports::SettingsRepository;
 pub use runtime::{CoreRuntime, CoreTask};
