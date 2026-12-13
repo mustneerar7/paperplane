@@ -1,1 +1,15 @@
+# Build output.
 /target
+
+# Local databases must never be committed.
+*.db
+*.db-wal
+*.db-shm
+
+# Secrets and credentials.
+.env
+google-client.toml
+*.secret.*
+
+# macOS.
+.DS_Store

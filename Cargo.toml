@@ -1,6 +1,79 @@
-[package]
-name = "paperplane"
+[workspace]
+members = ["crates/*"]
+# A virtual manifest has no edition to imply the resolver, so set it explicitly.
+resolver = "3"
+
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
+# Raise together with rust-toolchain.toml whenever GPUI needs a newer compiler.
+rust-version = "1.100"
+license = "MIT OR Apache-2.0"
 
-[dependencies]
+# One version per crate for the whole workspace; members write `name.workspace = true`.
+# M1/M2 crates (oauth2, reqwest, keyring, serde, mail-parser) are added when their milestone starts.
+# reqwest must stay on 0.12 to match oauth2 5.0.
+[workspace.dependencies]
+# Internal crates.
+paperplane-core = { path = "crates/core" }
+paperplane-db = { path = "crates/db" }
+paperplane-ui = { path = "crates/ui" }
+
+# UI.
+gpui = "0.3.0"
+# runtime_shaders: builds without full Xcode (`xcrun metal` is missing); see decisions.md.
+gpui_platform = { version = "0.3.0", features = ["runtime_shaders"] }
+
+# Async runtime, owned by core.
+tokio = { version = "1.54", default-features = false, features = ["rt-multi-thread", "sync", "time", "macros"] }
+# Executor-neutral oneshot channel for results crossing into GPUI.
+futures = "0.3"
+
+# Storage.
+diesel = { version = "2.4.1", features = ["sqlite", "r2d2", "returning_clauses_for_sqlite_3_35"] }
+diesel_migrations = { version = "2.4.0", features = ["sqlite"] }
+# Diesel 2.4.1 accepts libsqlite3-sys < 0.41.
+libsqlite3-sys = { version = "0.40", features = ["bundled"] }
+
+# Errors, logging and paths.
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+directories = "6"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unwrap_used = "warn"
+print_stdout = "warn"
+
+[profile.dev]
+# Smaller debug info links faster.
+debug = "line-tables-only"
+
+# Optimise dependencies so GPUI and SQLite run smoothly in debug builds.
+[profile.dev.package."*"]
+opt-level = 1
+
+# Our own crates stay unoptimised for fast rebuilds.
+[profile.dev.package.paperplane-core]
+opt-level = 0
+[profile.dev.package.paperplane-db]
+opt-level = 0
+[profile.dev.package.paperplane-ui]
+opt-level = 0
+[profile.dev.package.paperplane]
+opt-level = 0
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+# Unwind so a panicking background task cannot kill the whole app.
+panic = "unwind"
