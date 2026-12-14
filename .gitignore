@@ -9,6 +9,7 @@
 # Secrets and credentials.
 .env
 google-client.toml
+client_secret_*.json
 *.secret.*
 
 # macOS.

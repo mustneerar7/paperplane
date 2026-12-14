@@ -5,11 +5,12 @@ mod logging;
 mod paths;
 
 use std::process::ExitCode;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use paperplane_core::{Core, CoreBuilder, CoreRuntime};
 use paperplane_db::Database;
+use paperplane_gmail::{GoogleAuth, GoogleClientConfig};
 
 use crate::paths::AppPaths;
 
@@ -42,6 +43,9 @@ fn run(started: Instant) -> Result<()> {
     );
 
     let core = build_core(&paths)?;
+    let http = http_client()?;
+    // Registered with core's provider registry once it exists (06-gmail-auth step 08).
+    let _gmail = gmail_auth(&paths, http);
     tracing::info!(
         elapsed_ms = started.elapsed().as_millis(),
         "core ready, opening the window"
@@ -66,4 +70,38 @@ fn build_core(paths: &AppPaths) -> Result<Core> {
         .settings(db.settings())
         .build()
         .context("could not build core")
+}
+
+fn http_client() -> Result<reqwest::Client> {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(concat!("Paperplane/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(10))
+        .build()
+        .context("could not create the HTTP client")
+}
+
+// A missing or broken google-client.toml leaves Gmail sign-in off but still starts the app,
+// so the UI can say how to set it up (06-gmail-auth step 11).
+fn gmail_auth(paths: &AppPaths, http: reqwest::Client) -> Option<GoogleAuth> {
+    let path = paths.config_dir().join(GoogleClientConfig::FILE_NAME);
+    match GoogleClientConfig::load(&path) {
+        Ok(Some(config)) => {
+            let auth = GoogleAuth::new(config, http);
+            tracing::info!(client_id = auth.client_id(), "Gmail sign-in is configured");
+            Some(auth)
+        }
+        Ok(None) => {
+            tracing::info!(
+                path = %path.display(),
+                "no Google client config, so Gmail sign-in is off"
+            );
+            None
+        }
+        Err(error) => {
+            let error = anyhow::Error::new(error);
+            tracing::warn!("{error:#}, so Gmail sign-in is off");
+            None
+        }
+    }
 }

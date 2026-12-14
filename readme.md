@@ -1,7 +1,7 @@
 # Paperplane
 
 Minimal Rust desktop mail client. Made with intention and detail.
-It is a Cargo workspace of layered crates (core, db, ui, app), with Gmail as the first provider.
+It is a Cargo workspace of layered crates (core, db, gmail, secrets, ui, app), with Gmail as the first provider.
 
 ## Requirements
 

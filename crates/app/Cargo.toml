@@ -15,9 +15,11 @@ path = "src/main.rs"
 [dependencies]
 paperplane-core.workspace = true
 paperplane-db.workspace = true
+paperplane-gmail.workspace = true
 paperplane-ui.workspace = true
 anyhow.workspace = true
 directories.workspace = true
+reqwest.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 

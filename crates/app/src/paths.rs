@@ -71,7 +71,6 @@ impl AppPaths {
         &self.data_dir
     }
 
-    #[allow(dead_code, reason = "google-client.toml is read from here in M1")]
     pub fn config_dir(&self) -> &Path {
         &self.config_dir
     }

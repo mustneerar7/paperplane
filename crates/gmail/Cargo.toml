@@ -1,0 +1,22 @@
+[package]
+name = "paperplane-gmail"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# The Gmail provider: Google sign-in now, the Gmail API in M2.
+# Each step adds its own dependencies as it starts using them: core, oauth2, serde_json,
+# url and tokio arrive with the auth URL, loopback and code exchange (steps 03 to 05).
+[dependencies]
+reqwest.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
