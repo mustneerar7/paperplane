@@ -45,6 +45,9 @@ pub enum AuthError {
 
     #[error("sign-in expired")]
     Expired,
+
+    #[error("sign-in timed out")]
+    TimedOut,
 }
 
 impl CoreError {
@@ -68,6 +71,7 @@ impl AuthError {
             Self::NoRefreshToken => "Sign-in did not complete, so please try again.",
             Self::MissingScope => "Paperplane needs permission to read your mail.",
             Self::Expired => "Your sign-in has expired, so please sign in again.",
+            Self::TimedOut => "Sign-in took too long, so please try again.",
         }
     }
 }

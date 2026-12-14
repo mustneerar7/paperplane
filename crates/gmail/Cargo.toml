@@ -7,13 +7,18 @@ license.workspace = true
 publish = false
 
 # The Gmail provider: Google sign-in now, the Gmail API in M2.
-# Each step adds its own dependencies as it starts using them: core, oauth2, serde_json,
-# url and tokio arrive with the auth URL, loopback and code exchange (steps 03 to 05).
+# Each step adds its own dependencies as it starts using them: serde_json arrives with the
+# code exchange (step 05).
 [dependencies]
+paperplane-core.workspace = true
+oauth2.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+# net and io-util: the loopback listener that catches Google's redirect.
+tokio = { workspace = true, features = ["net", "io-util"] }
 toml.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

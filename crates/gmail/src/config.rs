@@ -52,6 +52,14 @@ impl GoogleClientConfig {
         Ok(Some(config))
     }
 
+    #[cfg(test)]
+    pub(crate) fn new(client_id: &str, client_secret: &str) -> Self {
+        Self {
+            client_id: client_id.to_owned(),
+            client_secret: client_secret.to_owned(),
+        }
+    }
+
     pub fn client_id(&self) -> &str {
         &self.client_id
     }

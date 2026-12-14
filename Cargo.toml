@@ -12,10 +12,9 @@ license = "MIT OR Apache-2.0"
 
 # One version per crate for the whole workspace; members write `name.workspace = true`.
 # Cargo warns about unused workspace dependencies, so each step adds its own as it starts using
-# them. Still to come in M1: paperplane-secrets (step 06), `oauth2 = { version = "5.0.0",
-# default-features = false, features = ["reqwest"] }` (step 03), `url = "2"` (step 03),
-# `serde_json = "1"` (step 05) and `keyring = "4.2"` (step 06, default `v1` feature for the
-# native macOS Keychain). M2 adds mail-parser.
+# them. Still to come in M1: `serde_json = "1"` (step 05),
+# paperplane-secrets and `keyring = "4.2"` (step 06, default `v1` feature for the native macOS
+# Keychain). M2 adds mail-parser.
 [workspace.dependencies]
 # Internal crates.
 paperplane-core = { path = "crates/core" }
@@ -41,8 +40,11 @@ diesel_migrations = { version = "2.4.0", features = ["sqlite"] }
 libsqlite3-sys = { version = "0.40", features = ["bundled"] }
 
 # Google sign-in and HTTP.
-# Must stay on 0.12 to match oauth2 5.0, so one copy is built. oauth2 goes in with default
-# features off, so it uses this reqwest instead of turning on its own TLS.
+# Default features off, so oauth2 uses the reqwest below instead of turning on its own TLS.
+# timing-resistant-secret-traits: `==` on secrets such as the OAuth state compares SHA-256
+# hashes, so the comparison leaks no timing about the expected value.
+oauth2 = { version = "5.0.0", default-features = false, features = ["reqwest", "timing-resistant-secret-traits"] }
+# Must stay on 0.12 to match oauth2 5.0, so one copy is built.
 # rustls-tls instead of the default native-tls, so TLS does not depend on the OS stack.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "json"] }
 serde = { version = "1", features = ["derive"] }
