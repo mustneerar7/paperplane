@@ -12,8 +12,8 @@ license = "MIT OR Apache-2.0"
 
 # One version per crate for the whole workspace; members write `name.workspace = true`.
 # Cargo warns about unused workspace dependencies, so each step adds its own as it starts using
-# them. Still to come in M1: `serde_json = "1"` (step 07), paperplane-secrets and `keyring = "4.2"` (step 06, default `v1` feature for the native macOS
-# Keychain). M2 adds mail-parser.
+# them. Still to come in M1: `serde_json = "1"` (step 07) and paperplane-secrets, once `app`
+# wires the Keychain store into core (step 08). M2 adds mail-parser.
 [workspace.dependencies]
 # Internal crates.
 paperplane-core = { path = "crates/core" }
@@ -48,6 +48,8 @@ oauth2 = { version = "5.0.0", default-features = false, features = ["reqwest", "
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "json"] }
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+# The default `v1` feature keeps the classic `Entry` API on the native macOS Keychain store.
+keyring = "4.2"
 
 # Errors, logging and paths.
 thiserror = "2"

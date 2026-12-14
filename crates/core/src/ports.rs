@@ -5,7 +5,7 @@
 //! and `app` hands it to core as an `Arc<dyn Trait>`.
 
 use crate::error::CoreResult;
-use crate::model::{Account, AccountId, AccountStatus, NewAccount, SettingKey};
+use crate::model::{Account, AccountId, AccountStatus, NewAccount, Secret, SettingKey};
 
 /// Key-value storage for app settings.
 pub trait SettingsRepository: Send + Sync {
@@ -25,4 +25,14 @@ pub trait AccountRepository: Send + Sync {
     fn update_status(&self, id: AccountId, status: AccountStatus) -> CoreResult<()>;
     /// Succeeds even if no account has this id.
     fn delete(&self, id: AccountId) -> CoreResult<()>;
+}
+
+/// The OS secret store, holding each account's refresh token. Tokens never go in SQLite.
+///
+/// Calls can block on a system prompt, such as a locked Keychain, so services always make
+/// them inside `spawn_blocking`.
+pub trait SecretStore: Send + Sync {
+    fn put(&self, account: AccountId, secret: &Secret) -> CoreResult<()>;
+    fn get(&self, account: AccountId) -> CoreResult<Option<Secret>>;
+    fn delete(&self, account: AccountId) -> CoreResult<()>;
 }

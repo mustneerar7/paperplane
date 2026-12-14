@@ -4,9 +4,11 @@
 //! nor the database leaks its internals to the other.
 
 mod account;
+mod secret;
 mod setting;
 mod time;
 
 pub use account::{Account, AccountId, AccountStatus, NewAccount, ProviderKind};
+pub use secret::Secret;
 pub use setting::SettingKey;
 pub use time::Timestamp;

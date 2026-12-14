@@ -21,9 +21,9 @@ pub mod test_support;
 pub use error::{AuthError, CoreError, CoreResult};
 pub use events::{CoreEvent, EventBus, EventReceiver, EventRecvError};
 pub use model::{
-    Account, AccountId, AccountStatus, NewAccount, ProviderKind, SettingKey, Timestamp,
+    Account, AccountId, AccountStatus, NewAccount, ProviderKind, Secret, SettingKey, Timestamp,
 };
-pub use ports::{AccountRepository, SettingsRepository};
+pub use ports::{AccountRepository, SecretStore, SettingsRepository};
 pub use provider::{AuthProvider, MailProvider};
 pub use runtime::{CoreRuntime, CoreTask};
 pub use services::CounterService;
