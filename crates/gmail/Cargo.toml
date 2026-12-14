@@ -8,7 +8,7 @@ publish = false
 
 # The Gmail provider: Google sign-in now, the Gmail API in M2.
 # Each step adds its own dependencies as it starts using them: serde_json arrives with the
-# code exchange (step 05).
+# userinfo call (step 07).
 [dependencies]
 paperplane-core.workspace = true
 oauth2.workspace = true
@@ -22,6 +22,9 @@ tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+# Shows the crate's logs, such as the granted scopes, in the manual sign-in test.
+tracing-subscriber.workspace = true
+wiremock.workspace = true
 
 [lints]
 workspace = true

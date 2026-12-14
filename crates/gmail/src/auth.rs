@@ -7,13 +7,14 @@ use std::time::Duration;
 use oauth2::basic::BasicClient;
 use oauth2::url::Url;
 use oauth2::{
-    AuthUrl, AuthorizationCode, ClientId, ClientSecret, CsrfToken, EndpointNotSet, EndpointSet,
+    AuthType, AuthUrl, ClientId, ClientSecret, CsrfToken, EndpointNotSet, EndpointSet,
     PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope, TokenUrl,
 };
 use paperplane_core::CoreResult;
 
 use crate::config::GoogleClientConfig;
 use crate::loopback::Loopback;
+use crate::token::{GMAIL_READONLY, TokenSet};
 
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
@@ -21,12 +22,7 @@ const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 /// How long a login waits for the user to finish in the browser.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-const SCOPES: [&str; 4] = [
-    "openid",
-    "email",
-    "profile",
-    "https://www.googleapis.com/auth/gmail.readonly",
-];
+const SCOPES: [&str; 4] = ["openid", "email", "profile", GMAIL_READONLY];
 
 // Auth and token endpoints set; device, introspection and revocation not.
 type OAuthClient =
@@ -35,25 +31,41 @@ type OAuthClient =
 #[derive(Debug, Clone)]
 pub struct GoogleAuth {
     oauth: OAuthClient,
-    #[allow(
-        dead_code,
-        reason = "token calls arrive with the code exchange in step 05"
-    )]
     http: reqwest::Client,
 }
 
 impl GoogleAuth {
     pub fn new(config: GoogleClientConfig, http: reqwest::Client) -> Self {
+        Self::with_token_url(config, http, TOKEN_URL)
+    }
+
+    /// Lets tests point token calls at a fake server.
+    pub(crate) fn with_token_url(
+        config: GoogleClientConfig,
+        http: reqwest::Client,
+        token_url: &str,
+    ) -> Self {
         // The redirect URL is left unset here: each login picks its own loopback port.
         let oauth = BasicClient::new(ClientId::new(config.client_id().to_owned()))
             .set_client_secret(ClientSecret::new(config.client_secret().to_owned()))
+            // Credentials in the form body, as Google's own examples send them.
+            .set_auth_type(AuthType::RequestBody)
             .set_auth_uri(AuthUrl::new(AUTH_URL.to_owned()).expect("AUTH_URL is a valid URL"))
-            .set_token_uri(TokenUrl::new(TOKEN_URL.to_owned()).expect("TOKEN_URL is a valid URL"));
+            .set_token_uri(TokenUrl::new(token_url.to_owned()).expect("the token URL is valid"));
         Self { oauth, http }
     }
 
     pub fn client_id(&self) -> &str {
         self.oauth.client_id().as_str()
+    }
+
+    pub(crate) fn oauth(&self) -> &OAuthClient {
+        &self.oauth
+    }
+
+    /// The app's shared client, which does not follow redirects, as the oauth2 docs advise.
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        &self.http
     }
 
     /// Opens a loopback listener and returns the consent URL to open in the browser, plus
@@ -83,6 +95,7 @@ impl GoogleAuth {
         let (url, state) = request.url();
 
         let pending = PendingLogin {
+            auth: self.clone(),
             loopback,
             state,
             verifier,
@@ -96,20 +109,26 @@ impl GoogleAuth {
 /// dropping it cancels the login and frees the port.
 #[derive(Debug)]
 pub struct PendingLogin {
+    auth: GoogleAuth,
     loopback: Loopback,
     state: CsrfToken,
-    #[allow(dead_code, reason = "the code exchange in step 05 sends it")]
     verifier: PkceCodeVerifier,
     // The token request must repeat the exact redirect URL the consent URL used.
-    #[allow(dead_code, reason = "the code exchange in step 05 sends it")]
     redirect: RedirectUrl,
 }
 
 impl PendingLogin {
-    /// Waits up to five minutes for the browser to come back with the code.
-    pub async fn wait_for_code(&self) -> CoreResult<AuthorizationCode> {
-        self.loopback
+    /// Waits up to five minutes for the browser to come back with the code, then swaps the
+    /// code for tokens.
+    pub async fn finish(self) -> CoreResult<TokenSet> {
+        let code = self
+            .loopback
             .wait_for_code(&self.state, LOGIN_TIMEOUT)
+            .await?;
+        // Free the port before the token call.
+        drop(self.loopback);
+        self.auth
+            .exchange_code(code, self.verifier, &self.redirect)
             .await
     }
 }
@@ -119,14 +138,10 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-
-    const ID: &str = "1234-abc.apps.googleusercontent.com";
+    use crate::test_util::{self, CLIENT_ID, GOOD_TOKEN_RESPONSE};
 
     fn auth() -> GoogleAuth {
-        GoogleAuth::new(
-            GoogleClientConfig::new(ID, "GOCSPX-s3cret"),
-            reqwest::Client::new(),
-        )
+        GoogleAuth::new(test_util::config(), reqwest::Client::new())
     }
 
     fn query(url: &Url) -> HashMap<String, String> {
@@ -146,7 +161,7 @@ mod tests {
         let (url, pending) = auth().begin_login(None).await.unwrap();
         let q = query(&url);
 
-        assert_eq!(q["client_id"], ID);
+        assert_eq!(q["client_id"], CLIENT_ID);
         assert_eq!(q["response_type"], "code");
         let port = pending.loopback.port();
         assert_eq!(q["redirect_uri"], format!("http://127.0.0.1:{port}"));
@@ -211,10 +226,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_redirect_google_would_send_reaches_the_pending_login() {
+    async fn a_login_runs_from_consent_url_to_tokens() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        let (url, pending) = auth().begin_login(None).await.unwrap();
+        let server = test_util::token_server(200, GOOD_TOKEN_RESPONSE).await;
+        let (url, pending) = test_util::auth_for(&server)
+            .begin_login(None)
+            .await
+            .unwrap();
         let q = query(&url);
         let redirect = Url::parse(&q["redirect_uri"]).unwrap();
         let target = format!("/?state={}&code=4%2Fabc&scope=email", q["state"]);
@@ -231,17 +250,29 @@ mod tests {
             stream.read_to_string(&mut response).await.unwrap();
         });
 
-        let code = pending.wait_for_code().await.unwrap();
-        assert_eq!(code.secret(), "4/abc");
+        let tokens = pending.finish().await.unwrap();
+        assert_eq!(tokens.refresh_token().secret(), "1//refresh");
         browser.await.unwrap();
+
+        // The token request repeats the consent URL's redirect and sends the code it got.
+        let requests = server.received_requests().await.unwrap();
+        let form: HashMap<String, String> = oauth2::url::form_urlencoded::parse(&requests[0].body)
+            .into_owned()
+            .collect();
+        assert_eq!(form["redirect_uri"], q["redirect_uri"]);
+        assert_eq!(form["code"], "4/abc");
     }
 
-    /// Run by hand to check the real flow up to the redirect:
+    /// Run by hand to check a real sign-in through to Google's tokens:
     /// `PAPERPLANE_GOOGLE_CLIENT=<path to google-client.toml> cargo test -p paperplane-gmail
     /// -- --ignored --nocapture manual`
     #[tokio::test]
     #[ignore = "opens a browser for a real Google sign-in"]
-    async fn manual_google_redirect_reaches_the_loopback() {
+    async fn manual_google_sign_in_returns_tokens() {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter("paperplane_gmail=debug")
+            .with_test_writer()
+            .try_init();
         let path = std::env::var("PAPERPLANE_GOOGLE_CLIENT").unwrap();
         let config = GoogleClientConfig::load(path.as_ref()).unwrap().unwrap();
         let auth = GoogleAuth::new(config, reqwest::Client::new());
@@ -250,8 +281,15 @@ mod tests {
         let _ = std::process::Command::new("open")
             .arg(url.as_str())
             .status();
-        pending.wait_for_code().await.unwrap();
-        // Never print the code itself.
-        eprintln!("Received an authorization code from Google.");
+        let tokens = pending.finish().await.unwrap();
+        // Never print a token itself.
+        let lifetime = tokens
+            .expires_at()
+            .saturating_duration_since(std::time::Instant::now());
+        eprintln!(
+            "Received tokens. Scopes: {:?}. Access token good for {}s.",
+            tokens.scopes(),
+            lifetime.as_secs()
+        );
     }
 }

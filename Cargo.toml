@@ -12,8 +12,7 @@ license = "MIT OR Apache-2.0"
 
 # One version per crate for the whole workspace; members write `name.workspace = true`.
 # Cargo warns about unused workspace dependencies, so each step adds its own as it starts using
-# them. Still to come in M1: `serde_json = "1"` (step 05),
-# paperplane-secrets and `keyring = "4.2"` (step 06, default `v1` feature for the native macOS
+# them. Still to come in M1: `serde_json = "1"` (step 07), paperplane-secrets and `keyring = "4.2"` (step 06, default `v1` feature for the native macOS
 # Keychain). M2 adds mail-parser.
 [workspace.dependencies]
 # Internal crates.
@@ -61,6 +60,8 @@ directories = "6"
 # Testing.
 # Temp folders for the db file tests (03-db step 07).
 tempfile = "3.27"
+# A fake Google token endpoint for the gmail crate's tests (06-gmail-auth step 12).
+wiremock = "0.6"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

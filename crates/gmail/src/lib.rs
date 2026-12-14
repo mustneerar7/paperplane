@@ -8,6 +8,10 @@ mod auth;
 mod config;
 mod loopback;
 mod profile;
+#[cfg(test)]
+mod test_util;
+mod token;
 
-pub use auth::GoogleAuth;
+pub use auth::{GoogleAuth, PendingLogin};
 pub use config::{ConfigError, GoogleClientConfig};
+pub use token::TokenSet;
