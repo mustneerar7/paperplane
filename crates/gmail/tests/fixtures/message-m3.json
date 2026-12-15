@@ -1,0 +1,28 @@
+{
+  "id": "m3",
+  "threadId": "t2",
+  "labelIds": [
+    "INBOX"
+  ],
+  "snippet": "Snippet of m3",
+  "historyId": "990",
+  "internalDate": "1765844400000",
+  "sizeEstimate": 2048,
+  "payload": {
+    "mimeType": "text/plain",
+    "headers": [
+      {
+        "name": "From",
+        "value": "Bob <bob@example.com>"
+      },
+      {
+        "name": "To",
+        "value": "Ada <ada@example.com>"
+      },
+      {
+        "name": "Subject",
+        "value": "Meeting notes"
+      }
+    ]
+  }
+}

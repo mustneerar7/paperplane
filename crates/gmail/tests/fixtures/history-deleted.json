@@ -1,0 +1,22 @@
+{
+  "history": [
+    {
+      "id": "1150",
+      "messages": [
+        {
+          "id": "m2",
+          "threadId": "t1"
+        }
+      ],
+      "messagesDeleted": [
+        {
+          "message": {
+            "id": "m2",
+            "threadId": "t1"
+          }
+        }
+      ]
+    }
+  ],
+  "historyId": "1200"
+}

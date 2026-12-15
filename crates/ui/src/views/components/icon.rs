@@ -2,48 +2,60 @@ use gpui::{Hsla, Pixels, Styled, Svg, svg};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IconName {
+    EnvelopeSimple,
     Hash,
     Minus,
     Moon,
     NotePencil,
     PaperPlaneTilt,
     Plus,
+    Star,
     Sun,
+    Tag,
     TagChevron,
     Trash,
     Tray,
     UserCircle,
+    WarningOctagon,
 }
 
 impl IconName {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 15] = [
+        Self::EnvelopeSimple,
         Self::Hash,
         Self::Minus,
         Self::Moon,
         Self::NotePencil,
         Self::PaperPlaneTilt,
         Self::Plus,
+        Self::Star,
         Self::Sun,
+        Self::Tag,
         Self::TagChevron,
         Self::Trash,
         Self::Tray,
         Self::UserCircle,
+        Self::WarningOctagon,
     ];
 
     pub(crate) fn path(self) -> &'static str {
         match self {
+            Self::EnvelopeSimple => "icons/envelope-simple.svg",
             Self::Hash => "icons/hash.svg",
             Self::Minus => "icons/minus.svg",
             Self::Moon => "icons/moon.svg",
             Self::NotePencil => "icons/note-pencil.svg",
             Self::PaperPlaneTilt => "icons/paper-plane-tilt.svg",
             Self::Plus => "icons/plus.svg",
+            Self::Star => "icons/star.svg",
             Self::Sun => "icons/sun.svg",
+            Self::Tag => "icons/tag.svg",
             Self::TagChevron => "icons/tag-chevron.svg",
             Self::Trash => "icons/trash.svg",
             Self::Tray => "icons/tray.svg",
             Self::UserCircle => "icons/user-circle.svg",
+            Self::WarningOctagon => "icons/warning-octagon.svg",
         }
     }
 }

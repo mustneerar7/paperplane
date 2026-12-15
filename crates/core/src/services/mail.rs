@@ -1,9 +1,9 @@
 //! Reads stored mail, and downloads message bodies the first time they are opened.
 
-use std::cmp::Reverse;
-
 use crate::Inner;
-use crate::model::{AccountId, MessageBody, SystemLabel, Thread, ThreadId, ThreadSummary};
+use crate::model::{
+    AccountId, Label, LabelId, MessageBody, Thread, ThreadCursor, ThreadId, ThreadSummary,
+};
 use crate::runtime::{CoreTask, blocking};
 use crate::services::SyncService;
 
@@ -17,25 +17,28 @@ impl<'a> MailService<'a> {
         Self { inner }
     }
 
-    /// The newest inbox threads of all accounts together, newest first.
-    pub fn inbox(&self, limit: u32) -> CoreTask<Vec<ThreadSummary>> {
-        let accounts = self.inner.accounts.clone();
+    /// The account's labels, without the ones that stay out of the sidebar.
+    pub fn labels(&self, account: AccountId) -> CoreTask<Vec<Label>> {
         let mail = self.inner.mail.clone();
         self.inner.runtime.spawn_blocking(move || {
-            let mut threads = vec![];
-            for account in accounts.list()? {
-                let labels = mail.list_labels(account.id)?;
-                let inbox = labels
-                    .iter()
-                    .find(|l| l.remote_id == SystemLabel::Inbox.remote_id());
-                if let Some(inbox) = inbox {
-                    threads.extend(mail.list_threads(account.id, inbox.id, limit, None)?);
-                }
-            }
-            threads.sort_by_key(|t| Reverse(t.last_message_at));
-            threads.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-            Ok(threads)
+            let mut labels = mail.list_labels(account)?;
+            labels.retain(Label::in_sidebar);
+            Ok(labels)
         })
+    }
+
+    /// One page of a label's threads, newest first. `before` is where the last page ended.
+    pub fn threads(
+        &self,
+        account: AccountId,
+        label: LabelId,
+        limit: u32,
+        before: Option<ThreadCursor>,
+    ) -> CoreTask<Vec<ThreadSummary>> {
+        let mail = self.inner.mail.clone();
+        self.inner
+            .runtime
+            .spawn_blocking(move || mail.list_threads(account, label, limit, before))
     }
 
     pub fn thread(&self, id: ThreadId) -> CoreTask<Option<Thread>> {
@@ -106,29 +109,30 @@ mod tests {
     }
 
     #[test]
-    fn the_inbox_lists_only_inbox_threads_newest_first() {
+    fn labels_and_pages_of_their_threads_can_be_read() {
         let f = Fixture::new();
         let account = signed_in(&f);
-        f.mail
-            .replace_labels(
-                account,
-                &[NewLabel {
-                    remote_id: "INBOX".to_owned(),
-                    name: "INBOX".to_owned(),
-                    kind: LabelKind::System,
-                    unread_count: 0,
-                }],
-            )
-            .unwrap();
-        let mut messages = mailbox(6);
-        messages.reverse();
-        f.store(account, messages);
+        let labels = ["INBOX", "CATEGORY_SOCIAL"].map(|id| NewLabel {
+            remote_id: id.to_owned(),
+            name: id.to_owned(),
+            kind: LabelKind::System,
+            unread_count: 0,
+        });
+        f.mail.replace_labels(account, &labels).unwrap();
+        f.store(account, mailbox(6));
 
-        let subjects = |limit| -> Vec<String> {
-            let threads = block_on(f.core.mail().inbox(limit)).unwrap();
-            threads.into_iter().map(|t| t.subject).collect()
+        let shown = block_on(f.core.mail().labels(account)).unwrap();
+        assert_eq!(shown.len(), 1, "categories stay hidden");
+        let page = |before| {
+            let threads = f.core.mail().threads(account, shown[0].id, 2, before);
+            block_on(threads).unwrap()
         };
-        assert_eq!(subjects(10), ["subject 0", "subject 2", "subject 4"]);
-        assert_eq!(subjects(2), ["subject 0", "subject 2"]);
+        let subjects = |threads: &[ThreadSummary]| -> Vec<String> {
+            threads.iter().map(|t| t.subject.clone()).collect()
+        };
+        let first = page(None);
+        assert_eq!(subjects(&first), ["subject 0", "subject 2"]);
+        let second = page(Some(first[1].cursor()));
+        assert_eq!(subjects(&second), ["subject 4"]);
     }
 }

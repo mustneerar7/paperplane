@@ -13,6 +13,8 @@ mod loopback;
 mod mail;
 mod profile;
 #[cfg(test)]
+mod sync_tests;
+#[cfg(test)]
 mod test_util;
 mod token;
 

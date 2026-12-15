@@ -1032,4 +1032,41 @@ mod tests {
         assert!(!plan.contains("SCAN"), "{plan}");
         assert!(!plan.contains("TEMP B-TREE"), "{plan}");
     }
+
+    // A plan can look right and still be slow, so this also times it.
+    #[test]
+    fn listing_stays_fast_with_50_000_messages() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        db.pool
+            .get()
+            .unwrap()
+            .batch_execute(
+                "INSERT INTO labels (id, account_id, remote_id, name, kind) VALUES
+                     (1, 1, 'INBOX', 'INBOX', 'system'),
+                     (2, 1, 'Label_1', 'Oldest few', 'user'),
+                     (3, 1, 'Label_2', 'Empty', 'user');
+                 CREATE TEMP TABLE n AS
+                     WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50000)
+                     SELECT i FROM n;
+                 INSERT INTO threads (id, account_id, remote_id, subject, snippet, last_message_at)
+                     SELECT i, 1, 't' || i, 'Subject', 'Snippet', i * 2 FROM n WHERE i <= 25000;
+                 INSERT INTO messages (id, account_id, thread_id, remote_id, from_addr, to_addrs,
+                                       subject, date, snippet, size)
+                     SELECT i, 1, (i + 1) / 2, 'm' || i, 'a', 'b', 'Subject', i, 'Snippet', 1 FROM n;
+                 INSERT INTO message_labels SELECT i, 1 FROM n WHERE i % 10 = 0;
+                 INSERT INTO message_labels SELECT i, 2 FROM n WHERE i <= 10;",
+            )
+            .unwrap();
+        for (label, expected) in [(1, 100), (2, 5), (3, 0)] {
+            let started = std::time::Instant::now();
+            let threads = db
+                .mail()
+                .list_threads(account, LabelId::new(label), 100, None);
+            let took = started.elapsed();
+            assert_eq!(threads.unwrap().len(), expected);
+            // It takes under 10 ms; the plain JOIN took 800.
+            assert!(took.as_millis() < 100, "label {label} took {took:?}");
+        }
+    }
 }

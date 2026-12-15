@@ -23,6 +23,9 @@ toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# The sync tests run the real client, sync engine and database together.
+paperplane-core = { workspace = true, features = ["test-support"] }
+paperplane-db.workspace = true
 # reqwest reads Google's JSON itself; tests use this only to parse sample bodies.
 serde_json.workspace = true
 tempfile.workspace = true

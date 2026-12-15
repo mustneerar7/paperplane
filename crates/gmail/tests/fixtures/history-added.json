@@ -1,0 +1,26 @@
+{
+  "history": [
+    {
+      "id": "1100",
+      "messages": [
+        {
+          "id": "m6",
+          "threadId": "t2"
+        }
+      ],
+      "messagesAdded": [
+        {
+          "message": {
+            "id": "m6",
+            "threadId": "t2",
+            "labelIds": [
+              "INBOX",
+              "UNREAD"
+            ]
+          }
+        }
+      ]
+    }
+  ],
+  "historyId": "1200"
+}

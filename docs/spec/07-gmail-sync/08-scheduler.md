@@ -30,4 +30,4 @@
 - On `AuthError::Expired`, stop the loop until the account is re-authorised.
 
 ### 6. Stop
-- Cancel the loop on sign-out or app shutdown, using a cancellation token per account.
+- Cancel the loop on sign-out or app shutdown, by aborting its task.

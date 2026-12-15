@@ -1,0 +1,45 @@
+{
+  "history": [
+    {
+      "id": "1150",
+      "messages": [
+        {
+          "id": "m2",
+          "threadId": "t1"
+        }
+      ],
+      "labelsRemoved": [
+        {
+          "message": {
+            "id": "m2",
+            "threadId": "t1"
+          },
+          "labelIds": [
+            "UNREAD"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "1160",
+      "messages": [
+        {
+          "id": "m2",
+          "threadId": "t1"
+        }
+      ],
+      "labelsAdded": [
+        {
+          "message": {
+            "id": "m2",
+            "threadId": "t1"
+          },
+          "labelIds": [
+            "STARRED"
+          ]
+        }
+      ]
+    }
+  ],
+  "historyId": "1200"
+}

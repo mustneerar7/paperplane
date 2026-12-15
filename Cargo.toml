@@ -48,6 +48,8 @@ oauth2 = { version = "5.0.0", default-features = false, features = ["reqwest", "
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Shows dates in the local time zone.
+jiff = "1"
 # Gmail sends raw messages as base64url.
 base64 = "0.22"
 # full_encoding: charsets such as ISO-2022-JP and GB18030, which older mail still uses.

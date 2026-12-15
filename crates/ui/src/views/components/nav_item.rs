@@ -1,7 +1,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     Div, FontWeight, InteractiveElement, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, px,
+    StatefulInteractiveElement, Styled, div, px,
 };
 
 use crate::theme::Theme;
@@ -12,6 +12,7 @@ pub(crate) fn nav_item(
     id: impl Into<SharedString>,
     icon_name: IconName,
     label: impl Into<SharedString>,
+    unread: i64,
     selected: bool,
     theme: &Theme,
 ) -> Stateful<Div> {
@@ -38,5 +39,8 @@ pub(crate) fn nav_item(
             this.bg(theme.surface).font_weight(FontWeight::MEDIUM)
         })
         .child(icon(icon_name, px(18.), color))
-        .child(label.into())
+        .child(div().flex_1().min_w_0().truncate().child(label.into()))
+        .when(unread > 0, |this| {
+            this.child(div().flex_none().text_xs().child(unread.to_string()))
+        })
 }

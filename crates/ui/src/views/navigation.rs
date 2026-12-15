@@ -1,67 +1,42 @@
-use gpui::Action;
+use gpui::SharedString;
+use paperplane_core::{Label, SystemLabel};
 
-use crate::actions::{ShowAccounts, ShowDrafts, ShowImportant, ShowInbox, ShowSent};
 use crate::views::components::IconName;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
-    Inbox,
-    Sent,
-    Important,
-    Drafts,
+    Mail,
     Accounts,
 }
 
-impl Page {
-    #[cfg(test)]
-    pub(crate) const ALL: [Self; 5] = [
-        Self::Inbox,
-        Self::Sent,
-        Self::Important,
-        Self::Drafts,
-        Self::Accounts,
-    ];
+/// How a label appears in the sidebar. Lower ranks come first.
+pub(crate) struct LabelLook {
+    pub(crate) name: SharedString,
+    pub(crate) icon: IconName,
+    pub(crate) rank: u8,
+}
 
-    pub(crate) const MAILBOXES: [Self; 4] =
-        [Self::Inbox, Self::Sent, Self::Important, Self::Drafts];
-
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Inbox => "Inbox",
-            Self::Sent => "Sent",
-            Self::Important => "Important",
-            Self::Drafts => "Drafts",
-            Self::Accounts => "Accounts",
+pub(crate) fn label_look(label: &Label) -> LabelLook {
+    let (name, icon, rank) = match label.system() {
+        Some(SystemLabel::Inbox) => ("Inbox", IconName::Tray, 0),
+        Some(SystemLabel::Unread) => ("Unread", IconName::EnvelopeSimple, 1),
+        Some(SystemLabel::Starred) => ("Starred", IconName::Star, 2),
+        Some(SystemLabel::Important) => ("Important", IconName::TagChevron, 3),
+        Some(SystemLabel::Sent) => ("Sent", IconName::PaperPlaneTilt, 4),
+        Some(SystemLabel::Draft) => ("Drafts", IconName::NotePencil, 5),
+        Some(SystemLabel::Spam) => ("Spam", IconName::WarningOctagon, 6),
+        Some(SystemLabel::Trash) => ("Trash", IconName::Trash, 7),
+        None => {
+            return LabelLook {
+                name: label.name.clone().into(),
+                icon: IconName::Tag,
+                rank: 8,
+            };
         }
-    }
-
-    pub(crate) fn icon(self) -> IconName {
-        match self {
-            Self::Inbox => IconName::Tray,
-            Self::Sent => IconName::PaperPlaneTilt,
-            Self::Important => IconName::TagChevron,
-            Self::Drafts => IconName::NotePencil,
-            Self::Accounts => IconName::UserCircle,
-        }
-    }
-
-    pub(crate) fn nav_id(self) -> &'static str {
-        match self {
-            Self::Inbox => "nav-inbox",
-            Self::Sent => "nav-sent",
-            Self::Important => "nav-important",
-            Self::Drafts => "nav-drafts",
-            Self::Accounts => "nav-accounts",
-        }
-    }
-
-    pub(crate) fn action(self) -> Box<dyn Action> {
-        match self {
-            Self::Inbox => Box::new(ShowInbox),
-            Self::Sent => Box::new(ShowSent),
-            Self::Important => Box::new(ShowImportant),
-            Self::Drafts => Box::new(ShowDrafts),
-            Self::Accounts => Box::new(ShowAccounts),
-        }
+    };
+    LabelLook {
+        name: name.into(),
+        icon,
+        rank,
     }
 }

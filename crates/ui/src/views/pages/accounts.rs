@@ -6,7 +6,6 @@ use gpui::{
 use crate::views::accounts::AccountsView;
 use crate::views::counter::CounterView;
 use crate::views::layout::page_layout;
-use crate::views::navigation::Page;
 
 pub(crate) struct AccountsPage {
     pub(crate) counter: Entity<CounterView>,
@@ -30,7 +29,7 @@ impl Focusable for AccountsPage {
 
 impl Render for AccountsPage {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        page_layout(Page::Accounts.label())
+        page_layout("Accounts")
             .child(self.counter.clone())
             .child(self.accounts.clone())
     }

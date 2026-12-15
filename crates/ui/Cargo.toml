@@ -12,6 +12,7 @@ gpui.workspace = true
 gpui_platform.workspace = true
 paperplane-core.workspace = true
 futures.workspace = true
+jiff.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

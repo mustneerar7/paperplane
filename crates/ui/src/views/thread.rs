@@ -4,16 +4,17 @@ use std::collections::HashMap;
 
 use gpui::{
     App, AppContext, Bounds, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, TaskExt as _, Window,
-    WindowBounds, WindowOptions, div, px, size,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
+    TaskExt as _, Window, WindowBounds, WindowOptions, div, px, size,
 };
 use paperplane_core::{CoreResult, MessageBody, MessageHeader, MessageId, Thread, ThreadId};
 
 use crate::bridge;
-use crate::store::{AppStore, Loadable};
+use crate::dates;
+use crate::store::{AppStore, Loadable, StoreEvent};
 use crate::theme::{BODY_FONT, Theme};
 use crate::views::components::heading;
-use crate::views::layout::v_flex;
+use crate::views::layout::{h_flex, v_flex};
 use crate::window::{report_focus, titlebar};
 
 pub(crate) struct ThreadView {
@@ -21,7 +22,9 @@ pub(crate) struct ThreadView {
     subject: SharedString,
     store: Entity<AppStore>,
     thread: Loadable<Thread>,
+    thread_task: Task<()>,
     bodies: HashMap<MessageId, Loadable<SharedString>>,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl ThreadView {
@@ -62,15 +65,27 @@ impl ThreadView {
     ) -> Self {
         report_focus(window, cx);
         let store = AppStore::global(cx);
-        let thread = store.read(cx).thread(id);
-        bridge::run_core_with(cx, thread, Self::apply_thread).detach();
-        Self {
+        let changes = cx.subscribe(&store, |this, _, event: &StoreEvent, cx| {
+            if *event == StoreEvent::MailChanged {
+                this.reload(cx);
+            }
+        });
+        let mut this = Self {
             id,
             subject,
             store,
             thread: Loadable::Loading,
+            thread_task: Task::ready(()),
             bodies: HashMap::new(),
-        }
+            _subscriptions: vec![changes],
+        };
+        this.reload(cx);
+        this
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        let thread = self.store.read(cx).thread(self.id);
+        self.thread_task = bridge::run_core_with(cx, thread, Self::apply_thread);
     }
 
     fn apply_thread(&mut self, result: CoreResult<Option<Thread>>, cx: &mut Context<Self>) {
@@ -78,6 +93,10 @@ impl ThreadView {
             Ok(Some(thread)) => {
                 for message in &thread.messages {
                     let id = message.id;
+                    if self.bodies.contains_key(&id) {
+                        continue;
+                    }
+                    self.bodies.insert(id, Loadable::Loading);
                     let store = self.store.read(cx);
                     let body = store.message_body(thread.account, message.remote_id.clone());
                     bridge::run_core_with(cx, body, move |view: &mut Self, result, cx| {
@@ -130,10 +149,24 @@ impl ThreadView {
                 v_flex()
                     .gap_0p5()
                     .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(message.from_addr.clone()),
+                        h_flex()
+                            .gap_4()
+                            .items_start()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(message.from_addr.clone()),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_xs()
+                                    .text_color(theme.text_muted)
+                                    .child(dates::full(message.date)),
+                            ),
                     )
                     .child(
                         div()
@@ -192,10 +225,10 @@ impl Render for ThreadView {
 #[cfg(test)]
 mod tests {
     use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
-    use paperplane_core::CoreError;
+    use paperplane_core::{CoreError, MailChanges, Timestamp};
 
     use super::*;
-    use crate::test_support::{core_with_mail, start, wait_for_inbox};
+    use crate::test_support::{core_with_mail, inbox_message, start, wait_for_threads};
     use crate::views::RootView;
 
     fn thread_windows(cx: &mut VisualTestContext) -> Vec<WindowHandle<ThreadView>> {
@@ -211,20 +244,35 @@ mod tests {
         thread.messages.iter().filter_map(body).collect()
     }
 
+    fn body(text: &str) -> MessageBody {
+        MessageBody {
+            text: text.to_owned(),
+            ..MessageBody::default()
+        }
+    }
+
+    async fn wait_for_bodies(
+        cx: &mut VisualTestContext,
+        view: &Entity<ThreadView>,
+        expected: Vec<Loadable<SharedString>>,
+    ) {
+        cx.condition(view, move |view, _| bodies(view) == expected)
+            .await;
+    }
+
     #[gpui::test]
-    async fn clicking_a_thread_shows_its_messages_in_one_new_window(cx: &mut TestAppContext) {
-        let (core, provider) = core_with_mail(&[("m1", "t1", "Hello"), ("m2", "t1", "Again")]);
+    async fn a_thread_opens_in_one_window_that_follows_new_mail(cx: &mut TestAppContext) {
+        let messages = vec![
+            inbox_message("m1", "t1", "Hello"),
+            inbox_message("m2", "t1", "Again"),
+        ];
+        let (core, provider) = core_with_mail(&["ada@example.com"], messages.clone());
         // m2 was deleted at Gmail after the sync stored its header.
-        provider.set_body(
-            "m1",
-            MessageBody {
-                text: "Dear Ada".to_owned(),
-                ..MessageBody::default()
-            },
-        );
+        provider.set_body("m1", body("Dear Ada"));
+        provider.set_body("m3", body("One more thing"));
         let store = start(cx, core);
         let (_root, cx) = cx.add_window_view(RootView::new);
-        wait_for_inbox(cx, &store, 1).await;
+        wait_for_threads(cx, &store, 1).await;
         cx.run_until_parked();
 
         for _ in 0..2 {
@@ -236,14 +284,22 @@ mod tests {
         assert_eq!(windows.len(), 1);
 
         let view = windows[0].root(cx).unwrap();
-        cx.condition(&view, |view, _| bodies(view).len() == 2).await;
-        view.read_with(cx, |view, _| {
-            assert_eq!(view.subject, "Hello");
-            let gone = CoreError::NotFound("message").user_message().to_owned();
-            assert_eq!(
-                bodies(view),
-                [Loadable::Ready("Dear Ada".into()), Loadable::Failed(gone)]
-            );
-        });
+        view.read_with(cx, |view, _| assert_eq!(view.subject, "Hello"));
+        let gone = CoreError::NotFound("message").user_message().to_owned();
+        let mut expected = vec![Loadable::Ready("Dear Ada".into()), Loadable::Failed(gone)];
+        wait_for_bodies(cx, &view, expected.clone()).await;
+
+        let mut messages = messages;
+        messages.push(inbox_message("m3", "t1", "And again"));
+        messages[2].date = Timestamp::from_millis(99);
+        provider.set_messages(messages);
+        provider.expect_changes(Some(MailChanges {
+            added: vec!["m3".to_owned()],
+            history_id: "101".to_owned(),
+            ..MailChanges::default()
+        }));
+        store.read_with(cx, |store, _| store.refresh());
+        expected.push(Loadable::Ready("One more thing".into()));
+        wait_for_bodies(cx, &view, expected).await;
     }
 }

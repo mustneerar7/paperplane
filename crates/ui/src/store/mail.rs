@@ -1,0 +1,427 @@
+//! The mail being looked at: one account, one of its labels, and that label's threads.
+
+use std::cmp::Reverse;
+
+use gpui::{Context, Task};
+use paperplane_core::{
+    Account, AccountId, AccountStatus, CoreResult, Label, LabelId, SystemLabel, ThreadSummary,
+};
+
+use super::{AppStore, Loadable};
+use crate::bridge;
+use crate::views::label_look;
+
+const PAGE: u32 = 100;
+
+pub(super) struct MailState {
+    account: Option<AccountId>,
+    labels: Loadable<Vec<Label>>,
+    label: Option<LabelId>,
+    threads: Loadable<Vec<ThreadSummary>>,
+    /// Whether older threads may follow the loaded ones.
+    has_more: bool,
+    loading_more: bool,
+    // The newest load of each; replacing one drops an older load that is still running.
+    labels_task: Task<()>,
+    threads_task: Task<()>,
+}
+
+impl MailState {
+    pub(super) fn new(account: Option<AccountId>) -> Self {
+        Self {
+            account,
+            labels: Loadable::Loading,
+            label: None,
+            threads: Loadable::Loading,
+            has_more: false,
+            loading_more: false,
+            labels_task: Task::ready(()),
+            threads_task: Task::ready(()),
+        }
+    }
+}
+
+/// What the footer says about the sync.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SyncLine {
+    Info(String),
+    Problem(String),
+}
+
+impl AppStore {
+    pub(crate) fn selected_account(&self) -> Option<&Account> {
+        let Loadable::Ready(accounts) = &self.accounts else {
+            return None;
+        };
+        accounts.iter().find(|a| Some(a.id) == self.mail.account)
+    }
+
+    /// The selected account's labels, in the order the sidebar shows them.
+    pub(crate) fn labels(&self) -> &[Label] {
+        match &self.mail.labels {
+            Loadable::Ready(labels) => labels,
+            Loadable::Loading | Loadable::Failed(_) => &[],
+        }
+    }
+
+    pub(crate) fn selected_label(&self) -> Option<&Label> {
+        self.labels().iter().find(|l| Some(l.id) == self.mail.label)
+    }
+
+    pub(crate) fn threads_state(&self) -> &Loadable<Vec<ThreadSummary>> {
+        &self.mail.threads
+    }
+
+    /// Whether the selected account is being synced right now.
+    pub(crate) fn is_syncing(&self) -> bool {
+        let status = self.mail.account.and_then(|id| self.sync.get(&id));
+        status.is_some_and(|status| status.running)
+    }
+
+    /// `None` until something is known about the selected account's sync.
+    pub(crate) fn sync_line(&self) -> Option<SyncLine> {
+        let account = self.selected_account()?;
+        if account.status == AccountStatus::NeedsReauth {
+            return Some(SyncLine::Problem(
+                "Google signed this account out. Sign in again under Accounts.".to_owned(),
+            ));
+        }
+        let status = self.sync.get(&account.id)?;
+        Some(match (&status.error, status.progress) {
+            (Some(error), _) => SyncLine::Problem(error.clone()),
+            (None, Some((done, total))) => SyncLine::Info(format!("Syncing {done} / {total}")),
+            // Later checks take a moment every minute, so showing them would only flicker.
+            (None, None) if !status.synced => SyncLine::Info("Syncing…".to_owned()),
+            (None, None) => SyncLine::Info("Up to date".to_owned()),
+        })
+    }
+
+    pub(crate) fn select_account(&mut self, id: AccountId, cx: &mut Context<Self>) {
+        if self.mail.account != Some(id) {
+            self.mail = MailState::new(Some(id));
+            self.reload_mail(cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn select_label(&mut self, id: LabelId, cx: &mut Context<Self>) {
+        if self.mail.label != Some(id) {
+            self.mail.label = Some(id);
+            self.mail.threads = Loadable::Loading;
+            self.reload_threads(cx);
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn select_system_label(&mut self, label: SystemLabel, cx: &mut Context<Self>) {
+        let found = self.labels().iter().find(|l| l.system() == Some(label));
+        if let Some(id) = found.map(|l| l.id) {
+            self.select_label(id, cx);
+        }
+    }
+
+    pub(super) fn reload_mail(&mut self, cx: &mut Context<Self>) {
+        let Some(account) = self.mail.account else {
+            return;
+        };
+        let labels = self.core.mail().labels(account);
+        self.mail.labels_task = bridge::run_core_with(cx, labels, Self::apply_labels);
+        self.reload_threads(cx);
+    }
+
+    // As many threads as are loaded, so a list that was scrolled down keeps its place.
+    fn reload_threads(&mut self, cx: &mut Context<Self>) {
+        let (Some(account), Some(label)) = (self.mail.account, self.mail.label) else {
+            return;
+        };
+        let loaded = match &self.mail.threads {
+            Loadable::Ready(threads) => u32::try_from(threads.len()).unwrap_or(u32::MAX),
+            Loadable::Loading | Loadable::Failed(_) => 0,
+        };
+        let limit = loaded.max(PAGE);
+        let threads = self.core.mail().threads(account, label, limit, None);
+        self.mail.loading_more = false;
+        self.mail.threads_task =
+            bridge::run_core_with(cx, threads, move |store: &mut Self, result, cx| {
+                store.apply_threads(result, limit, cx);
+            });
+    }
+
+    pub(crate) fn can_load_more(&self) -> bool {
+        self.mail.has_more && !self.mail.loading_more
+    }
+
+    /// Loads the next page of the list, unless that is already under way or there is none.
+    pub(crate) fn load_more(&mut self, cx: &mut Context<Self>) {
+        let (Some(account), Some(label)) = (self.mail.account, self.mail.label) else {
+            return;
+        };
+        let Loadable::Ready(threads) = &self.mail.threads else {
+            return;
+        };
+        let Some(last) = threads.last().filter(|_| self.can_load_more()) else {
+            return;
+        };
+        let before = Some(last.cursor());
+        let page = self.core.mail().threads(account, label, PAGE, before);
+        self.mail.loading_more = true;
+        self.mail.threads_task = bridge::run_core_with(cx, page, Self::apply_more_threads);
+    }
+
+    /// Keeps the selected account while it exists, else moves to the first one.
+    pub(super) fn apply_mail_account(&mut self, cx: &mut Context<Self>) {
+        if self.selected_account().is_some() {
+            return;
+        }
+        let first = match &self.accounts {
+            Loadable::Ready(accounts) => accounts.first().map(|a| a.id),
+            Loadable::Loading | Loadable::Failed(_) => None,
+        };
+        self.mail = MailState::new(first);
+        self.reload_mail(cx);
+    }
+
+    fn apply_labels(&mut self, result: CoreResult<Vec<Label>>, cx: &mut Context<Self>) {
+        match result {
+            Ok(mut labels) => {
+                labels.sort_by_cached_key(|label| {
+                    let look = label_look(label);
+                    (look.rank, look.name.to_lowercase(), Reverse(label.id))
+                });
+                self.mail.labels = Loadable::Ready(labels);
+                // At first there is no selection, and later its label can be deleted.
+                if self.selected_label().is_none() {
+                    self.mail.label = None;
+                    self.mail.threads = Loadable::Ready(vec![]);
+                    self.mail.has_more = false;
+                    self.select_system_label(SystemLabel::Inbox, cx);
+                }
+            }
+            Err(e) => {
+                let message = e.user_message().to_owned();
+                self.mail.labels = Loadable::Failed(message.clone());
+                self.mail.threads = Loadable::Failed(message);
+            }
+        }
+        cx.notify();
+    }
+
+    fn apply_threads(
+        &mut self,
+        result: CoreResult<Vec<ThreadSummary>>,
+        limit: u32,
+        cx: &mut Context<Self>,
+    ) {
+        self.mail.threads = match result {
+            Ok(threads) => {
+                self.mail.has_more = threads.len() >= limit as usize;
+                Loadable::Ready(threads)
+            }
+            Err(e) => Loadable::Failed(e.user_message().to_owned()),
+        };
+        cx.notify();
+    }
+
+    fn apply_more_threads(
+        &mut self,
+        result: CoreResult<Vec<ThreadSummary>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.mail.loading_more = false;
+        match result {
+            Ok(page) => {
+                self.mail.has_more = page.len() >= PAGE as usize;
+                if let Loadable::Ready(threads) = &mut self.mail.threads {
+                    threads.extend(page);
+                }
+            }
+            Err(e) => {
+                // Or the list would ask again on every frame.
+                self.mail.has_more = false;
+                self.apply_error(e.user_message().to_owned(), cx);
+            }
+        }
+        cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{Entity, TestAppContext};
+    use paperplane_core::test_support::MailCall;
+    use paperplane_core::{CoreError, CoreEvent, MailChanges};
+
+    use super::*;
+    use crate::test_support::{
+        core_with_mail, inbox_message, memory_core, start, wait_for_threads,
+    };
+
+    fn subjects(store: &AppStore) -> Vec<String> {
+        match store.threads_state() {
+            Loadable::Ready(threads) => threads.iter().map(|t| t.subject.clone()).collect(),
+            _ => vec![],
+        }
+    }
+
+    async fn wait_for_sync(cx: &mut TestAppContext, store: &Entity<AppStore>) {
+        let done = Some(SyncLine::Info("Up to date".to_owned()));
+        cx.condition(store, move |store, _| {
+            store.sync_line() == done && !store.is_syncing()
+        })
+        .await;
+    }
+
+    #[gpui::test]
+    async fn mail_is_synced_at_start_and_again_on_refresh(cx: &mut TestAppContext) {
+        let messages = vec![
+            inbox_message("m1", "t1", "Hello"),
+            inbox_message("m2", "t2", "Bye"),
+        ];
+        let (core, provider) = core_with_mail(&["ada@example.com"], messages);
+        let store = start(cx, core);
+        wait_for_threads(cx, &store, 2).await;
+        wait_for_sync(cx, &store).await;
+
+        provider.take_calls();
+        provider.expect_changes(Some(MailChanges {
+            deleted: vec!["m1".to_owned()],
+            history_id: "101".to_owned(),
+            ..MailChanges::default()
+        }));
+        store.read_with(cx, |store, _| store.refresh());
+        wait_for_threads(cx, &store, 1).await;
+        wait_for_sync(cx, &store).await;
+        let asked = |c: &MailCall| matches!(c, MailCall::ChangesSince(_));
+        assert_eq!(provider.take_calls().into_iter().filter(asked).count(), 1);
+    }
+
+    #[gpui::test]
+    async fn the_inbox_is_selected_first_and_labels_list_their_own_threads(
+        cx: &mut TestAppContext,
+    ) {
+        let mut receipt = inbox_message("m1", "t1", "Receipt");
+        receipt.label_remote_ids = vec!["Label_7".to_owned()];
+        let messages = vec![receipt, inbox_message("m2", "t2", "Hello")];
+        let (core, _provider) = core_with_mail(&["ada@example.com"], messages);
+        let store = start(cx, core);
+        wait_for_sync(cx, &store).await;
+        wait_for_threads(cx, &store, 1).await;
+
+        let receipts = store.read_with(cx, |store, _| {
+            assert_eq!(subjects(store), ["Hello"]);
+            let names: Vec<_> = store.labels().iter().map(|l| l.name.as_str()).collect();
+            assert_eq!(names, ["INBOX", "IMPORTANT", "SENT", "DRAFT", "Receipts"]);
+            store.labels()[4].id
+        });
+        store.update(cx, |store, cx| store.select_label(receipts, cx));
+        wait_for_threads(cx, &store, 1).await;
+        store.read_with(cx, |store, _| assert_eq!(subjects(store), ["Receipt"]));
+
+        store.update(cx, |store, cx| {
+            store.select_system_label(SystemLabel::Sent, cx);
+        });
+        wait_for_threads(cx, &store, 0).await;
+    }
+
+    #[gpui::test]
+    async fn older_threads_load_a_page_at_a_time_and_survive_a_reload(cx: &mut TestAppContext) {
+        let messages = (0..250)
+            .map(|i| inbox_message(&format!("m{i}"), &format!("t{i}"), &format!("{i}")))
+            .collect();
+        let (core, _provider) = core_with_mail(&["ada@example.com"], messages);
+        let store = start(cx, core);
+        wait_for_sync(cx, &store).await;
+        wait_for_threads(cx, &store, 100).await;
+
+        for loaded in [200, 250] {
+            store.update(cx, |store, cx| {
+                store.load_more(cx);
+                assert!(!store.can_load_more(), "one page at a time");
+            });
+            wait_for_threads(cx, &store, loaded).await;
+        }
+        store.read_with(cx, |store, _| {
+            assert!(!store.can_load_more());
+            let all: Vec<_> = (0..250).rev().map(|i| i.to_string()).collect();
+            assert_eq!(subjects(store), all);
+        });
+
+        store.update(cx, |store, cx| store.reload_mail(cx));
+        cx.run_until_parked();
+        wait_for_threads(cx, &store, 250).await;
+    }
+
+    #[gpui::test]
+    async fn one_account_shows_at_a_time(cx: &mut TestAppContext) {
+        let emails = ["ada@example.com", "bob@example.com"];
+        let (core, _provider) = core_with_mail(&emails, vec![inbox_message("m1", "t1", "Hello")]);
+        let store = start(cx, core);
+        wait_for_threads(cx, &store, 1).await;
+        let selected = |store: &AppStore| store.selected_account().unwrap().email.clone();
+        store.read_with(cx, |store, _| assert_eq!(selected(store), emails[0]));
+
+        store.update(cx, |store, cx| store.select_account(AccountId::new(2), cx));
+        wait_for_threads(cx, &store, 1).await;
+        store.read_with(cx, |store, _| assert_eq!(selected(store), emails[1]));
+
+        // Signing out the one being looked at moves on to the one that is left.
+        store.update(cx, |store, cx| store.sign_out(AccountId::new(2), cx));
+        cx.condition(&store, move |store, _| {
+            store
+                .selected_account()
+                .is_some_and(|a| a.email == emails[0])
+        })
+        .await;
+        wait_for_threads(cx, &store, 1).await;
+    }
+
+    #[gpui::test]
+    async fn signing_out_of_the_last_account_leaves_no_mail(cx: &mut TestAppContext) {
+        let messages = vec![inbox_message("m1", "t1", "Hello")];
+        let (core, _provider) = core_with_mail(&["ada@example.com"], messages);
+        let store = start(cx, core);
+        wait_for_threads(cx, &store, 1).await;
+        store.update(cx, |store, cx| store.sign_out(AccountId::new(1), cx));
+        cx.condition(&store, |store, _| {
+            store.selected_account().is_none() && store.labels().is_empty()
+        })
+        .await;
+        store.read_with(cx, |store, _| {
+            assert!(subjects(store).is_empty());
+            assert_eq!(store.sync_line(), None);
+        });
+    }
+
+    #[gpui::test]
+    async fn the_footer_follows_the_sync(cx: &mut TestAppContext) {
+        let store = start(cx, memory_core());
+        let account = crate::test_support::account("ada@example.com");
+        let id = account.id;
+        store.update(cx, |store, cx| store.apply_accounts(vec![account], cx));
+        let error = CoreError::Network("offline".to_owned());
+        let problem = SyncLine::Problem(error.user_message().to_owned());
+        let info = |text: &str| SyncLine::Info(text.to_owned());
+        for (event, expected) in [
+            (CoreEvent::SyncStarted(id), info("Syncing…")),
+            (
+                CoreEvent::SyncProgress {
+                    account: id,
+                    done: 340,
+                    total: 2000,
+                },
+                info("Syncing 340 / 2000"),
+            ),
+            (CoreEvent::SyncFailed(id, error), problem.clone()),
+            (CoreEvent::SyncStarted(id), problem),
+            (CoreEvent::SyncFinished(id), info("Up to date")),
+            (CoreEvent::SyncStarted(id), info("Up to date")),
+        ] {
+            store.update(cx, |store, cx| store.apply_core_event(event, cx));
+            store.read_with(cx, |store, _| assert_eq!(store.sync_line(), Some(expected)));
+        }
+        store.update(cx, |store, cx| {
+            store.apply_account_status(id, AccountStatus::NeedsReauth, cx);
+            assert!(matches!(store.sync_line(), Some(SyncLine::Problem(_))));
+        });
+    }
+}

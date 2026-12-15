@@ -6,6 +6,7 @@
 mod actions;
 mod assets;
 mod bridge;
+mod dates;
 mod store;
 #[cfg(test)]
 mod test_support;

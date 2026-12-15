@@ -8,9 +8,9 @@ mod layout;
 mod navigation;
 mod pages;
 mod root;
-mod samples;
 mod sidebar;
 mod thread;
 
 pub(crate) use compose::ComposeView;
+pub(crate) use navigation::label_look;
 pub(crate) use root::RootView;

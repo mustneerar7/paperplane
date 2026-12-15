@@ -1,0 +1,28 @@
+{
+  "id": "m4",
+  "threadId": "t3",
+  "labelIds": [
+    "SENT"
+  ],
+  "snippet": "Snippet of m4",
+  "historyId": "990",
+  "internalDate": "1765845000000",
+  "sizeEstimate": 2048,
+  "payload": {
+    "mimeType": "text/plain",
+    "headers": [
+      {
+        "name": "From",
+        "value": "Ada <ada@example.com>"
+      },
+      {
+        "name": "To",
+        "value": "Bob <bob@example.com>"
+      },
+      {
+        "name": "Subject",
+        "value": "Holiday photos"
+      }
+    ]
+  }
+}

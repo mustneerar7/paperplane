@@ -47,43 +47,45 @@ pub(crate) fn core_with_provider() -> (Core, Arc<FakeAuthProvider>) {
     (core, provider)
 }
 
-/// A core with a signed-in account whose inbox holds these messages, newest last, each given
-/// as id, thread id and subject. The bodies are up to the test.
-pub(crate) fn core_with_mail(messages: &[(&str, &str, &str)]) -> (Core, Arc<FakeMailProvider>) {
+/// Core for these signed-in accounts, which all hold the same messages, given oldest first.
+/// The bodies are up to the test.
+pub(crate) fn core_with_mail(
+    emails: &[&str],
+    mut messages: Vec<NewMessage>,
+) -> (Core, Arc<FakeMailProvider>) {
     let accounts = Arc::new(InMemoryAccounts::new());
-    let account = accounts.insert(&login_outcome("ada@example.com").account);
     let secrets = Arc::new(InMemorySecretStore::new());
-    secrets
-        .put(account.unwrap().id, &Secret::new("refresh-token"))
-        .unwrap();
     let auth = FakeAuthProvider::new();
-    auth.expect_refresh(Ok(access_grant()));
-
     let provider = Arc::new(FakeMailProvider::new());
-    let inbox = NewLabel {
-        remote_id: "INBOX".to_owned(),
-        name: "INBOX".to_owned(),
-        kind: LabelKind::System,
-        unread_count: 0,
-    };
-    for _ in 0..2 {
-        provider.expect_labels(Ok(vec![inbox.clone()]));
+    let labels = [
+        ("INBOX", "INBOX", LabelKind::System, 3),
+        ("SENT", "SENT", LabelKind::System, 0),
+        ("IMPORTANT", "IMPORTANT", LabelKind::System, 0),
+        ("DRAFT", "DRAFT", LabelKind::System, 0),
+        ("CATEGORY_SOCIAL", "CATEGORY_SOCIAL", LabelKind::System, 0),
+        ("Label_7", "Receipts", LabelKind::User, 2),
+    ]
+    .map(|(remote_id, name, kind, unread_count)| NewLabel {
+        remote_id: remote_id.to_owned(),
+        name: name.to_owned(),
+        kind,
+        unread_count,
+    });
+    for email in emails {
+        let account = accounts.insert(&login_outcome(email).account).unwrap();
+        secrets
+            .put(account.id, &Secret::new("refresh-token"))
+            .unwrap();
+        auth.expect_refresh(Ok(access_grant()));
+        // Every sync that finds changes asks for the labels.
+        for _ in 0..3 {
+            provider.expect_labels(Ok(labels.to_vec()));
+        }
     }
     provider.set_history_id("100");
-    let messages = (1..)
-        .zip(messages)
-        .map(|(date, (id, thread, subject))| NewMessage {
-            remote_id: (*id).to_owned(),
-            thread_remote_id: (*thread).to_owned(),
-            from_addr: "Bob <bob@example.com>".to_owned(),
-            to_addrs: "ada@example.com".to_owned(),
-            subject: (*subject).to_owned(),
-            date: Timestamp::from_millis(date),
-            snippet: String::new(),
-            size: 100,
-            label_remote_ids: vec!["INBOX".to_owned()],
-        });
-    let mut messages: Vec<_> = messages.collect();
+    for (date, message) in (1..).zip(&mut messages) {
+        message.date = Timestamp::from_millis(date);
+    }
     messages.reverse();
     provider.set_messages(messages);
 
@@ -99,6 +101,20 @@ pub(crate) fn core_with_mail(messages: &[(&str, &str, &str)]) -> (Core, Arc<Fake
         .build()
         .unwrap();
     (core, provider)
+}
+
+pub(crate) fn inbox_message(id: &str, thread: &str, subject: &str) -> NewMessage {
+    NewMessage {
+        remote_id: id.to_owned(),
+        thread_remote_id: thread.to_owned(),
+        from_addr: "Bob <bob@example.com>".to_owned(),
+        to_addrs: "ada@example.com".to_owned(),
+        subject: subject.to_owned(),
+        date: Timestamp::from_millis(0),
+        snippet: String::new(),
+        size: 100,
+        label_remote_ids: vec!["INBOX".to_owned()],
+    }
 }
 
 pub(crate) fn access_grant() -> AccessGrant {
@@ -171,14 +187,14 @@ pub(crate) async fn wait_for_counter(
         .await;
 }
 
-pub(crate) async fn wait_for_inbox(
+pub(crate) async fn wait_for_threads(
     cx: &mut TestAppContext,
     store: &Entity<AppStore>,
     threads: usize,
 ) {
     cx.condition(
         store,
-        |store, _| matches!(store.inbox_state(), Loadable::Ready(t) if t.len() == threads),
+        |store, _| matches!(store.threads_state(), Loadable::Ready(t) if t.len() == threads),
     )
     .await;
 }

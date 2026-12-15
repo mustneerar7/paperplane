@@ -1,0 +1,28 @@
+{
+  "id": "m5",
+  "threadId": "t4",
+  "labelIds": [
+    "Label_7"
+  ],
+  "snippet": "Snippet of m5",
+  "historyId": "990",
+  "internalDate": "1765845600000",
+  "sizeEstimate": 2048,
+  "payload": {
+    "mimeType": "text/plain",
+    "headers": [
+      {
+        "name": "From",
+        "value": "Shop <shop@example.com>"
+      },
+      {
+        "name": "To",
+        "value": "Ada <ada@example.com>"
+      },
+      {
+        "name": "Subject",
+        "value": "Your receipt"
+      }
+    ]
+  }
+}
