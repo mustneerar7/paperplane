@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use crate::error::CoreResult;
 use crate::model::{
-    AccountId, NewAccount, NewLabel, NewMessage, ProviderKind, Secret, SystemLabel,
+    AccountId, MailChanges, NewAccount, NewLabel, NewMessage, ProviderKind, Secret, SystemLabel,
 };
 
 /// What provider methods return: a `Send` future that owns everything it needs.
@@ -118,7 +118,6 @@ pub struct MessageFilter {
 /// stores what it returns.
 ///
 /// Methods arriving later in M2:
-/// - `incremental_sync(account, state, sink)` applies changes since the cursor.
 /// - `fetch_body(account, message_id)` downloads one message body.
 pub trait MailProvider: Send + Sync {
     fn kind(&self) -> ProviderKind;
@@ -136,6 +135,15 @@ pub trait MailProvider: Send + Sync {
         account: AccountId,
         tokens: Arc<dyn AccessTokens>,
     ) -> ProviderFuture<String>;
+
+    /// What changed since the cursor `history_id`. `None` if the provider no longer keeps
+    /// changes from that far back.
+    fn changes_since(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        history_id: String,
+    ) -> ProviderFuture<Option<MailChanges>>;
 
     /// The remote ids of the messages `filter` matches, newest first.
     fn list_messages(

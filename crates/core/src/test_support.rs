@@ -9,9 +9,9 @@ use futures::channel::oneshot;
 
 use crate::error::{CoreError, CoreResult};
 use crate::model::{
-    Account, AccountId, AccountStatus, Label, LabelId, MessageBatch, NewAccount, NewLabel,
-    NewMessage, ProviderKind, Secret, SettingKey, SyncState, Thread, ThreadCursor, ThreadId,
-    ThreadSummary, Timestamp,
+    Account, AccountId, AccountStatus, Label, LabelId, MailChanges, MessageBatch, NewAccount,
+    NewLabel, NewMessage, ProviderKind, Secret, SettingKey, SyncState, SystemLabel, Thread,
+    ThreadCursor, ThreadId, ThreadSummary, Timestamp,
 };
 use crate::ports::{
     AccountRepository, MailRepository, SecretStore, SettingsRepository, SyncStateRepository,
@@ -171,6 +171,7 @@ impl AccountRepository for InMemoryAccounts {
 #[derive(Debug, Default)]
 pub struct InMemoryMail {
     state: Mutex<MailState>,
+    sync_state: Arc<InMemorySyncState>,
 }
 
 #[derive(Debug, Default)]
@@ -183,6 +184,14 @@ struct MailState {
 impl InMemoryMail {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Stores the cursor of each batch in `sync_state`, as the database does.
+    pub fn with_sync_state(sync_state: Arc<InMemorySyncState>) -> Self {
+        Self {
+            sync_state,
+            ..Self::default()
+        }
     }
 
     /// The account's messages, in the order they were first stored.
@@ -224,7 +233,6 @@ impl MailRepository for InMemoryMail {
         Ok(())
     }
 
-    /// Ignores the batch's cursor: sync state is a separate fake.
     fn upsert_messages(&self, account: AccountId, batch: &MessageBatch) -> CoreResult<()> {
         let mut state = lock(&self.state);
         for new in &batch.messages {
@@ -237,7 +245,10 @@ impl MailRepository for InMemoryMail {
                 None => state.messages.push((account, new.clone())),
             }
         }
-        Ok(())
+        match &batch.history_id {
+            Some(history_id) => self.sync_state.set_history_id(account, history_id),
+            None => Ok(()),
+        }
     }
 
     fn set_message_labels(
@@ -271,6 +282,12 @@ impl MailRepository for InMemoryMail {
         let stored = self.messages(account);
         let is_missing = |id: &&String| !stored.iter().any(|m| m.remote_id == **id);
         Ok(remote_ids.iter().filter(is_missing).cloned().collect())
+    }
+
+    fn message_ids(&self, account: AccountId) -> CoreResult<Vec<String>> {
+        let mut messages = self.messages(account);
+        messages.sort_by_key(|m| std::cmp::Reverse(m.date));
+        Ok(messages.into_iter().map(|m| m.remote_id).collect())
     }
 
     fn list_labels(&self, account: AccountId) -> CoreResult<Vec<Label>> {
@@ -360,6 +377,7 @@ pub struct FakeMailProvider {
 #[derive(Debug, Default)]
 struct FakeMailbox {
     labels: VecDeque<CoreResult<Vec<NewLabel>>>,
+    changes: VecDeque<Option<MailChanges>>,
     history_id: String,
     messages: Vec<NewMessage>,
     fetches_left: Option<usize>,
@@ -372,6 +390,7 @@ struct FakeMailbox {
 pub enum MailCall {
     Labels,
     HistoryId,
+    ChangesSince(String),
     List(MessageFilter),
     Fetch(Vec<String>),
 }
@@ -384,6 +403,12 @@ impl FakeMailProvider {
     /// Queues the answer to the next label list; with nothing queued, there are no labels.
     pub fn expect_labels(&self, result: CoreResult<Vec<NewLabel>>) {
         lock(&self.state).labels.push_back(result);
+    }
+
+    /// Queues the answer to the next question about changes, where `None` is an expired
+    /// cursor; with nothing queued, nothing changed.
+    pub fn expect_changes(&self, changes: Option<MailChanges>) {
+        lock(&self.state).changes.push_back(changes);
     }
 
     pub fn set_history_id(&self, history_id: &str) {
@@ -452,7 +477,23 @@ impl MailProvider for FakeMailProvider {
         })
     }
 
-    /// Ignores the filter's age, as the fake has no clock.
+    fn changes_since(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        history_id: String,
+    ) -> ProviderFuture<Option<MailChanges>> {
+        let call = MailCall::ChangesSince(history_id);
+        self.answer(account, tokens, call, |mailbox| {
+            let unchanged = MailChanges {
+                history_id: mailbox.history_id.clone(),
+                ..MailChanges::default()
+            };
+            Ok(mailbox.changes.pop_front().unwrap_or(Some(unchanged)))
+        })
+    }
+
+    /// Ignores the filter's age, as the fake has no clock. Leaves out trash, as Gmail does.
     fn list_messages(
         &self,
         account: AccountId,
@@ -461,9 +502,8 @@ impl MailProvider for FakeMailProvider {
     ) -> ProviderFuture<Vec<String>> {
         self.answer(account, tokens, MailCall::List(filter), move |mailbox| {
             let matches = |m: &&NewMessage| {
-                filter
-                    .label
-                    .is_none_or(|l| m.label_remote_ids.iter().any(|id| id == l.remote_id()))
+                let has = |l: SystemLabel| m.label_remote_ids.iter().any(|id| id == l.remote_id());
+                filter.label.is_none_or(has) && !has(SystemLabel::Trash)
             };
             let found = mailbox.messages.iter().filter(matches).take(filter.limit);
             Ok(found.map(|m| m.remote_id.clone()).collect())

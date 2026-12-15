@@ -187,6 +187,16 @@ impl DieselMail {
             .collect())
     }
 
+    fn all_message_ids(&self, account: AccountId) -> Result<Vec<String>, DbError> {
+        let mut conn = self.pool.get()?;
+        let ids = messages::table
+            .filter(messages::account_id.eq(account.get()))
+            .select(messages::remote_id)
+            .order((messages::date.desc(), messages::id))
+            .load(&mut conn)?;
+        Ok(ids)
+    }
+
     fn all_labels(&self, account: AccountId) -> Result<Vec<Label>, DbError> {
         let mut conn = self.pool.get()?;
         labels::table
@@ -276,6 +286,10 @@ impl MailRepository for DieselMail {
         remote_ids: &[String],
     ) -> CoreResult<Vec<String>> {
         Ok(self.not_stored(account, remote_ids)?)
+    }
+
+    fn message_ids(&self, account: AccountId) -> CoreResult<Vec<String>> {
+        Ok(self.all_message_ids(account)?)
     }
 
     fn list_labels(&self, account: AccountId) -> CoreResult<Vec<Label>> {
@@ -737,6 +751,19 @@ mod tests {
         }
         let missing = db.mail().missing_messages(ann, &strings(&["3", "2", "1"]));
         assert_eq!(missing, Ok(strings(&["3", "1"])));
+    }
+
+    #[test]
+    fn message_ids_are_this_accounts_newest_first() {
+        let db = Database::open_in_memory().unwrap();
+        let ann = add_account(&db, "ann@example.com");
+        let bob = add_account(&db, "bob@example.com");
+        for (account, id, date) in [(ann, "1", 1000), (bob, "2", 2000), (ann, "3", 3000)] {
+            db.mail()
+                .upsert_messages(account, &batch(&[message(id, "t", date, &[])]))
+                .unwrap();
+        }
+        assert_eq!(db.mail().message_ids(ann), Ok(strings(&["3", "1"])));
     }
 
     #[test]

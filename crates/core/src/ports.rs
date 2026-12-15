@@ -53,6 +53,8 @@ pub trait MailRepository: Send + Sync {
         account: AccountId,
         remote_ids: &[String],
     ) -> CoreResult<Vec<String>>;
+    /// The remote id of every stored message, newest first.
+    fn message_ids(&self, account: AccountId) -> CoreResult<Vec<String>>;
     fn list_labels(&self, account: AccountId) -> CoreResult<Vec<Label>>;
     /// Threads with a message under `label`, newest first, continuing after `before`.
     fn list_threads(

@@ -22,9 +22,9 @@ pub mod test_support;
 pub use error::{AuthError, CoreError, CoreResult};
 pub use events::{CoreEvent, EventBus, EventReceiver, EventRecvError};
 pub use model::{
-    Account, AccountId, AccountStatus, Appearance, Avatar, Label, LabelId, LabelKind, MessageBatch,
-    MessageHeader, MessageId, NewAccount, NewLabel, NewMessage, ProviderKind, Secret, SettingKey,
-    SyncState, SystemLabel, Thread, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
+    Account, AccountId, AccountStatus, Appearance, Avatar, Label, LabelId, LabelKind, MailChanges,
+    MessageBatch, MessageHeader, MessageId, NewAccount, NewLabel, NewMessage, ProviderKind, Secret,
+    SettingKey, SyncState, SystemLabel, Thread, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
 };
 pub use ports::{
     AccountRepository, MailRepository, SecretStore, SettingsRepository, SyncStateRepository,

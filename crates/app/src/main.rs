@@ -125,7 +125,7 @@ mod tests {
     /// Run by hand to check a whole real sign-in through core: Google, the account row in
     /// a throwaway database, and the refresh token in the real Keychain under a test
     /// service, which the test deletes again. It then runs the first full sync into that
-    /// database and prints counts and times only. Reads the app's own `google-client.toml`.
+    /// database, then an incremental one, and prints counts and times only. Reads the app's own `google-client.toml`.
     /// `cargo test -p paperplane -- --ignored --nocapture manual`
     #[test]
     #[ignore = "opens a browser for a real Google sign-in and writes to the Keychain"]
@@ -161,7 +161,7 @@ mod tests {
 
         let stored = secrets.get(account.id).unwrap();
         let started = Instant::now();
-        let mut sync = core.sync().full_sync(account.id);
+        let mut sync = core.sync().sync(account.id);
         let (mut seen, mut inbox_shown) = (vec![], None);
         let synced = block_on(async {
             loop {
@@ -179,10 +179,15 @@ mod tests {
             }
         });
         let took = started.elapsed();
+        // The second sync goes through Gmail's history instead.
+        let started = Instant::now();
+        let again = block_on(core.sync().sync(account.id));
+        let again_took = started.elapsed();
         // Clean up before asserting, so a failure leaves nothing in the Keychain.
         secrets.delete(account.id).unwrap();
         assert!(stored.is_some(), "no refresh token in the Keychain");
         assert_eq!(synced, Ok(()));
+        assert_eq!(again, Ok(()));
         assert_eq!(
             block_on(core.accounts().list()).unwrap(),
             vec![account.clone()]
@@ -214,14 +219,11 @@ mod tests {
             .iter()
             .filter(|m| m.subject.contains("=?") || m.from_addr.contains("=?"))
             .count();
-        let total = seen.iter().rev().find_map(|e| match e {
-            CoreEvent::SyncProgress { total, .. } => Some(*total),
-            _ => None,
-        });
+        let total = db.mail().message_ids(account.id).unwrap().len();
         // Only the email, counts and times: never a token, nor anything from the mail.
         eprintln!(
-            "Signed in as {}: {} labels; inbox shown after {inbox_shown:?}; {total:?} messages \
-             in {took:?}; {} inbox threads holding {} messages, {encoded} with encoded headers.",
+            "Signed in as {}: {} labels; inbox shown after {inbox_shown:?}; {total} messages \
+             in {took:?}, then up to date in {again_took:?}; {} inbox threads holding {} messages, {encoded} with encoded headers.",
             account.email,
             labels.len(),
             threads.len(),

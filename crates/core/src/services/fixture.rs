@@ -37,8 +37,8 @@ impl Fixture {
 
     fn build(secrets: Arc<dyn SecretStore>, with_provider: bool) -> Self {
         let accounts = Arc::new(InMemoryAccounts::new());
-        let mail = Arc::new(InMemoryMail::new());
         let sync_state = Arc::new(InMemorySyncState::new());
+        let mail = Arc::new(InMemoryMail::with_sync_state(sync_state.clone()));
         let provider = Arc::new(FakeAuthProvider::new());
         let mail_provider = Arc::new(FakeMailProvider::new());
         let mut builder = CoreBuilder::new(CoreRuntime::new().unwrap())

@@ -188,6 +188,25 @@ pub struct MessageBatch {
     pub history_id: Option<String>,
 }
 
+/// What changed in a mailbox since a cursor. Messages are named by remote id, each in one
+/// list only.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MailChanges {
+    /// New to the mailbox, or moved back to the inbox.
+    pub added: Vec<String>,
+    /// Got or lost any other label, read and unread included.
+    pub relabelled: Vec<String>,
+    pub deleted: Vec<String>,
+    /// The cursor to continue from once these changes are stored.
+    pub history_id: String,
+}
+
+impl MailChanges {
+    pub fn is_empty(&self) -> bool {
+        self.added.is_empty() && self.relabelled.is_empty() && self.deleted.is_empty()
+    }
+}
+
 /// How far an account has synced. All empty before its first sync.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SyncState {

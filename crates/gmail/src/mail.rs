@@ -1,12 +1,13 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use futures::future::try_join_all;
 use paperplane_core::{
-    AccessTokens, AccountId, CoreResult, LabelKind, MailProvider, MessageFilter, NewLabel,
-    NewMessage, ProviderFuture, ProviderKind, SystemLabel, Timestamp,
+    AccessTokens, AccountId, CoreResult, LabelKind, MailChanges, MailProvider, MessageFilter,
+    NewLabel, NewMessage, ProviderFuture, ProviderKind, SystemLabel, Timestamp,
 };
 
-use crate::api::{GmailApi, GmailLabel, GmailMessage, Mailbox};
+use crate::api::{GmailApi, GmailLabel, GmailMessage, History, Mailbox};
 
 impl MailProvider for GmailApi {
     fn kind(&self) -> ProviderKind {
@@ -29,6 +30,16 @@ impl MailProvider for GmailApi {
     ) -> ProviderFuture<String> {
         let mailbox = self.mailbox(account, tokens);
         Box::pin(async move { Ok(mailbox.profile().await?.history_id) })
+    }
+
+    fn changes_since(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        history_id: String,
+    ) -> ProviderFuture<Option<MailChanges>> {
+        let mailbox = self.mailbox(account, tokens);
+        Box::pin(async move { Ok(mailbox.history(&history_id).await?.map(changes)) })
     }
 
     fn list_messages(
@@ -102,6 +113,44 @@ fn new_label(label: GmailLabel) -> NewLabel {
         name: label.name,
         unread_count: label.messages_unread.unwrap_or(0),
     }
+}
+
+// A message can come up many times in one history. Only where it ended up matters, since core
+// fetches it as it is now.
+fn changes(history: History) -> MailChanges {
+    let mut changes = MailChanges {
+        history_id: history.history_id,
+        ..MailChanges::default()
+    };
+    let mut relabelled = vec![];
+    for record in history.records {
+        changes
+            .added
+            .extend(record.messages_added.into_iter().map(|c| c.message.id));
+        changes
+            .deleted
+            .extend(record.messages_deleted.into_iter().map(|c| c.message.id));
+        for change in record.labels_added {
+            let inbox = SystemLabel::Inbox.remote_id();
+            if change.label_ids.iter().any(|id| id == inbox) {
+                changes.added.push(change.message.id);
+            } else {
+                relabelled.push(change.message.id);
+            }
+        }
+        relabelled.extend(record.labels_removed.into_iter().map(|c| c.message.id));
+    }
+    changes.relabelled = relabelled;
+
+    let mut seen = HashSet::new();
+    for list in [
+        &mut changes.deleted,
+        &mut changes.added,
+        &mut changes.relabelled,
+    ] {
+        list.retain(|id| seen.insert(id.clone()));
+    }
+    changes
 }
 
 fn new_message(message: GmailMessage) -> NewMessage {
@@ -269,6 +318,42 @@ mod tests {
             Ok(vec!["a".to_owned()])
         );
         assert_eq!(list(None, Some(90)).await, Ok(vec!["b".to_owned()]));
+    }
+
+    #[tokio::test]
+    async fn history_is_reduced_to_one_change_per_message() {
+        let server = MockServer::start().await;
+        mount(
+            &server,
+            "GET",
+            "/me/history",
+            200,
+            r#"{"historyId":"20","history":[
+                {"messagesAdded":[{"message":{"id":"new","threadId":"t"}},
+                                  {"message":{"id":"brief","threadId":"t"}}]},
+                {"labelsRemoved":[{"message":{"id":"new","threadId":"t"},"labelIds":["UNREAD"]},
+                                  {"message":{"id":"read","threadId":"t"},"labelIds":["UNREAD"]}]},
+                {"labelsAdded":[{"message":{"id":"read","threadId":"t"},"labelIds":["STARRED"]},
+                                {"message":{"id":"back","threadId":"t"},"labelIds":["INBOX"]}]},
+                {"messagesDeleted":[{"message":{"id":"brief","threadId":"t"}}]}]}"#,
+        )
+        .await;
+        let changes = api_for(&server)
+            .changes_since(AccountId::new(1), tokens(), "10".to_owned())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(changes.added, ["new", "back"]);
+        assert_eq!(changes.relabelled, ["read"]);
+        assert_eq!(changes.deleted, ["brief"]);
+        assert_eq!(changes.history_id, "20");
+    }
+
+    #[tokio::test]
+    async fn an_expired_cursor_has_no_changes_to_give() {
+        let server = MockServer::start().await;
+        let changes = api_for(&server).changes_since(AccountId::new(1), tokens(), "1".to_owned());
+        assert_eq!(changes.await, Ok(None));
     }
 
     #[tokio::test]
