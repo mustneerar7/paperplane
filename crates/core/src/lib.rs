@@ -40,7 +40,7 @@ pub use services::{
     SyncService,
 };
 
-use crate::services::TokenCache;
+use crate::services::{Scheduler, TokenCache};
 
 /// The single cloneable handle to core that the UI and app hold.
 #[derive(Clone)]
@@ -60,6 +60,7 @@ pub(crate) struct Inner {
     pub(crate) providers: Arc<HashMap<ProviderKind, Arc<dyn AuthProvider>>>,
     pub(crate) mail_providers: HashMap<ProviderKind, Arc<dyn MailProvider>>,
     pub(crate) tokens: Arc<TokenCache>,
+    pub(crate) scheduler: Arc<Scheduler>,
     pub(crate) counter_lock: Arc<Mutex<()>>,
     pub(crate) login_lock: Arc<Mutex<()>>,
 }
@@ -193,6 +194,7 @@ impl CoreBuilder {
                 providers: Arc::new(self.providers),
                 mail_providers: self.mail_providers,
                 tokens: Arc::new(TokenCache::default()),
+                scheduler: Arc::new(Scheduler::new()),
                 counter_lock: Arc::new(Mutex::new(())),
                 login_lock: Arc::new(Mutex::new(())),
             }),

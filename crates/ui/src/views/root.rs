@@ -10,6 +10,7 @@ use crate::views::layout::{h_flex, v_flex};
 use crate::views::navigation::Page;
 use crate::views::pages::{AccountsPage, InboxPage, MailboxPage};
 use crate::views::sidebar::sidebar;
+use crate::window::report_focus;
 
 pub(crate) struct RootView {
     page: Page,
@@ -23,6 +24,7 @@ pub(crate) struct RootView {
 
 impl RootView {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        report_focus(window, cx);
         let store = AppStore::global(cx);
         let messages = cx.subscribe(&store, |this, _, event: &StoreEvent, cx| {
             let (StoreEvent::Error(message) | StoreEvent::Notice(message)) = event;
@@ -197,6 +199,25 @@ mod tests {
         cx.simulate_keystrokes("cmd-1 up");
         cx.run_until_parked();
         assert_eq!(store.read_with(cx, |store, _| store.counter()), Some(2));
+    }
+
+    #[gpui::test]
+    async fn the_store_knows_whether_a_window_is_active(cx: &mut TestAppContext) {
+        let store = start(cx, memory_core());
+        let (_root, cx) = cx.add_window_view(RootView::new);
+        let foreground = |cx: &mut gpui::VisualTestContext| {
+            cx.run_until_parked();
+            store.read_with(cx, |store, _| store.is_foreground())
+        };
+        cx.update(|window, _| window.activate_window());
+        assert!(foreground(cx));
+        // The new window takes over from this one.
+        cx.simulate_keystrokes("cmd-n");
+        assert!(foreground(cx));
+        cx.update(|window, _| window.activate_window());
+        assert!(foreground(cx));
+        cx.deactivate_window();
+        assert!(!foreground(cx));
     }
 
     fn is_dark(cx: &mut gpui::VisualTestContext) -> bool {

@@ -12,6 +12,10 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
+[dev-dependencies]
+# A clock that tests can pause.
+tokio = { workspace = true, features = ["test-util"] }
+
 [features]
 # In-memory fakes of the ports, for tests in core and other crates.
 test-support = []

@@ -14,7 +14,7 @@ use crate::store::{AppStore, Loadable};
 use crate::theme::{BODY_FONT, Theme};
 use crate::views::components::heading;
 use crate::views::layout::v_flex;
-use crate::window::titlebar;
+use crate::window::{report_focus, titlebar};
 
 pub(crate) struct ThreadView {
     id: ThreadId,
@@ -48,13 +48,19 @@ impl ThreadView {
             titlebar: Some(titlebar(subject.clone())),
             ..Default::default()
         };
-        cx.open_window(options, move |_, cx| {
-            cx.new(|cx| Self::new(id, subject, cx))
+        cx.open_window(options, move |window, cx| {
+            cx.new(|cx| Self::new(id, subject, window, cx))
         })
         .detach_and_log_err(cx);
     }
 
-    fn new(id: ThreadId, subject: SharedString, cx: &mut Context<Self>) -> Self {
+    fn new(
+        id: ThreadId,
+        subject: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        report_focus(window, cx);
         let store = AppStore::global(cx);
         let thread = store.read(cx).thread(id);
         bridge::run_core_with(cx, thread, Self::apply_thread).detach();

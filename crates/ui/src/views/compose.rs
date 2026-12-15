@@ -6,7 +6,7 @@ use gpui::{
 use crate::theme::{BODY_FONT, Theme};
 use crate::views::components::{IconName, icon};
 use crate::views::layout::v_flex;
-use crate::window::titlebar;
+use crate::window::{report_focus, titlebar};
 
 pub(crate) struct ComposeView;
 
@@ -22,8 +22,13 @@ impl ComposeView {
             titlebar: Some(titlebar("New Message")),
             ..Default::default()
         };
-        cx.open_window(options, |_, cx| cx.new(|_| Self))
-            .detach_and_log_err(cx);
+        cx.open_window(options, |window, cx| {
+            cx.new(|cx| {
+                report_focus(window, cx);
+                Self
+            })
+        })
+        .detach_and_log_err(cx);
     }
 }
 

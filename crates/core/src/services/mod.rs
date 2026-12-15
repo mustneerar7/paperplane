@@ -6,6 +6,7 @@ mod counter;
 mod fixture;
 mod mail;
 mod preferences;
+mod scheduler;
 mod sync;
 mod tokens;
 
@@ -13,5 +14,6 @@ pub use accounts::{AccountService, LoginHandle, SignOutOutcome};
 pub use counter::CounterService;
 pub use mail::MailService;
 pub use preferences::PreferencesService;
+pub(crate) use scheduler::Scheduler;
 pub use sync::SyncService;
 pub(crate) use tokens::TokenCache;

@@ -170,8 +170,9 @@ mod tests {
                     Either::Right((event, unfinished)) => {
                         sync = unfinished;
                         seen.push(event.unwrap());
-                        // The sign-in and the labels come first, then the newest inbox mail.
-                        if seen.len() == 3 {
+                        // The sign-in, the start and the labels come first, then the newest
+                        // inbox mail.
+                        if seen.len() == 4 {
                             inbox_shown = Some(started.elapsed());
                         }
                     }
@@ -202,9 +203,10 @@ mod tests {
             vec![account.clone()]
         );
         assert_eq!(
-            seen[..2],
+            seen[..3],
             [
                 CoreEvent::AccountsChanged,
+                CoreEvent::SyncStarted(account.id),
                 CoreEvent::MailChanged(account.id)
             ]
         );

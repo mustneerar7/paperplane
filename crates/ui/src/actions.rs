@@ -57,7 +57,7 @@ pub(crate) fn init(cx: &mut App) {
         AppStore::global(cx).update(cx, |store, cx| store.save_appearance(appearance, cx));
     });
     cx.on_action(|_: &Refresh, cx| {
-        AppStore::global(cx).update(cx, |store, cx| store.refresh(cx));
+        AppStore::global(cx).read(cx).refresh();
     });
     cx.on_action(|_: &SignIn, cx| {
         AppStore::global(cx).update(cx, |store, cx| store.start_login(None, cx));

@@ -1,6 +1,6 @@
 //! Keeps stored mail in step with the provider.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::Arc;
 
@@ -9,8 +9,10 @@ use futures::future::join_all;
 use crate::Inner;
 use crate::error::{CoreError, CoreResult};
 use crate::events::{CoreEvent, EventBus};
-use crate::model::{AccountId, MailChanges, MessageBatch, MessageBody, SyncState, SystemLabel};
-use crate::ports::{MailRepository, SyncStateRepository};
+use crate::model::{
+    AccountId, MailChanges, MessageBatch, MessageBody, ProviderKind, SyncState, SystemLabel,
+};
+use crate::ports::{AccountRepository, MailRepository, SyncStateRepository};
 use crate::provider::{AccessTokens, MailProvider, MessageFilter};
 use crate::runtime::{CoreTask, blocking};
 use crate::services::AccountService;
@@ -44,6 +46,21 @@ impl<'a> SyncService<'a> {
         Self { inner }
     }
 
+    /// Keeps every active account up to date from now on. Calling it again does nothing.
+    pub fn start(&self) {
+        self.inner.scheduler.start(self.inner);
+    }
+
+    /// Syncs every active account now instead of when its turn comes.
+    pub fn refresh(&self) {
+        self.inner.scheduler.refresh();
+    }
+
+    /// Accounts sync more often while the user is looking at the app.
+    pub fn set_foreground(&self, foreground: bool) {
+        self.inner.scheduler.set_foreground(foreground);
+    }
+
     /// Downloads the account's labels and replaces the stored ones.
     pub fn sync_labels(&self, account: AccountId) -> CoreTask<()> {
         let sync = self.prepare(account);
@@ -53,7 +70,8 @@ impl<'a> SyncService<'a> {
     }
 
     /// Brings the account up to date: a full sync the first time or when the stored cursor
-    /// has expired, and otherwise only what changed. Run only one sync per account at a time.
+    /// has expired, and otherwise only what changed. Run only one sync per account at a time;
+    /// after [`Self::start`], use [`Self::refresh`] instead.
     pub fn sync(&self, account: AccountId) -> CoreTask<()> {
         let sync = self.prepare(account);
         self.inner
@@ -68,37 +86,59 @@ impl<'a> SyncService<'a> {
         let sync = self.prepare(account);
         self.inner
             .runtime
-            .spawn(async move { sync.await?.full().await })
+            .spawn(async move { sync.await?.full_sync().await })
     }
 
     pub(crate) fn prepare(
         &self,
         account: AccountId,
     ) -> impl Future<Output = CoreResult<AccountSync>> + Send + use<> {
-        let accounts = self.inner.accounts.clone();
-        let providers = self.inner.mail_providers.clone();
-        let tokens = AccountService::new(self.inner).access_tokens();
-        let mail = self.inner.mail.clone();
-        let state = self.inner.sync_state.clone();
-        let bus = self.inner.bus.clone();
-        async move {
-            let kind = blocking(move || accounts.get(account))
-                .await?
-                .ok_or(CoreError::NotFound("account"))?
-                .provider;
-            let provider = providers
-                .get(&kind)
-                .cloned()
-                .ok_or(CoreError::ProviderNotConfigured(kind))?;
-            Ok(AccountSync {
-                account,
-                provider,
-                tokens,
-                mail,
-                state,
-                bus,
-            })
+        SyncPorts::new(self.inner).prepare(account)
+    }
+}
+
+/// What syncing needs from [`Inner`], for tasks that must not hold on to it.
+#[derive(Clone)]
+pub(crate) struct SyncPorts {
+    pub(crate) accounts: Arc<dyn AccountRepository>,
+    providers: HashMap<ProviderKind, Arc<dyn MailProvider>>,
+    tokens: Arc<dyn AccessTokens>,
+    mail: Arc<dyn MailRepository>,
+    state: Arc<dyn SyncStateRepository>,
+    bus: EventBus,
+}
+
+impl SyncPorts {
+    pub(crate) fn new(inner: &Inner) -> Self {
+        Self {
+            accounts: inner.accounts.clone(),
+            providers: inner.mail_providers.clone(),
+            tokens: AccountService::new(inner).access_tokens(),
+            mail: inner.mail.clone(),
+            state: inner.sync_state.clone(),
+            bus: inner.bus.clone(),
         }
+    }
+
+    pub(crate) async fn prepare(self, account: AccountId) -> CoreResult<AccountSync> {
+        let accounts = self.accounts;
+        let kind = blocking(move || accounts.get(account))
+            .await?
+            .ok_or(CoreError::NotFound("account"))?
+            .provider;
+        let provider = self
+            .providers
+            .get(&kind)
+            .cloned()
+            .ok_or(CoreError::ProviderNotConfigured(kind))?;
+        Ok(AccountSync {
+            account,
+            provider,
+            tokens: self.tokens,
+            mail: self.mail,
+            state: self.state,
+            bus: self.bus,
+        })
     }
 }
 
@@ -112,9 +152,41 @@ pub(crate) struct AccountSync {
     bus: EventBus,
 }
 
-// Events are emitted on the blocking pool, right after the write they announce, so a dropped
-// task cannot store something and then never say so.
+// `MailChanged` is emitted on the blocking pool, right after the write it announces, so a
+// dropped task cannot store something and then never say so.
 impl AccountSync {
+    pub(crate) async fn sync(&self) -> CoreResult<()> {
+        self.run(self.update()).await
+    }
+
+    async fn full_sync(&self) -> CoreResult<()> {
+        self.run(async { self.full().await.map(|()| true) }).await
+    }
+
+    // `sync` says whether it was a full one.
+    async fn run(&self, sync: impl Future<Output = CoreResult<bool>>) -> CoreResult<()> {
+        let account = self.account;
+        self.bus.emit(CoreEvent::SyncStarted(account));
+        let was_full = match sync.await {
+            Ok(was_full) => was_full,
+            Err(error) => {
+                let (state, message) = (self.state.clone(), error.user_message());
+                if let Err(error) = blocking(move || state.record_error(account, message)).await {
+                    tracing::warn!(account = account.get(), %error, "could not record a sync error");
+                }
+                self.bus.emit(CoreEvent::SyncFailed(account, error.clone()));
+                return Err(error);
+            }
+        };
+        self.bus.emit(CoreEvent::SyncFinished(account));
+
+        // The sync itself is done, so a failure here is not the sync's.
+        if was_full && let Err(error) = self.prefetch_bodies().await {
+            tracing::warn!(account = account.get(), %error, "could not prefetch message bodies");
+        }
+        Ok(())
+    }
+
     async fn labels(&self) -> CoreResult<()> {
         let account = self.account;
         let labels = self
@@ -135,10 +207,12 @@ impl AccountSync {
         .await
     }
 
-    async fn sync(&self) -> CoreResult<()> {
+    // Returns whether it took a full sync.
+    async fn update(&self) -> CoreResult<bool> {
         let state = self.stored_state().await?;
         let Some(history_id) = &state.history_id else {
-            return self.full().await;
+            self.full().await?;
+            return Ok(true);
         };
         let (provider, tokens) = (&self.provider, self.tokens.clone());
         let changes = provider
@@ -150,18 +224,17 @@ impl AccountSync {
                     account = self.account.get(),
                     "the sync cursor expired, so syncing everything again"
                 );
-                self.full().await
+                self.full().await?;
+                return Ok(true);
             }
             // Most passes end here, so they write nothing unless there is news.
             Some(changes)
                 if changes.is_empty()
                     && changes.history_id == *history_id
-                    && state.last_error.is_none() =>
-            {
-                Ok(())
-            }
-            Some(changes) => self.apply(changes).await,
+                    && state.last_error.is_none() => {}
+            Some(changes) => self.apply(changes).await?,
         }
+        Ok(false)
     }
 
     // Safe to repeat: until the last write stores the new cursor, the next pass sees the same
@@ -247,23 +320,13 @@ impl AccountSync {
             self.fetch(batch, None, Some((done, total))).await?;
         }
 
-        let (state, bus) = (self.state.clone(), self.bus.clone());
-        blocking(move || {
-            state.finish_full_sync(account)?;
-            tracing::info!(
-                account = account.get(),
-                messages = total,
-                "full sync finished"
-            );
-            bus.emit(CoreEvent::SyncFinished(account));
-            Ok(())
-        })
-        .await?;
-
-        // The sync itself is done, so a failure here is not the sync's.
-        if let Err(error) = self.prefetch_bodies().await {
-            tracing::warn!(account = account.get(), %error, "could not prefetch message bodies");
-        }
+        let state = self.state.clone();
+        blocking(move || state.finish_full_sync(account)).await?;
+        tracing::info!(
+            account = account.get(),
+            messages = total,
+            "full sync finished"
+        );
         Ok(())
     }
 
@@ -390,7 +453,6 @@ mod tests {
     use crate::error::AuthError;
     use crate::events::EventReceiver;
     use crate::model::{LabelKind, NewLabel, NewMessage, ProviderKind, Secret};
-    use crate::ports::AccountRepository;
     use crate::services::fixture::{Fixture, mailbox, outcome, signed_in};
     use crate::test_support::MailCall;
 
@@ -550,6 +612,7 @@ mod tests {
         assert_eq!(
             events_until_finished(&mut events),
             [
+                CoreEvent::SyncStarted(account),
                 CoreEvent::MailChanged(account),
                 CoreEvent::MailChanged(account),
                 CoreEvent::MailChanged(account),
@@ -662,11 +725,11 @@ mod tests {
         );
         assert_eq!(labels_of(&f, account, "m2"), ids(&["STARRED"]));
         assert_eq!(cursor(&f, account).as_deref(), Some("600"));
-        assert_eq!(block_on(events.recv()), Ok(CoreEvent::MailChanged(account)));
+        assert!(events_until_finished(&mut events).contains(&CoreEvent::MailChanged(account)));
     }
 
     #[test]
-    fn a_pass_without_changes_is_silent_and_clears_an_old_error() {
+    fn a_pass_without_changes_announces_no_mail_and_clears_an_old_error() {
         let f = Fixture::new();
         let account = synced(&f, mailbox(3));
         f.sync_state.record_error(account, "offline").unwrap();
@@ -682,9 +745,13 @@ mod tests {
         let state = f.sync_state.get(account).unwrap();
         assert_eq!(state.history_id.as_deref(), Some("501"));
         assert_eq!(state.last_error, None);
-        // The next event is one sent here, so the sync sent none.
-        f.core.inner.bus.emit(CoreEvent::AccountsChanged);
-        assert_eq!(block_on(events.recv()), Ok(CoreEvent::AccountsChanged));
+        assert_eq!(
+            events_until_finished(&mut events),
+            [
+                CoreEvent::SyncStarted(account),
+                CoreEvent::SyncFinished(account)
+            ]
+        );
     }
 
     #[test]

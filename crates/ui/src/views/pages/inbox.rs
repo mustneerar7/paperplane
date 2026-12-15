@@ -42,7 +42,16 @@ impl Render for InboxPage {
             }
             Loadable::Ready(_) => placeholder("Nothing in Inbox yet".to_owned(), &theme),
         };
-        page_layout(Page::Inbox.label()).child(content)
+        // 07-gmail-sync step 09 moves this to a footer with the rest of the sync's status.
+        let error = store.sync_error().map(|error| {
+            div()
+                .text_sm()
+                .text_color(theme.danger)
+                .child(error.to_owned())
+        });
+        page_layout(Page::Inbox.label())
+            .children(error)
+            .child(content)
     }
 }
 

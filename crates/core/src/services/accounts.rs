@@ -130,7 +130,16 @@ impl<'a> AccountService<'a> {
             bus: self.inner.bus.clone(),
             tokens: self.inner.tokens.clone(),
         };
-        self.inner.runtime.spawn(sign_out.run(id))
+        let scheduler = self.inner.scheduler.clone();
+        // First, or a sync could take the revoked grant for an expired sign-in.
+        scheduler.stop(id);
+        self.inner.runtime.spawn(async move {
+            let result = sign_out.run(id).await;
+            if result.is_err() {
+                scheduler.review();
+            }
+            result
+        })
     }
 }
 

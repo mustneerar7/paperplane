@@ -5,6 +5,7 @@
 
 use tokio::sync::broadcast;
 
+use crate::error::CoreError;
 use crate::model::{AccountId, AccountStatus};
 
 /// How many events a slow subscriber may fall behind before it gets [`EventRecvError::Lagged`].
@@ -17,13 +18,17 @@ pub enum CoreEvent {
     AccountStatusChanged(AccountId, AccountStatus),
     /// Labels, threads or messages of the account changed.
     MailChanged(AccountId),
+    SyncStarted(AccountId),
     /// How many of the messages a full sync covers are stored so far.
     SyncProgress {
         account: AccountId,
         done: usize,
         total: usize,
     },
+    /// The account is up to date. Every `SyncStarted` ends in this or in `SyncFailed`, unless
+    /// the account is signed out first.
     SyncFinished(AccountId),
+    SyncFailed(AccountId, CoreError),
 }
 
 /// Broadcasts [`CoreEvent`]s to any number of subscribers.
