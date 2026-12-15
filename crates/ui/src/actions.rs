@@ -26,6 +26,7 @@ actions!(
         ShowAccounts,
         ToggleTheme,
         Compose,
+        Refresh,
     ]
 );
 
@@ -46,6 +47,7 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("cmd-5", ShowAccounts, None),
         KeyBinding::new("cmd-shift-l", ToggleTheme, None),
         KeyBinding::new("cmd-n", Compose, None),
+        KeyBinding::new("cmd-r", Refresh, None),
     ]);
 
     cx.on_action(|_: &Quit, cx| cx.quit());
@@ -53,6 +55,9 @@ pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &ToggleTheme, cx| {
         let appearance = Theme::toggle(cx);
         AppStore::global(cx).update(cx, |store, cx| store.save_appearance(appearance, cx));
+    });
+    cx.on_action(|_: &Refresh, cx| {
+        AppStore::global(cx).update(cx, |store, cx| store.refresh(cx));
     });
     cx.on_action(|_: &SignIn, cx| {
         AppStore::global(cx).update(cx, |store, cx| store.start_login(None, cx));

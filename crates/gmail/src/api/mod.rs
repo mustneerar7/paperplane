@@ -17,7 +17,7 @@ use crate::token::error_chain;
 
 pub use types::{
     GmailLabel, GmailMessage, GmailProfile, History, HistoryRecord, LabelChange, MessageChange,
-    MessageRef,
+    MessageRef, RawMessage,
 };
 use types::{HistoryPage, LabelList, MessagePage};
 
@@ -30,6 +30,9 @@ const PAGE_SIZE: usize = 500;
 
 /// Without it, a connection that dies while the Mac sleeps would hang the sync for good.
 const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// For whole messages, which Gmail allows up to 25 MB of attachments.
+const RAW_TIMEOUT: Duration = Duration::from_secs(180);
 
 const FIRST_DELAY: Duration = Duration::from_secs(1);
 
@@ -139,6 +142,13 @@ impl Mailbox {
         self.find(&["messages", id], &query, "message").await
     }
 
+    /// `None` if the message no longer exists.
+    pub async fn raw_message(&self, id: &str) -> CoreResult<Option<RawMessage>> {
+        let query = [("format", "raw")];
+        self.find_within(RAW_TIMEOUT, &["messages", id], &query, "message body")
+            .await
+    }
+
     /// Fetches messages side by side, in the order of `ids`. Ones deleted since they were
     /// listed are left out.
     pub async fn messages(&self, ids: &[String]) -> CoreResult<Vec<GmailMessage>> {
@@ -191,9 +201,19 @@ impl Mailbox {
             .ok_or(CoreError::NotFound(what))
     }
 
-    // `None` when Gmail answers 404. `what` names the request in logs and errors.
     async fn find<T: DeserializeOwned>(
         &self,
+        path: &[&str],
+        query: &[(&str, &str)],
+        what: &'static str,
+    ) -> CoreResult<Option<T>> {
+        self.find_within(TIMEOUT, path, query, what).await
+    }
+
+    // `None` when Gmail answers 404. `what` names the request in logs and errors.
+    async fn find_within<T: DeserializeOwned>(
+        &self,
+        timeout: Duration,
         path: &[&str],
         query: &[(&str, &str)],
         what: &'static str,
@@ -219,7 +239,7 @@ impl Mailbox {
                 .get(url.clone())
                 .query(query)
                 .bearer_auth(token.expose())
-                .timeout(TIMEOUT)
+                .timeout(timeout)
                 .send()
                 .await
                 .map_err(|e| unreachable_error(e, what))?;

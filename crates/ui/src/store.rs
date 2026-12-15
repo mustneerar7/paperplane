@@ -2,10 +2,12 @@
 //!
 //! Rule: only `apply_*` methods change fields, so every state change is easy to find.
 
+use std::collections::HashMap;
+
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task};
 use paperplane_core::{
     Account, AccountId, AccountStatus, Appearance, Core, CoreError, CoreEvent, CoreResult,
-    ProviderKind, SignOutOutcome,
+    CoreTask, MessageBody, ProviderKind, SignOutOutcome, Thread, ThreadId, ThreadSummary,
 };
 
 use crate::bridge;
@@ -13,6 +15,9 @@ use crate::bridge;
 /// Shown after a sign-out that could not reach Google to revoke access.
 pub(crate) const OFFLINE_SIGN_OUT: &str = "Signed out of Paperplane, but Google could not be \
     reached. To remove its access too, visit myaccount.google.com/permissions.";
+
+/// Until the list loads in pages (07-gmail-sync step 09).
+const INBOX_LIMIT: u32 = 500;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Loadable<T> {
@@ -41,6 +46,11 @@ pub(crate) struct AppStore {
     core: Core,
     counter: Loadable<i64>,
     accounts: Loadable<Vec<Account>>,
+    inbox: Loadable<Vec<ThreadSummary>>,
+    /// The newest load of the inbox; replacing it drops an older one that is still running.
+    inbox_task: Task<()>,
+    /// The running syncs, at most one per account. Dropping one cancels it.
+    syncing: HashMap<AccountId, Task<()>>,
     login: LoginState,
     /// The running sign-in. Dropping it cancels the sign-in, down to core's loopback.
     login_task: Option<Task<()>>,
@@ -84,10 +94,13 @@ impl AppStore {
     pub(crate) fn new(core: Core, cx: &mut Context<Self>) -> Self {
         // Subscribe before the first load, so no change can slip in between.
         let events = bridge::pump_events(cx, core.events());
-        let store = Self {
+        let mut store = Self {
             core,
             counter: Loadable::Loading,
             accounts: Loadable::Loading,
+            inbox: Loadable::Loading,
+            inbox_task: Task::ready(()),
+            syncing: HashMap::new(),
             login: LoginState::Idle,
             login_task: None,
             _events: events,
@@ -97,7 +110,7 @@ impl AppStore {
     }
 
     /// Fetches every piece of state the store holds; used at start and after a lag.
-    pub(crate) fn reload(&self, cx: &mut Context<Self>) {
+    pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
         bridge::run_core_with(
             cx,
             self.core.counter().get(),
@@ -105,8 +118,10 @@ impl AppStore {
                 Ok(value) => store.apply_counter(value, cx),
                 Err(e) => store.apply_counter_failed(e.user_message().to_owned(), cx),
             },
-        );
+        )
+        .detach();
         self.reload_accounts(cx);
+        self.reload_inbox(cx);
     }
 
     fn reload_accounts(&self, cx: &mut Context<Self>) {
@@ -117,7 +132,13 @@ impl AppStore {
                 Ok(accounts) => store.apply_accounts(accounts, cx),
                 Err(e) => store.apply_accounts_failed(e.user_message().to_owned(), cx),
             },
-        );
+        )
+        .detach();
+    }
+
+    fn reload_inbox(&mut self, cx: &mut Context<Self>) {
+        let inbox = self.core.mail().inbox(INBOX_LIMIT);
+        self.inbox_task = bridge::run_core_with(cx, inbox, Self::apply_inbox);
     }
 
     pub(crate) fn counter_state(&self) -> &Loadable<i64> {
@@ -126,6 +147,28 @@ impl AppStore {
 
     pub(crate) fn accounts_state(&self) -> &Loadable<Vec<Account>> {
         &self.accounts
+    }
+
+    pub(crate) fn inbox_state(&self) -> &Loadable<Vec<ThreadSummary>> {
+        &self.inbox
+    }
+
+    pub(crate) fn is_syncing(&self) -> bool {
+        !self.syncing.is_empty()
+    }
+
+    // A thread belongs to the window showing it, so these hand the answer to the caller.
+
+    pub(crate) fn thread(&self, id: ThreadId) -> CoreTask<Option<Thread>> {
+        self.core.mail().thread(id)
+    }
+
+    pub(crate) fn message_body(
+        &self,
+        account: AccountId,
+        message: String,
+    ) -> CoreTask<MessageBody> {
+        self.core.mail().body(account, message)
     }
 
     pub(crate) fn login_state(&self) -> &LoginState {
@@ -153,6 +196,28 @@ impl AppStore {
 
     pub(crate) fn decrement(&mut self, cx: &mut Context<Self>) {
         bridge::run_core(cx, self.core.counter().decrement(), Self::apply_counter);
+    }
+
+    /// Checks every account that is signed in for new mail.
+    pub(crate) fn refresh(&mut self, cx: &mut Context<Self>) {
+        if let Loadable::Ready(accounts) = &self.accounts {
+            for id in active(accounts) {
+                self.sync(id, cx);
+            }
+        }
+    }
+
+    // The sync scheduler (07-gmail-sync step 08) takes this over.
+    fn sync(&mut self, id: AccountId, cx: &mut Context<Self>) {
+        if self.syncing.contains_key(&id) {
+            return;
+        }
+        let sync = self.core.sync().sync(id);
+        let task = bridge::run_core_with(cx, sync, move |store: &mut Self, result, cx| {
+            store.apply_synced(id, result, cx);
+        });
+        self.syncing.insert(id, task);
+        cx.notify();
     }
 
     /// Starts a Gmail sign-in, unless one is running. `login_hint` is the email of an
@@ -199,6 +264,8 @@ impl AppStore {
     }
 
     pub(crate) fn sign_out(&mut self, id: AccountId, cx: &mut Context<Self>) {
+        // Or the sync would report the missing account as an error.
+        self.syncing.remove(&id);
         // The account leaves the list through `AccountsChanged`, like any other change.
         bridge::run_core(
             cx,
@@ -218,15 +285,51 @@ impl AppStore {
             CoreEvent::AccountStatusChanged(id, status) => {
                 self.apply_account_status(id, status, cx);
             }
-            // Nothing shows mail yet; the inbox UI (07-gmail-sync step 09) handles these.
-            CoreEvent::MailChanged(_)
-            | CoreEvent::SyncProgress { .. }
-            | CoreEvent::SyncFinished(_) => {}
+            CoreEvent::MailChanged(_) => self.reload_inbox(cx),
+            // The sync footer (07-gmail-sync step 09) will show these.
+            CoreEvent::SyncProgress { .. } | CoreEvent::SyncFinished(_) => {}
         }
     }
 
     pub(crate) fn apply_accounts(&mut self, accounts: Vec<Account>, cx: &mut Context<Self>) {
+        let before = match &self.accounts {
+            Loadable::Ready(accounts) => active(accounts),
+            Loadable::Loading | Loadable::Failed(_) => vec![],
+        };
+        let now = active(&accounts);
+        self.syncing.retain(|id, _| now.contains(id));
         self.accounts = Loadable::Ready(accounts);
+        for id in now.into_iter().filter(|id| !before.contains(id)) {
+            self.sync(id, cx);
+        }
+        // The mail of a removed account goes with it, without a `MailChanged`.
+        self.reload_inbox(cx);
+        cx.notify();
+    }
+
+    pub(crate) fn apply_inbox(
+        &mut self,
+        result: CoreResult<Vec<ThreadSummary>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.inbox = match result {
+            Ok(threads) => Loadable::Ready(threads),
+            Err(e) => Loadable::Failed(e.user_message().to_owned()),
+        };
+        cx.notify();
+    }
+
+    pub(crate) fn apply_synced(
+        &mut self,
+        id: AccountId,
+        result: CoreResult<()>,
+        cx: &mut Context<Self>,
+    ) {
+        // Runs inside the sync's own task, which has nothing left to do.
+        self.syncing.remove(&id);
+        if let Err(e) = result {
+            self.apply_error(e.user_message().to_owned(), cx);
+        }
         cx.notify();
     }
 
@@ -287,18 +390,24 @@ impl AppStore {
     }
 }
 
+fn active(accounts: &[Account]) -> Vec<AccountId> {
+    let active = accounts
+        .iter()
+        .filter(|a| a.status == AccountStatus::Active);
+    active.map(|a| a.id).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use futures::StreamExt as _;
     use gpui::TestAppContext;
-    use paperplane_core::CoreError;
-
-    use paperplane_core::test_support::FakeAuthProvider;
+    use paperplane_core::test_support::{FakeAuthProvider, MailCall};
+    use paperplane_core::{CoreError, MailChanges};
 
     use super::*;
     use crate::test_support::{
-        FailingSettings, core_with, core_with_provider, login_outcome, memory_core, start,
-        wait_for_counter, wait_for_url,
+        FailingSettings, access_grant, core_with, core_with_mail, core_with_provider,
+        login_outcome, memory_core, start, wait_for_counter, wait_for_inbox, wait_for_url,
     };
 
     fn account_count(store: &AppStore) -> Option<usize> {
@@ -320,6 +429,8 @@ mod tests {
         provider: &FakeAuthProvider,
         email: &str,
     ) -> Account {
+        // For the sync that follows the sign-in.
+        provider.expect_refresh(Ok(access_grant()));
         let finish = provider.expect_login();
         store.update(cx, |store, cx| store.start_login(None, cx));
         wait_for_url(cx, FakeAuthProvider::LOGIN_URL).await;
@@ -524,12 +635,10 @@ mod tests {
     #[gpui::test]
     async fn a_status_change_updates_the_account_in_place(cx: &mut TestAppContext) {
         let (core, provider) = core_with_provider();
-        let store = start(cx, core.clone());
-        let account = sign_in(cx, &store, &provider, "ada@example.com").await;
-
-        // A refresh that Google rejects marks the account, as sync will find out.
+        let store = start(cx, core);
+        // The sync after the sign-in is the first to find out that Google rejects it.
         provider.expect_refresh(Err(CoreError::Auth(paperplane_core::AuthError::Expired)));
-        assert!(core.accounts().access_token(account.id).await.is_err());
+        sign_in(cx, &store, &provider, "ada@example.com").await;
         cx.condition(&store, |store, _| {
             matches!(store.accounts_state(), Loadable::Ready(a)
                 if a.len() == 1 && a[0].status == AccountStatus::NeedsReauth)
@@ -560,5 +669,42 @@ mod tests {
             provider.login_hints()[1].as_deref(),
             Some("ada@example.com")
         );
+    }
+
+    #[gpui::test]
+    async fn mail_is_synced_at_start_and_again_on_refresh(cx: &mut TestAppContext) {
+        let (core, provider) = core_with_mail(&[("m1", "t1", "Hello"), ("m2", "t2", "Bye")]);
+        let store = start(cx, core);
+        wait_for_inbox(cx, &store, 2).await;
+        cx.condition(&store, |store, _| !store.is_syncing()).await;
+
+        provider.take_calls();
+        provider.expect_changes(Some(MailChanges {
+            added: vec![],
+            relabelled: vec![],
+            deleted: vec!["m1".to_owned()],
+            history_id: "101".to_owned(),
+        }));
+        store.update(cx, |store, cx| {
+            store.refresh(cx);
+            store.refresh(cx);
+        });
+        wait_for_inbox(cx, &store, 1).await;
+        cx.condition(&store, |store, _| !store.is_syncing()).await;
+        let asked = |c: &MailCall| matches!(c, MailCall::ChangesSince(_));
+        assert_eq!(provider.take_calls().into_iter().filter(asked).count(), 1);
+    }
+
+    #[gpui::test]
+    async fn signing_out_empties_the_inbox(cx: &mut TestAppContext) {
+        let (core, _provider) = core_with_mail(&[("m1", "t1", "Hello")]);
+        let store = start(cx, core);
+        wait_for_inbox(cx, &store, 1).await;
+        let id = store.read_with(cx, |store, _| match store.accounts_state() {
+            Loadable::Ready(accounts) => accounts[0].id,
+            _ => unreachable!(),
+        });
+        store.update(cx, |store, cx| store.sign_out(id, cx));
+        wait_for_inbox(cx, &store, 0).await;
     }
 }

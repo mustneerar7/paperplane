@@ -23,8 +23,9 @@ pub use error::{AuthError, CoreError, CoreResult};
 pub use events::{CoreEvent, EventBus, EventReceiver, EventRecvError};
 pub use model::{
     Account, AccountId, AccountStatus, Appearance, Avatar, Label, LabelId, LabelKind, MailChanges,
-    MessageBatch, MessageHeader, MessageId, NewAccount, NewLabel, NewMessage, ProviderKind, Secret,
-    SettingKey, SyncState, SystemLabel, Thread, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
+    MessageBatch, MessageBody, MessageHeader, MessageId, NewAccount, NewLabel, NewMessage,
+    ProviderKind, Secret, SettingKey, SyncState, SystemLabel, Thread, ThreadCursor, ThreadId,
+    ThreadSummary, Timestamp,
 };
 pub use ports::{
     AccountRepository, MailRepository, SecretStore, SettingsRepository, SyncStateRepository,
@@ -35,7 +36,8 @@ pub use provider::{
 };
 pub use runtime::{CoreRuntime, CoreTask};
 pub use services::{
-    AccountService, CounterService, LoginHandle, PreferencesService, SignOutOutcome, SyncService,
+    AccountService, CounterService, LoginHandle, MailService, PreferencesService, SignOutOutcome,
+    SyncService,
 };
 
 use crate::services::TokenCache;
@@ -76,6 +78,10 @@ impl Core {
     /// The account service.
     pub fn accounts(&self) -> AccountService<'_> {
         AccountService::new(&self.inner)
+    }
+
+    pub fn mail(&self) -> MailService<'_> {
+        MailService::new(&self.inner)
     }
 
     pub fn sync(&self) -> SyncService<'_> {

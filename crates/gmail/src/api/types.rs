@@ -57,6 +57,13 @@ impl GmailMessage {
     }
 }
 
+/// A whole message as it was sent, attachments included.
+#[derive(Deserialize)]
+pub struct RawMessage {
+    /// RFC 822 bytes in base64url.
+    pub raw: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 struct Payload {
     #[serde(default)]

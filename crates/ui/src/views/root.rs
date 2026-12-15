@@ -1,6 +1,6 @@
 use gpui::{
     AnyView, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Window, div,
+    IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Window, div, px,
 };
 
 use crate::actions::{ShowAccounts, ShowDrafts, ShowImportant, ShowInbox, ShowSent};
@@ -8,7 +8,7 @@ use crate::store::{AppStore, StoreEvent};
 use crate::theme::{BODY_FONT, Theme};
 use crate::views::layout::{h_flex, v_flex};
 use crate::views::navigation::Page;
-use crate::views::pages::{AccountsPage, MailboxPage};
+use crate::views::pages::{AccountsPage, InboxPage, MailboxPage};
 use crate::views::sidebar::sidebar;
 
 pub(crate) struct RootView {
@@ -32,7 +32,10 @@ impl RootView {
         let accounts = cx.new(AccountsPage::new);
         let mut pages: Vec<(Page, AnyView)> = Page::MAILBOXES
             .into_iter()
-            .map(|page| (page, cx.new(|_| MailboxPage::new(page)).into()))
+            .map(|page| match page {
+                Page::Inbox => (page, cx.new(InboxPage::new).into()),
+                _ => (page, cx.new(|_| MailboxPage::new(page)).into()),
+            })
             .collect();
         pages.push((Page::Accounts, accounts.clone().into()));
 
@@ -89,7 +92,17 @@ impl Render for RootView {
                     .bottom_4()
                     .w_full()
                     .justify_center()
-                    .child(div().text_sm().text_color(theme.text_muted).child(message))
+                    .child(
+                        // It lies over the page, which may be a list.
+                        div()
+                            .px_3()
+                            .py_1p5()
+                            .rounded(px(8.))
+                            .bg(theme.surface)
+                            .text_sm()
+                            .text_color(theme.text_muted)
+                            .child(message),
+                    )
             }));
 
         h_flex()

@@ -183,11 +183,20 @@ mod tests {
         let started = Instant::now();
         let again = block_on(core.sync().sync(account.id));
         let again_took = started.elapsed();
+        // The sync fetched the newest inbox bodies, so open one it left out.
+        let ids = db.mail().message_ids(account.id).unwrap();
+        let not_fetched = ids
+            .iter()
+            .find(|id| db.mail().get_body(account.id, id).unwrap().is_none());
+        let started = Instant::now();
+        let opened = not_fetched.map(|id| block_on(core.mail().body(account.id, id.clone())));
+        let opened_in = started.elapsed();
         // Clean up before asserting, so a failure leaves nothing in the Keychain.
         secrets.delete(account.id).unwrap();
         assert!(stored.is_some(), "no refresh token in the Keychain");
         assert_eq!(synced, Ok(()));
         assert_eq!(again, Ok(()));
+        assert!(opened.is_none_or(|body| body.is_ok()));
         assert_eq!(
             block_on(core.accounts().list()).unwrap(),
             vec![account.clone()]
@@ -219,15 +228,22 @@ mod tests {
             .iter()
             .filter(|m| m.subject.contains("=?") || m.from_addr.contains("=?"))
             .count();
-        let total = db.mail().message_ids(account.id).unwrap().len();
+        let total = ids.len();
+        let texts: Vec<_> = messages
+            .iter()
+            .filter_map(|m| db.mail().get_body(account.id, &m.remote_id).unwrap())
+            .collect();
+        let empty = texts.iter().filter(|body| body.text.is_empty()).count();
         // Only the email, counts and times: never a token, nor anything from the mail.
         eprintln!(
             "Signed in as {}: {} labels; inbox shown after {inbox_shown:?}; {total} messages \
-             in {took:?}, then up to date in {again_took:?}; {} inbox threads holding {} messages, {encoded} with encoded headers.",
+             in {took:?}, then up to date in {again_took:?}; {} inbox threads holding {} messages, {encoded} with encoded headers; \
+             {} inbox bodies stored, {empty} without text; another opened in {opened_in:?}.",
             account.email,
             labels.len(),
             threads.len(),
             messages.len(),
+            texts.len(),
         );
     }
 }

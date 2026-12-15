@@ -5,15 +5,16 @@ use std::time::{Duration, Instant};
 
 use gpui::{Entity, TestAppContext};
 use paperplane_core::test_support::{
-    FakeAuthProvider, InMemoryAccounts, InMemoryMail, InMemorySecretStore, InMemorySettings,
-    InMemorySyncState,
+    FakeAuthProvider, FakeMailProvider, InMemoryAccounts, InMemoryMail, InMemorySecretStore,
+    InMemorySettings, InMemorySyncState,
 };
 use paperplane_core::{
-    Account, AccountId, AccountStatus, Core, CoreBuilder, CoreError, CoreResult, CoreRuntime,
-    LoginOutcome, NewAccount, ProviderKind, Secret, SettingKey, SettingsRepository, Timestamp,
+    AccessGrant, Account, AccountId, AccountRepository, AccountStatus, Core, CoreBuilder,
+    CoreError, CoreResult, CoreRuntime, LabelKind, LoginOutcome, NewAccount, NewLabel, NewMessage,
+    ProviderKind, Secret, SecretStore, SettingKey, SettingsRepository, Timestamp,
 };
 
-use crate::store::AppStore;
+use crate::store::{AppStore, Loadable};
 
 pub(crate) fn memory_core() -> Core {
     core_with(InMemorySettings::new())
@@ -40,9 +41,72 @@ pub(crate) fn core_with_provider() -> (Core, Arc<FakeAuthProvider>) {
         .sync_state(Arc::new(InMemorySyncState::new()))
         .secrets(Arc::new(InMemorySecretStore::new()))
         .auth_provider(provider.clone())
+        .mail_provider(Arc::new(FakeMailProvider::new()))
         .build()
         .unwrap();
     (core, provider)
+}
+
+/// A core with a signed-in account whose inbox holds these messages, newest last, each given
+/// as id, thread id and subject. The bodies are up to the test.
+pub(crate) fn core_with_mail(messages: &[(&str, &str, &str)]) -> (Core, Arc<FakeMailProvider>) {
+    let accounts = Arc::new(InMemoryAccounts::new());
+    let account = accounts.insert(&login_outcome("ada@example.com").account);
+    let secrets = Arc::new(InMemorySecretStore::new());
+    secrets
+        .put(account.unwrap().id, &Secret::new("refresh-token"))
+        .unwrap();
+    let auth = FakeAuthProvider::new();
+    auth.expect_refresh(Ok(access_grant()));
+
+    let provider = Arc::new(FakeMailProvider::new());
+    let inbox = NewLabel {
+        remote_id: "INBOX".to_owned(),
+        name: "INBOX".to_owned(),
+        kind: LabelKind::System,
+        unread_count: 0,
+    };
+    for _ in 0..2 {
+        provider.expect_labels(Ok(vec![inbox.clone()]));
+    }
+    provider.set_history_id("100");
+    let messages = (1..)
+        .zip(messages)
+        .map(|(date, (id, thread, subject))| NewMessage {
+            remote_id: (*id).to_owned(),
+            thread_remote_id: (*thread).to_owned(),
+            from_addr: "Bob <bob@example.com>".to_owned(),
+            to_addrs: "ada@example.com".to_owned(),
+            subject: (*subject).to_owned(),
+            date: Timestamp::from_millis(date),
+            snippet: String::new(),
+            size: 100,
+            label_remote_ids: vec!["INBOX".to_owned()],
+        });
+    let mut messages: Vec<_> = messages.collect();
+    messages.reverse();
+    provider.set_messages(messages);
+
+    let sync_state = Arc::new(InMemorySyncState::new());
+    let core = CoreBuilder::new(CoreRuntime::new().unwrap())
+        .settings(Arc::new(InMemorySettings::new()))
+        .accounts(accounts)
+        .mail(Arc::new(InMemoryMail::with_sync_state(sync_state.clone())))
+        .sync_state(sync_state)
+        .secrets(secrets)
+        .auth_provider(Arc::new(auth))
+        .mail_provider(provider.clone())
+        .build()
+        .unwrap();
+    (core, provider)
+}
+
+pub(crate) fn access_grant() -> AccessGrant {
+    AccessGrant {
+        access_token: Secret::new("access-token"),
+        expires_at: Instant::now() + Duration::from_secs(3600),
+        refresh_token: None,
+    }
 }
 
 /// A stored Gmail account, for tests that need one without signing in.
@@ -105,6 +169,18 @@ pub(crate) async fn wait_for_counter(
 ) {
     cx.condition(store, |store, _| store.counter() == Some(value))
         .await;
+}
+
+pub(crate) async fn wait_for_inbox(
+    cx: &mut TestAppContext,
+    store: &Entity<AppStore>,
+    threads: usize,
+) {
+    cx.condition(
+        store,
+        |store, _| matches!(store.inbox_state(), Loadable::Ready(t) if t.len() == threads),
+    )
+    .await;
 }
 
 /// Settings that fail every write, and optionally every read.

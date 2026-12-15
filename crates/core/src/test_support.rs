@@ -2,6 +2,7 @@
 //!
 //! Enabled by the `test-support` feature, and always on in core's own tests.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -9,9 +10,9 @@ use futures::channel::oneshot;
 
 use crate::error::{CoreError, CoreResult};
 use crate::model::{
-    Account, AccountId, AccountStatus, Label, LabelId, MailChanges, MessageBatch, NewAccount,
-    NewLabel, NewMessage, ProviderKind, Secret, SettingKey, SyncState, SystemLabel, Thread,
-    ThreadCursor, ThreadId, ThreadSummary, Timestamp,
+    Account, AccountId, AccountStatus, Label, LabelId, MailChanges, MessageBatch, MessageBody,
+    MessageHeader, MessageId, NewAccount, NewLabel, NewMessage, ProviderKind, Secret, SettingKey,
+    SyncState, SystemLabel, Thread, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
 };
 use crate::ports::{
     AccountRepository, MailRepository, SecretStore, SettingsRepository, SyncStateRepository,
@@ -166,8 +167,8 @@ impl AccountRepository for InMemoryAccounts {
     }
 }
 
-/// A [`MailRepository`] that keeps labels and messages as they were given. It has no threads,
-/// so reading those fails.
+/// A [`MailRepository`] that keeps labels and messages as they were given, and works threads
+/// out from the messages on each read.
 #[derive(Debug, Default)]
 pub struct InMemoryMail {
     state: Mutex<MailState>,
@@ -179,6 +180,58 @@ struct MailState {
     last_id: i64,
     labels: Vec<(AccountId, Label)>,
     messages: Vec<(AccountId, NewMessage)>,
+    bodies: HashMap<(AccountId, String), MessageBody>,
+    /// Every thread ever seen. Its id is its place here, counted from 1.
+    threads: Vec<(AccountId, String)>,
+}
+
+impl MailState {
+    fn header(&self, index: usize) -> MessageHeader {
+        let (account, m) = &self.messages[index];
+        MessageHeader {
+            id: MessageId::new(id_at(index)),
+            remote_id: m.remote_id.clone(),
+            from_addr: m.from_addr.clone(),
+            to_addrs: m.to_addrs.clone(),
+            subject: m.subject.clone(),
+            date: m.date,
+            snippet: m.snippet.clone(),
+            size: m.size,
+            has_body: self.bodies.contains_key(&(*account, m.remote_id.clone())),
+        }
+    }
+
+    fn thread(&self, index: usize) -> Option<Thread> {
+        let (account, remote_id) = self.threads.get(index)?;
+        let mut own: Vec<usize> = (0..self.messages.len())
+            .filter(|i| {
+                let (a, m) = &self.messages[*i];
+                a == account && m.thread_remote_id == *remote_id
+            })
+            .collect();
+        own.sort_by_key(|i| self.messages[*i].1.date);
+        let (oldest, newest) = (*own.first()?, *own.last()?);
+        let unread = SystemLabel::Unread.remote_id();
+        Some(Thread {
+            account: *account,
+            summary: ThreadSummary {
+                id: ThreadId::new(id_at(index)),
+                subject: self.messages[oldest].1.subject.clone(),
+                snippet: self.messages[newest].1.snippet.clone(),
+                last_message_at: self.messages[newest].1.date,
+                unread: own.iter().any(|i| has_label(&self.messages[*i].1, unread)),
+            },
+            messages: own.into_iter().map(|i| self.header(i)).collect(),
+        })
+    }
+}
+
+fn id_at(index: usize) -> i64 {
+    i64::try_from(index).unwrap_or(i64::MAX - 1) + 1
+}
+
+fn has_label(message: &NewMessage, remote_id: &str) -> bool {
+    message.label_remote_ids.iter().any(|id| id == remote_id)
 }
 
 impl InMemoryMail {
@@ -199,10 +252,6 @@ impl InMemoryMail {
         let state = lock(&self.state);
         let own = state.messages.iter().filter(|(a, _)| *a == account);
         own.map(|(_, message)| message.clone()).collect()
-    }
-
-    fn no_threads<T>() -> CoreResult<T> {
-        Err(CoreError::Storage("InMemoryMail has no threads".to_owned()))
     }
 }
 
@@ -236,6 +285,10 @@ impl MailRepository for InMemoryMail {
     fn upsert_messages(&self, account: AccountId, batch: &MessageBatch) -> CoreResult<()> {
         let mut state = lock(&self.state);
         for new in &batch.messages {
+            let thread = (account, new.thread_remote_id.clone());
+            if !state.threads.contains(&thread) {
+                state.threads.push(thread);
+            }
             let stored = state
                 .messages
                 .iter_mut()
@@ -286,7 +339,7 @@ impl MailRepository for InMemoryMail {
 
     fn message_ids(&self, account: AccountId) -> CoreResult<Vec<String>> {
         let mut messages = self.messages(account);
-        messages.sort_by_key(|m| std::cmp::Reverse(m.date));
+        messages.sort_by_key(|m| Reverse(m.date));
         Ok(messages.into_iter().map(|m| m.remote_id).collect())
     }
 
@@ -304,16 +357,72 @@ impl MailRepository for InMemoryMail {
 
     fn list_threads(
         &self,
-        _: AccountId,
-        _: LabelId,
-        _: u32,
-        _: Option<ThreadCursor>,
+        account: AccountId,
+        label: LabelId,
+        limit: u32,
+        before: Option<ThreadCursor>,
     ) -> CoreResult<Vec<ThreadSummary>> {
-        Self::no_threads()
+        let state = lock(&self.state);
+        let Some((_, label)) = state.labels.iter().find(|(_, l)| l.id == label) else {
+            return Ok(vec![]);
+        };
+        let labelled = |thread: &Thread| {
+            state.messages.iter().any(|(a, m)| {
+                *a == account
+                    && thread.messages.iter().any(|h| h.remote_id == m.remote_id)
+                    && has_label(m, &label.remote_id)
+            })
+        };
+        let order = |c: ThreadCursor| (Reverse(c.last_message_at), c.id);
+        let mut threads: Vec<_> = (0..state.threads.len())
+            .filter_map(|i| state.thread(i))
+            .filter(|t| t.account == account && labelled(t))
+            .map(|t| t.summary)
+            .filter(|t| before.is_none_or(|b| order(t.cursor()) > order(b)))
+            .collect();
+        threads.sort_by_key(|t| order(t.cursor()));
+        threads.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        Ok(threads)
     }
 
-    fn get_thread(&self, _: ThreadId) -> CoreResult<Option<Thread>> {
-        Self::no_threads()
+    fn get_thread(&self, id: ThreadId) -> CoreResult<Option<Thread>> {
+        let index = usize::try_from(id.get() - 1).ok();
+        Ok(index.and_then(|i| lock(&self.state).thread(i)))
+    }
+
+    fn newest_messages(
+        &self,
+        account: AccountId,
+        label: SystemLabel,
+        limit: u32,
+    ) -> CoreResult<Vec<MessageHeader>> {
+        let state = lock(&self.state);
+        let mut messages: Vec<_> = (0..state.messages.len())
+            .filter(|i| {
+                let (a, m) = &state.messages[*i];
+                *a == account && has_label(m, label.remote_id())
+            })
+            .map(|i| state.header(i))
+            .collect();
+        messages.sort_by_key(|m| Reverse(m.date));
+        messages.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        Ok(messages)
+    }
+
+    fn get_body(&self, account: AccountId, message: &str) -> CoreResult<Option<MessageBody>> {
+        let key = (account, message.to_owned());
+        Ok(lock(&self.state).bodies.get(&key).cloned())
+    }
+
+    fn set_body(&self, account: AccountId, message: &str, body: &MessageBody) -> CoreResult<()> {
+        let mut state = lock(&self.state);
+        let is_this = |(a, m): &(AccountId, NewMessage)| *a == account && m.remote_id == message;
+        if !state.messages.iter().any(is_this) {
+            return Err(CoreError::NotFound("message"));
+        }
+        let key = (account, message.to_owned());
+        state.bodies.insert(key, body.clone());
+        Ok(())
     }
 }
 
@@ -380,6 +489,7 @@ struct FakeMailbox {
     changes: VecDeque<Option<MailChanges>>,
     history_id: String,
     messages: Vec<NewMessage>,
+    bodies: HashMap<String, MessageBody>,
     fetches_left: Option<usize>,
     tokens_used: Vec<Secret>,
     calls: Vec<MailCall>,
@@ -393,6 +503,7 @@ pub enum MailCall {
     ChangesSince(String),
     List(MessageFilter),
     Fetch(Vec<String>),
+    Body(String),
 }
 
 impl FakeMailProvider {
@@ -418,6 +529,11 @@ impl FakeMailProvider {
     /// Sets what is in the mailbox, newest first.
     pub fn set_messages(&self, messages: Vec<NewMessage>) {
         lock(&self.state).messages = messages;
+    }
+
+    /// Sets the body of a message; one without a body answers as if it was deleted.
+    pub fn set_body(&self, remote_id: &str, body: MessageBody) {
+        lock(&self.state).bodies.insert(remote_id.to_owned(), body);
     }
 
     /// Makes fetches fail as offline after the next `count`, or never for `None`.
@@ -502,7 +618,7 @@ impl MailProvider for FakeMailProvider {
     ) -> ProviderFuture<Vec<String>> {
         self.answer(account, tokens, MailCall::List(filter), move |mailbox| {
             let matches = |m: &&NewMessage| {
-                let has = |l: SystemLabel| m.label_remote_ids.iter().any(|id| id == l.remote_id());
+                let has = |l: SystemLabel| has_label(m, l.remote_id());
                 filter.label.is_none_or(has) && !has(SystemLabel::Trash)
             };
             let found = mailbox.messages.iter().filter(matches).take(filter.limit);
@@ -525,6 +641,18 @@ impl MailProvider for FakeMailProvider {
             }
             let find = |id: &String| mailbox.messages.iter().find(|m| m.remote_id == *id);
             Ok(remote_ids.iter().filter_map(find).cloned().collect())
+        })
+    }
+
+    fn fetch_body(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        remote_id: String,
+    ) -> ProviderFuture<Option<MessageBody>> {
+        let call = MailCall::Body(remote_id.clone());
+        self.answer(account, tokens, call, move |mailbox| {
+            Ok(mailbox.bodies.get(&remote_id).cloned())
         })
     }
 }

@@ -1,11 +1,14 @@
 //! A core wired to in-memory fakes, shared by the service tests.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::error::{CoreError, CoreResult};
-use crate::model::{AccountId, AccountStatus, NewAccount, ProviderKind, Secret};
-use crate::ports::SecretStore;
-use crate::provider::LoginOutcome;
+use crate::model::{
+    AccountId, AccountStatus, MessageBatch, NewAccount, NewMessage, ProviderKind, Secret, Timestamp,
+};
+use crate::ports::{AccountRepository, MailRepository, SecretStore};
+use crate::provider::{AccessGrant, LoginOutcome};
 use crate::test_support::{
     FakeAuthProvider, FakeMailProvider, InMemoryAccounts, InMemoryMail, InMemorySecretStore,
     InMemorySettings, InMemorySyncState,
@@ -62,6 +65,55 @@ impl Fixture {
             mail_provider,
         }
     }
+}
+
+impl Fixture {
+    /// Puts messages straight into storage, as an earlier sync would have.
+    pub(crate) fn store(&self, account: AccountId, messages: Vec<NewMessage>) {
+        let batch = MessageBatch {
+            messages,
+            history_id: None,
+        };
+        self.mail.upsert_messages(account, &batch).unwrap();
+    }
+}
+
+/// A stored account whose next access token is ready.
+pub(crate) fn signed_in(f: &Fixture) -> AccountId {
+    let account = f
+        .accounts
+        .insert(&outcome("ada@example.com", "").account)
+        .unwrap();
+    f.secrets
+        .put(account.id, &Secret::new("1//refresh"))
+        .unwrap();
+    f.provider.expect_refresh(Ok(AccessGrant {
+        access_token: Secret::new("ya29.a"),
+        expires_at: Instant::now() + Duration::from_secs(3600),
+        refresh_token: None,
+    }));
+    account.id
+}
+
+/// `count` messages, newest first, of which every other one is in the inbox.
+pub(crate) fn mailbox(count: usize) -> Vec<NewMessage> {
+    (0..count)
+        .map(|i| NewMessage {
+            remote_id: format!("m{i}"),
+            thread_remote_id: format!("t{i}"),
+            from_addr: "bob@example.com".to_owned(),
+            to_addrs: "ada@example.com".to_owned(),
+            subject: format!("subject {i}"),
+            date: Timestamp::from_millis(1_000_000 - i64::try_from(i).unwrap()),
+            snippet: String::new(),
+            size: 1,
+            label_remote_ids: if i % 2 == 0 {
+                vec!["INBOX".to_owned()]
+            } else {
+                vec![]
+            },
+        })
+        .collect()
 }
 
 pub(crate) fn outcome(email: &str, token: &str) -> LoginOutcome {

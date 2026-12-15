@@ -18,7 +18,7 @@ use gpui::{
 };
 use paperplane_core::{Appearance, Core};
 
-use crate::actions::{Compose, Quit, SignIn};
+use crate::actions::{Compose, Quit, Refresh, SignIn};
 use crate::assets::Assets;
 use crate::store::AppStore;
 use crate::theme::Theme;
@@ -55,6 +55,7 @@ pub fn run(core: Core) {
                 name: "Paperplane".into(),
                 items: vec![
                     MenuItem::action("New Message", Compose),
+                    MenuItem::action("Check for New Mail", Refresh),
                     MenuItem::action("Sign In with Google…", SignIn),
                     MenuItem::separator(),
                     MenuItem::action("Quit Paperplane", Quit),

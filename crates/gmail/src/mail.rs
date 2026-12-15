@@ -3,11 +3,12 @@ use std::sync::Arc;
 
 use futures::future::try_join_all;
 use paperplane_core::{
-    AccessTokens, AccountId, CoreResult, LabelKind, MailChanges, MailProvider, MessageFilter,
-    NewLabel, NewMessage, ProviderFuture, ProviderKind, SystemLabel, Timestamp,
+    AccessTokens, AccountId, CoreResult, LabelKind, MailChanges, MailProvider, MessageBody,
+    MessageFilter, NewLabel, NewMessage, ProviderFuture, ProviderKind, SystemLabel, Timestamp,
 };
 
 use crate::api::{GmailApi, GmailLabel, GmailMessage, History, Mailbox};
+use crate::body;
 
 impl MailProvider for GmailApi {
     fn kind(&self) -> ProviderKind {
@@ -71,6 +72,19 @@ impl MailProvider for GmailApi {
         Box::pin(async move {
             let messages = mailbox.messages(&remote_ids).await?;
             Ok(messages.into_iter().map(new_message).collect())
+        })
+    }
+
+    fn fetch_body(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        remote_id: String,
+    ) -> ProviderFuture<Option<MessageBody>> {
+        let mailbox = self.mailbox(account, tokens);
+        Box::pin(async move {
+            let message = mailbox.raw_message(&remote_id).await?;
+            message.map(|message| body::parse(&message.raw)).transpose()
         })
     }
 }
@@ -354,6 +368,23 @@ mod tests {
         let server = MockServer::start().await;
         let changes = api_for(&server).changes_since(AccountId::new(1), tokens(), "1".to_owned());
         assert_eq!(changes.await, Ok(None));
+    }
+
+    #[tokio::test]
+    async fn a_body_is_read_from_the_raw_message() {
+        let server = MockServer::start().await;
+        // "Subject: Hi\r\n\r\nHello?>" encodes to the URL-safe alphabet.
+        Mock::given(path("/me/messages/m1"))
+            .and(query_param("format", "raw"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"id":"m1","raw":"U3ViamVjdDogSGkNCg0KSGVsbG8_Pg=="}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        let fetch = |id: &str| api_for(&server).fetch_body(AccountId::new(1), tokens(), id.into());
+        assert_eq!(fetch("m1").await.unwrap().unwrap().text, "Hello?>");
+        assert_eq!(fetch("gone").await, Ok(None));
     }
 
     #[tokio::test]

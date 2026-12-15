@@ -11,7 +11,8 @@ use std::time::Instant;
 
 use crate::error::CoreResult;
 use crate::model::{
-    AccountId, MailChanges, NewAccount, NewLabel, NewMessage, ProviderKind, Secret, SystemLabel,
+    AccountId, MailChanges, MessageBody, NewAccount, NewLabel, NewMessage, ProviderKind, Secret,
+    SystemLabel,
 };
 
 /// What provider methods return: a `Send` future that owns everything it needs.
@@ -116,9 +117,6 @@ pub struct MessageFilter {
 
 /// Reads mail from a provider. Like [`AuthProvider`], it only talks to the network: core
 /// stores what it returns.
-///
-/// Methods arriving later in M2:
-/// - `fetch_body(account, message_id)` downloads one message body.
 pub trait MailProvider: Send + Sync {
     fn kind(&self) -> ProviderKind;
 
@@ -160,4 +158,12 @@ pub trait MailProvider: Send + Sync {
         tokens: Arc<dyn AccessTokens>,
         remote_ids: Vec<String>,
     ) -> ProviderFuture<Vec<NewMessage>>;
+
+    /// Downloads one message whole and takes its text out. `None` if it no longer exists.
+    fn fetch_body(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        remote_id: String,
+    ) -> ProviderFuture<Option<MessageBody>>;
 }

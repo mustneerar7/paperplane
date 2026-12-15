@@ -3,7 +3,7 @@
 use diesel::prelude::*;
 use diesel::sqlite::Sqlite;
 
-use crate::schema::{accounts, labels, messages, settings, sync_state, threads};
+use crate::schema::{accounts, bodies, labels, messages, settings, sync_state, threads};
 
 #[derive(Debug, Queryable, Selectable)]
 #[diesel(table_name = settings, check_for_backend(Sqlite))]
@@ -126,4 +126,21 @@ pub(crate) struct SyncStateRow {
     pub(crate) full_sync_history_id: Option<String>,
     pub(crate) last_full_sync_at: Option<i64>,
     pub(crate) last_error: Option<String>,
+}
+
+#[derive(Debug, Queryable, Selectable)]
+#[diesel(table_name = bodies, check_for_backend(Sqlite))]
+pub(crate) struct BodyRow {
+    pub(crate) text: Option<String>,
+    pub(crate) html: Option<String>,
+    pub(crate) raw_size: i64,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = bodies)]
+pub(crate) struct NewBodyRow<'a> {
+    pub(crate) message_id: i64,
+    pub(crate) text: &'a str,
+    pub(crate) html: Option<&'a str>,
+    pub(crate) raw_size: i64,
 }

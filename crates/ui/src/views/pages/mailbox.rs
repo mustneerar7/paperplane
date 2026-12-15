@@ -19,7 +19,7 @@ impl MailboxPage {
 impl Render for MailboxPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::get(cx);
-        if self.page == Page::Inbox {
+        if self.page == Page::Drafts {
             return page_layout(self.page.label()).child(
                 v_flex()
                     .flex_1()

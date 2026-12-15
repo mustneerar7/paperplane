@@ -13,24 +13,25 @@ pub(crate) fn run_core<T: 'static>(
     task: CoreTask<T>,
     on_ok: impl FnOnce(&mut AppStore, T, &mut Context<AppStore>) + 'static,
 ) {
-    run_core_with(cx, task, |store, result, cx| match result {
+    run_core_with(cx, task, |store: &mut AppStore, result, cx| match result {
         Ok(value) => on_ok(store, value, cx),
         Err(e) => store.apply_error(e.user_message().to_owned(), cx),
-    });
-}
-
-/// Like [`run_core`], for callers that handle the error themselves.
-pub(crate) fn run_core_with<T: 'static>(
-    cx: &mut Context<AppStore>,
-    task: CoreTask<T>,
-    on_result: impl FnOnce(&mut AppStore, CoreResult<T>, &mut Context<AppStore>) + 'static,
-) {
-    cx.spawn(async move |store, cx| {
-        let result = task.await;
-        // If the store is gone, the window closed and nobody needs the answer.
-        let _ = store.update(cx, |store, cx| on_result(store, result, cx));
     })
     .detach();
+}
+
+/// Like [`run_core`], for any entity and for callers that handle the error themselves.
+/// Dropping the returned task cancels the work.
+pub(crate) fn run_core_with<V: 'static, T: 'static>(
+    cx: &mut Context<V>,
+    task: CoreTask<T>,
+    on_result: impl FnOnce(&mut V, CoreResult<T>, &mut Context<V>) + 'static,
+) -> Task<()> {
+    cx.spawn(async move |entity, cx| {
+        let result = task.await;
+        // If the entity is gone, the window closed and nobody needs the answer.
+        let _ = entity.update(cx, |entity, cx| on_result(entity, result, cx));
+    })
 }
 
 /// Feeds core events into the store until core closes the bus or the store is dropped.

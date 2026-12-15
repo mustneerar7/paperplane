@@ -7,6 +7,7 @@
 mod api;
 mod auth;
 mod avatar;
+mod body;
 mod config;
 mod loopback;
 mod mail;
@@ -17,7 +18,7 @@ mod token;
 
 pub use api::{
     GmailApi, GmailLabel, GmailMessage, GmailProfile, History, HistoryRecord, LabelChange, Mailbox,
-    MessageChange, MessageRef,
+    MessageChange, MessageRef, RawMessage,
 };
 pub use auth::{GoogleAuth, PendingLogin};
 pub use config::{ConfigError, GoogleClientConfig};

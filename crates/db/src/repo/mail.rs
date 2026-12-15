@@ -6,15 +6,17 @@ use diesel::sql_types::{BigInt, Text};
 use diesel::upsert::excluded;
 use paperplane_core::{
     AccountId, CoreError, CoreResult, Label, LabelId, LabelKind, MailRepository, MessageBatch,
-    MessageHeader, MessageId, NewLabel, NewMessage, SystemLabel, Thread, ThreadCursor, ThreadId,
-    ThreadSummary, Timestamp,
+    MessageBody, MessageHeader, MessageId, NewLabel, NewMessage, SystemLabel, Thread, ThreadCursor,
+    ThreadId, ThreadSummary, Timestamp,
 };
 
 use crate::error::DbError;
-use crate::models::{LabelRow, MessageRow, NewLabelRow, NewMessageRow, NewThreadRow, ThreadRow};
+use crate::models::{
+    BodyRow, LabelRow, MessageRow, NewBodyRow, NewLabelRow, NewMessageRow, NewThreadRow, ThreadRow,
+};
 use crate::pool::DbPool;
 use crate::repo::{search, sync_state};
-use crate::schema::{labels, message_labels, messages, threads};
+use crate::schema::{bodies, labels, message_labels, messages, threads};
 
 // CROSS JOIN fixes the join order. With a plain JOIN, SQLite rescans the whole label for
 // every thread: 800 ms instead of 1 ms on 50,000 messages.
@@ -234,10 +236,10 @@ impl DieselMail {
         let mut conn = self.pool.get()?;
         // One transaction, so a sync cannot commit between the two reads.
         conn.transaction(|conn| {
-            let Some(thread) = threads::table
+            let Some((account, thread)) = threads::table
                 .find(id.get())
-                .select(ThreadRow::as_select())
-                .first(conn)
+                .select((threads::account_id, ThreadRow::as_select()))
+                .first::<(i64, ThreadRow)>(conn)
                 .optional()?
             else {
                 return Ok(None);
@@ -248,9 +250,74 @@ impl DieselMail {
                 .order((messages::date, messages::id))
                 .load(conn)?;
             Ok(Some(Thread {
+                account: AccountId::new(account),
                 summary: row_to_summary(thread),
                 messages: messages.into_iter().map(row_to_message).collect(),
             }))
+        })
+    }
+}
+
+impl DieselMail {
+    fn newest(
+        &self,
+        account: AccountId,
+        label: SystemLabel,
+        limit: u32,
+    ) -> Result<Vec<MessageHeader>, DbError> {
+        let mut conn = self.pool.get()?;
+        let rows = messages::table
+            .inner_join(message_labels::table.inner_join(labels::table))
+            .filter(labels::account_id.eq(account.get()))
+            .filter(labels::remote_id.eq(label.remote_id()))
+            .order((messages::date.desc(), messages::id))
+            .limit(i64::from(limit))
+            .select(MessageRow::as_select())
+            .load(&mut conn)?;
+        Ok(rows.into_iter().map(row_to_message).collect())
+    }
+
+    fn read_body(&self, account: AccountId, message: &str) -> Result<Option<MessageBody>, DbError> {
+        let mut conn = self.pool.get()?;
+        let row = bodies::table
+            .inner_join(messages::table)
+            .filter(messages::account_id.eq(account.get()))
+            .filter(messages::remote_id.eq(message))
+            .select(BodyRow::as_select())
+            .first(&mut conn)
+            .optional()?;
+        Ok(row.map(|row| MessageBody {
+            text: row.text.unwrap_or_default(),
+            html: row.html,
+            raw_size: row.raw_size,
+        }))
+    }
+
+    // False when the message is not stored.
+    fn write_body(
+        &self,
+        account: AccountId,
+        message: &str,
+        body: &MessageBody,
+    ) -> Result<bool, DbError> {
+        let mut conn = self.pool.get()?;
+        conn.immediate_transaction(|conn| {
+            let Some((id, _)) = find_message(conn, account.get(), message)? else {
+                return Ok(false);
+            };
+            diesel::replace_into(bodies::table)
+                .values(NewBodyRow {
+                    message_id: id,
+                    text: &body.text,
+                    html: body.html.as_deref(),
+                    raw_size: body.raw_size,
+                })
+                .execute(conn)?;
+            diesel::update(messages::table.find(id))
+                .set(messages::has_body.eq(true))
+                .execute(conn)?;
+            search::index(conn, id)?;
+            Ok(true)
         })
     }
 }
@@ -308,6 +375,26 @@ impl MailRepository for DieselMail {
 
     fn get_thread(&self, id: ThreadId) -> CoreResult<Option<Thread>> {
         Ok(self.find_thread(id)?)
+    }
+
+    fn newest_messages(
+        &self,
+        account: AccountId,
+        label: SystemLabel,
+        limit: u32,
+    ) -> CoreResult<Vec<MessageHeader>> {
+        Ok(self.newest(account, label, limit)?)
+    }
+
+    fn get_body(&self, account: AccountId, message: &str) -> CoreResult<Option<MessageBody>> {
+        Ok(self.read_body(account, message)?)
+    }
+
+    fn set_body(&self, account: AccountId, message: &str, body: &MessageBody) -> CoreResult<()> {
+        if !self.write_body(account, message, body)? {
+            return Err(CoreError::NotFound("message"));
+        }
+        Ok(())
     }
 }
 
@@ -544,6 +631,14 @@ mod tests {
         }
     }
 
+    fn body(text: &str) -> MessageBody {
+        MessageBody {
+            text: text.to_owned(),
+            html: Some(format!("<p>{text}</p>")),
+            raw_size: 100,
+        }
+    }
+
     fn label(remote_id: &str, name: &str, kind: LabelKind) -> NewLabel {
         NewLabel {
             remote_id: remote_id.to_owned(),
@@ -771,20 +866,59 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let account = add_account(&db, "a@example.com");
         let batch = batch(&[message("1", "t1", 1000, &["INBOX"])]);
-        db.mail().upsert_messages(account, &batch).unwrap();
-        db.pool
-            .get()
-            .unwrap()
-            .batch_execute(
-                "INSERT INTO bodies (message_id, text, raw_size) SELECT id, 'cafe', 4 FROM messages;
-                 UPDATE messages SET has_body = 1;",
-            )
-            .unwrap();
+        let mail = db.mail();
+        mail.upsert_messages(account, &batch).unwrap();
+        assert_eq!(mail.get_body(account, "1"), Ok(None));
+        mail.set_body(account, "1", &body("tea")).unwrap();
+        mail.set_body(account, "1", &body("cafe")).unwrap();
 
-        db.mail().upsert_messages(account, &batch).unwrap();
-        let id = inbox(&db, account)[0].id;
-        assert!(db.mail().get_thread(id).unwrap().unwrap().messages[0].has_body);
-        assert_eq!(hits(&db, "cafe"), 1);
+        mail.upsert_messages(account, &batch).unwrap();
+        assert_eq!(mail.get_body(account, "1"), Ok(Some(body("cafe"))));
+        let thread = mail.get_thread(inbox(&db, account)[0].id).unwrap().unwrap();
+        assert_eq!(thread.account, account);
+        assert!(thread.messages[0].has_body);
+        assert_eq!((hits(&db, "tea"), hits(&db, "cafe")), (0, 1));
+    }
+
+    #[test]
+    fn a_body_belongs_to_one_accounts_stored_message() {
+        let db = Database::open_in_memory().unwrap();
+        let ann = add_account(&db, "ann@example.com");
+        let bob = add_account(&db, "bob@example.com");
+        let mail = db.mail();
+        for account in [ann, bob] {
+            mail.upsert_messages(account, &batch(&[message("1", "t1", 1000, &[])]))
+                .unwrap();
+        }
+        mail.set_body(ann, "1", &body("cafe")).unwrap();
+        assert_eq!(mail.get_body(bob, "1"), Ok(None));
+        assert_eq!(
+            mail.set_body(ann, "missing", &body("cafe")),
+            Err(CoreError::NotFound("message"))
+        );
+    }
+
+    #[test]
+    fn newest_messages_are_one_accounts_under_one_label() {
+        let db = Database::open_in_memory().unwrap();
+        let ann = add_account(&db, "ann@example.com");
+        let bob = add_account(&db, "bob@example.com");
+        let mail = db.mail();
+        mail.upsert_messages(
+            ann,
+            &batch(&[
+                message("1", "t1", 1000, &["INBOX"]),
+                message("2", "t2", 4000, &["SENT"]),
+                message("3", "t3", 3000, &["INBOX", "UNREAD"]),
+                message("4", "t4", 2000, &["INBOX"]),
+            ]),
+        )
+        .unwrap();
+        mail.upsert_messages(bob, &batch(&[message("5", "t5", 5000, &["INBOX"])]))
+            .unwrap();
+        let newest = mail.newest_messages(ann, SystemLabel::Inbox, 2).unwrap();
+        let ids: Vec<_> = newest.iter().map(|m| m.remote_id.as_str()).collect();
+        assert_eq!(ids, ["3", "4"]);
     }
 
     #[test]

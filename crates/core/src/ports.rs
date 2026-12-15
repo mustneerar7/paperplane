@@ -6,8 +6,9 @@
 
 use crate::error::CoreResult;
 use crate::model::{
-    Account, AccountId, AccountStatus, Label, LabelId, MessageBatch, NewAccount, NewLabel, Secret,
-    SettingKey, SyncState, Thread, ThreadCursor, ThreadId, ThreadSummary,
+    Account, AccountId, AccountStatus, Label, LabelId, MessageBatch, MessageBody, MessageHeader,
+    NewAccount, NewLabel, Secret, SettingKey, SyncState, SystemLabel, Thread, ThreadCursor,
+    ThreadId, ThreadSummary,
 };
 
 /// Key-value storage for app settings.
@@ -65,6 +66,19 @@ pub trait MailRepository: Send + Sync {
         before: Option<ThreadCursor>,
     ) -> CoreResult<Vec<ThreadSummary>>;
     fn get_thread(&self, id: ThreadId) -> CoreResult<Option<Thread>>;
+    /// The newest messages under `label`, newest first.
+    fn newest_messages(
+        &self,
+        account: AccountId,
+        label: SystemLabel,
+        limit: u32,
+    ) -> CoreResult<Vec<MessageHeader>>;
+
+    /// `None` until the body of this message has been stored.
+    fn get_body(&self, account: AccountId, message: &str) -> CoreResult<Option<MessageBody>>;
+    /// Stores a body and makes its text searchable. Fails with `CoreError::NotFound` if the
+    /// message is not stored.
+    fn set_body(&self, account: AccountId, message: &str, body: &MessageBody) -> CoreResult<()>;
 }
 
 /// Storage for each account's sync progress.

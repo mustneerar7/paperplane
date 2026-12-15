@@ -1,4 +1,4 @@
-use super::Timestamp;
+use super::{AccountId, Timestamp};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LabelId(i64);
@@ -149,6 +149,7 @@ pub struct ThreadCursor {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Thread {
+    pub account: AccountId,
     pub summary: ThreadSummary,
     /// Oldest first.
     pub messages: Vec<MessageHeader>,
@@ -165,6 +166,16 @@ pub struct MessageHeader {
     pub snippet: String,
     pub size: i64,
     pub has_body: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MessageBody {
+    /// Plain text to show and search, taken from the HTML when the message has no other.
+    pub text: String,
+    /// As the sender wrote it, so it can hold scripts and trackers. Never render it as is.
+    pub html: Option<String>,
+    /// The size of the whole message, attachments included, in bytes.
+    pub raw_size: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

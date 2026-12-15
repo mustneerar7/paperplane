@@ -4,10 +4,12 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 
+use futures::future::join_all;
+
 use crate::Inner;
 use crate::error::{CoreError, CoreResult};
 use crate::events::{CoreEvent, EventBus};
-use crate::model::{AccountId, MailChanges, MessageBatch, SyncState, SystemLabel};
+use crate::model::{AccountId, MailChanges, MessageBatch, MessageBody, SyncState, SystemLabel};
 use crate::ports::{MailRepository, SyncStateRepository};
 use crate::provider::{AccessTokens, MailProvider, MessageFilter};
 use crate::runtime::{CoreTask, blocking};
@@ -26,6 +28,11 @@ const RECENT: MessageFilter = MessageFilter {
 };
 
 const BATCH_SIZE: usize = 100;
+
+const PREFETCH_COUNT: u32 = 50;
+
+/// Bigger messages are nearly all attachment, which is too much to download unasked.
+const PREFETCH_MAX_SIZE: i64 = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SyncService<'a> {
@@ -64,7 +71,7 @@ impl<'a> SyncService<'a> {
             .spawn(async move { sync.await?.full().await })
     }
 
-    fn prepare(
+    pub(crate) fn prepare(
         &self,
         account: AccountId,
     ) -> impl Future<Output = CoreResult<AccountSync>> + Send + use<> {
@@ -96,7 +103,7 @@ impl<'a> SyncService<'a> {
 }
 
 /// Everything syncing one account needs.
-struct AccountSync {
+pub(crate) struct AccountSync {
     account: AccountId,
     provider: Arc<dyn MailProvider>,
     tokens: Arc<dyn AccessTokens>,
@@ -251,6 +258,46 @@ impl AccountSync {
             bus.emit(CoreEvent::SyncFinished(account));
             Ok(())
         })
+        .await?;
+
+        // The sync itself is done, so a failure here is not the sync's.
+        if let Err(error) = self.prefetch_bodies().await {
+            tracing::warn!(account = account.get(), %error, "could not prefetch message bodies");
+        }
+        Ok(())
+    }
+
+    async fn prefetch_bodies(&self) -> CoreResult<()> {
+        let (account, mail) = (self.account, self.mail.clone());
+        let newest =
+            blocking(move || mail.newest_messages(account, SystemLabel::Inbox, PREFETCH_COUNT))
+                .await?;
+        let fetches = newest
+            .into_iter()
+            .filter(|m| !m.has_body && m.size <= PREFETCH_MAX_SIZE)
+            .map(|m| self.fetch_body(m.remote_id));
+        // One message that cannot be read must not stop the others.
+        let failed = join_all(fetches).await.into_iter().filter(Result::is_err);
+        tracing::debug!(
+            account = account.get(),
+            failed = failed.count(),
+            "prefetched message bodies"
+        );
+        Ok(())
+    }
+
+    pub(crate) async fn fetch_body(&self, remote_id: String) -> CoreResult<MessageBody> {
+        let account = self.account;
+        let body = self
+            .provider
+            .fetch_body(account, self.tokens.clone(), remote_id.clone())
+            .await?
+            .ok_or(CoreError::NotFound("message"))?;
+        let mail = self.mail.clone();
+        blocking(move || {
+            mail.set_body(account, &remote_id, &body)?;
+            Ok(body)
+        })
         .await
     }
 
@@ -337,17 +384,14 @@ impl AccountSync {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
-
     use futures::executor::block_on;
 
     use super::*;
     use crate::error::AuthError;
     use crate::events::EventReceiver;
-    use crate::model::{LabelKind, NewLabel, NewMessage, ProviderKind, Secret, Timestamp};
+    use crate::model::{LabelKind, NewLabel, NewMessage, ProviderKind, Secret};
     use crate::ports::AccountRepository;
-    use crate::provider::AccessGrant;
-    use crate::services::fixture::{Fixture, outcome};
+    use crate::services::fixture::{Fixture, mailbox, outcome, signed_in};
     use crate::test_support::MailCall;
 
     fn label(remote_id: &str, name: &str, kind: LabelKind, unread_count: i64) -> NewLabel {
@@ -357,22 +401,6 @@ mod tests {
             kind,
             unread_count,
         }
-    }
-
-    fn signed_in(f: &Fixture) -> AccountId {
-        let account = f
-            .accounts
-            .insert(&outcome("ada@example.com", "").account)
-            .unwrap();
-        f.secrets
-            .put(account.id, &Secret::new("1//refresh"))
-            .unwrap();
-        f.provider.expect_refresh(Ok(AccessGrant {
-            access_token: Secret::new("ya29.a"),
-            expires_at: Instant::now() + Duration::from_secs(3600),
-            refresh_token: None,
-        }));
-        account.id
     }
 
     fn names(f: &Fixture, account: AccountId) -> Vec<(String, i64)> {
@@ -468,27 +496,6 @@ mod tests {
             block_on(f.core.sync().sync_labels(account.id)),
             Err(CoreError::ProviderNotConfigured(ProviderKind::Gmail))
         );
-    }
-
-    /// `count` messages, newest first, of which every other one is in the inbox.
-    fn mailbox(count: usize) -> Vec<NewMessage> {
-        (0..count)
-            .map(|i| NewMessage {
-                remote_id: format!("m{i}"),
-                thread_remote_id: format!("t{i}"),
-                from_addr: "bob@example.com".to_owned(),
-                to_addrs: "ada@example.com".to_owned(),
-                subject: String::new(),
-                date: Timestamp::from_millis(1_000_000 - i64::try_from(i).unwrap()),
-                snippet: String::new(),
-                size: 1,
-                label_remote_ids: if i % 2 == 0 {
-                    vec!["INBOX".to_owned()]
-                } else {
-                    vec![]
-                },
-            })
-            .collect()
     }
 
     fn fetched(calls: &[MailCall]) -> Vec<String> {
@@ -785,5 +792,29 @@ mod tests {
         block_on(f.core.sync().sync(account)).unwrap();
         assert_eq!(fetched(&f.mail_provider.take_calls()).len(), 150);
         assert_eq!(cursor(&f, account).as_deref(), Some("950"));
+    }
+
+    #[test]
+    fn the_newest_inbox_bodies_are_prefetched_after_a_full_sync() {
+        let f = Fixture::new();
+        let mut messages = mailbox(150);
+        messages[2].size = PREFETCH_MAX_SIZE + 1;
+        for message in &messages {
+            // m4 has no body to serve, which must not stop the rest.
+            if message.remote_id != "m4" {
+                f.mail_provider
+                    .set_body(&message.remote_id, MessageBody::default());
+            }
+        }
+        let account = signed_in(&f);
+        f.mail_provider.set_messages(messages);
+        block_on(f.core.sync().sync(account)).unwrap();
+
+        let has_body = |id: &str| f.mail.get_body(account, id).unwrap().is_some();
+        assert!(has_body("m0") && has_body("m98"));
+        assert!(!has_body("m1"), "not in the inbox");
+        assert!(!has_body("m2"), "too big");
+        assert!(!has_body("m4"), "gone");
+        assert!(!has_body("m100"), "not among the newest 50");
     }
 }
