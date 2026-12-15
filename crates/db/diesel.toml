@@ -5,6 +5,8 @@
 file = "src/schema.rs"
 # Map `INTEGER PRIMARY KEY` rowid columns, and keys that reference them, to i64 like AccountId.
 sqlite_integer_primary_key_is_bigint = true
+# The FTS5 table and its internal tables have no useful Diesel types; search uses raw SQL.
+filter = { except_tables = ["^messages_fts"] }
 
 [migrations_directory]
 dir = "migrations"

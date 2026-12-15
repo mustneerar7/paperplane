@@ -35,6 +35,22 @@ pub(crate) fn query_text(conn: &mut SqliteConnection, sql: &str) -> String {
         .v
 }
 
+#[derive(QueryableByName)]
+struct PlanRow {
+    #[diesel(sql_type = Text)]
+    detail: String,
+}
+
+pub(crate) fn query_plan(conn: &mut SqliteConnection, sql: &str) -> String {
+    diesel::sql_query(format!("EXPLAIN QUERY PLAN {sql}"))
+        .load::<PlanRow>(conn)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.detail)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 // Every table, index and trigger with its SQL, ignoring SQLite's own and Diesel's bookkeeping.
 pub(crate) fn schema_snapshot(conn: &mut SqliteConnection) -> Vec<String> {
     diesel::sql_query(

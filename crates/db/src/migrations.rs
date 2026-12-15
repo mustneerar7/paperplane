@@ -87,7 +87,22 @@ mod tests {
 
     use super::*;
     use crate::Database;
-    use crate::test_util::{query_int, schema_snapshot, temp_db_path};
+    use crate::test_util::{query_int, query_plan, schema_snapshot, temp_db_path};
+
+    const ONE_MESSAGE: &str = "
+        INSERT INTO accounts (id, provider, email, scopes, created_at, updated_at)
+            VALUES (1, 'gmail', 'a@example.com', '', 0, 0);
+        INSERT INTO labels (id, account_id, remote_id, name, kind)
+            VALUES (1, 1, 'INBOX', 'Inbox', 'system');
+        INSERT INTO threads (id, account_id, remote_id, subject, snippet, last_message_at)
+            VALUES (1, 1, 't1', 'Lunch', 'Noon?', 1000);
+        INSERT INTO messages
+            (id, account_id, thread_id, remote_id, from_addr, to_addrs, subject, date, snippet, size)
+            VALUES (1, 1, 1, 'm1', 'b@example.com', 'a@example.com', 'Lunch', 1000, 'Noon?', 10);
+        INSERT INTO message_labels (message_id, label_id) VALUES (1, 1);
+        INSERT INTO bodies (message_id, text, raw_size) VALUES (1, 'Noon at the cafe?', 10);
+        INSERT INTO sync_state (account_id, history_id) VALUES (1, '42');
+    ";
 
     fn migration_count() -> i64 {
         let all = MigrationSource::<Sqlite>::migrations(&MIGRATIONS).unwrap();
@@ -175,5 +190,69 @@ mod tests {
             backup_path(Path::new("/data/paperplane.db")),
             Path::new("/data/paperplane.db.bak")
         );
+    }
+
+    #[test]
+    fn deleting_an_account_deletes_its_mail() {
+        let db = Database::open_in_memory().unwrap();
+        let mut conn = db.pool.get().unwrap();
+        conn.batch_execute(ONE_MESSAGE).unwrap();
+        conn.batch_execute("DELETE FROM accounts;").unwrap();
+        for table in [
+            "labels",
+            "threads",
+            "messages",
+            "message_labels",
+            "bodies",
+            "sync_state",
+        ] {
+            let left = query_int(&mut conn, &format!("SELECT count(*) AS v FROM {table}"));
+            assert_eq!(left, 0, "{table}");
+        }
+    }
+
+    #[test]
+    fn search_rows_can_be_replaced_and_deleted() {
+        let db = Database::open_in_memory().unwrap();
+        let mut conn = db.pool.get().unwrap();
+        let mut hits = |change: &str, word: &str| {
+            conn.batch_execute(change).unwrap();
+            query_int(
+                &mut conn,
+                &format!(
+                    "SELECT count(*) AS v FROM messages_fts WHERE messages_fts MATCH '{word}'"
+                ),
+            )
+        };
+        let insert = "INSERT INTO messages_fts (rowid, subject, from_addr, snippet, body)
+                      VALUES (1, 'Lunch', 'b@example.com', 'Noon?', '');";
+        let replace =
+            "INSERT OR REPLACE INTO messages_fts (rowid, subject, from_addr, snippet, body)
+                       VALUES (1, 'Dinner', 'b@example.com', 'Seven?', 'At the cafe');";
+        assert_eq!(hits(insert, "lunch"), 1);
+        assert_eq!(hits(replace, "cafe"), 1);
+        assert_eq!(hits("", "lunch"), 0);
+        assert_eq!(hits("DELETE FROM messages_fts WHERE rowid = 1;", "cafe"), 0);
+    }
+
+    #[test]
+    fn listing_a_label_walks_threads_newest_first() {
+        let db = Database::open_in_memory().unwrap();
+        // CROSS JOIN fixes the join order. With a plain JOIN, SQLite rescans the whole label
+        // for every thread: 800 ms instead of 1 ms on 50,000 messages.
+        let plan = query_plan(
+            &mut db.pool.get().unwrap(),
+            "SELECT t.* FROM threads t
+             WHERE t.account_id = 1 AND EXISTS (
+                 SELECT 1 FROM messages m
+                 CROSS JOIN message_labels ml ON ml.message_id = m.id AND ml.label_id = 1
+                 WHERE m.thread_id = t.id
+             )
+             ORDER BY t.last_message_at DESC LIMIT 100",
+        );
+        assert!(plan.contains("INDEX threads_by_newest"), "{plan}");
+        assert!(plan.contains("INDEX messages_by_thread"), "{plan}");
+        assert!(!plan.contains("SCAN"), "{plan}");
+        assert!(!plan.contains("TEMP B-TREE"), "{plan}");
     }
 }
