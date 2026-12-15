@@ -71,6 +71,7 @@ diesel::table! {
         history_id -> Nullable<Text>,
         last_full_sync_at -> Nullable<BigInt>,
         last_error -> Nullable<Text>,
+        full_sync_history_id -> Nullable<Text>,
     }
 }
 

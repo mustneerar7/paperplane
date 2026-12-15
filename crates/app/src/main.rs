@@ -71,6 +71,7 @@ fn build_core(paths: &AppPaths, gmail: Option<GoogleAuth>, api: GmailApi) -> Res
         .settings(db.settings())
         .accounts(db.accounts())
         .mail(db.mail())
+        .sync_state(db.sync_state())
         .secrets(Arc::new(KeychainSecretStore::new()))
         .mail_provider(Arc::new(api));
     if let Some(gmail) = gmail {
@@ -116,18 +117,19 @@ fn gmail_auth(paths: &AppPaths, http: reqwest::Client) -> Option<GoogleAuth> {
 #[cfg(test)]
 mod tests {
     use futures::executor::block_on;
+    use futures::future::{Either, select};
     use paperplane_core::{CoreEvent, ProviderKind, SecretStore, SystemLabel};
 
     use super::*;
 
     /// Run by hand to check a whole real sign-in through core: Google, the account row in
     /// a throwaway database, and the refresh token in the real Keychain under a test
-    /// service, which the test deletes again. It then syncs the mailbox's labels into that
-    /// database and prints how many there are. Reads the app's own `google-client.toml`.
+    /// service, which the test deletes again. It then runs the first full sync into that
+    /// database and prints counts and times only. Reads the app's own `google-client.toml`.
     /// `cargo test -p paperplane -- --ignored --nocapture manual`
     #[test]
     #[ignore = "opens a browser for a real Google sign-in and writes to the Keychain"]
-    fn manual_gmail_sign_in_saves_the_account_and_syncs_its_labels() {
+    fn manual_gmail_sign_in_saves_the_account_and_syncs_its_mail() {
         let _ = tracing_subscriber::fmt()
             .with_env_filter("paperplane=debug,paperplane_core=debug,paperplane_gmail=debug")
             .with_test_writer()
@@ -144,6 +146,7 @@ mod tests {
             .settings(db.settings())
             .accounts(db.accounts())
             .mail(db.mail())
+            .sync_state(db.sync_state())
             .secrets(secrets.clone())
             .auth_provider(Arc::new(gmail))
             .mail_provider(Arc::new(GmailApi::new(http)))
@@ -157,32 +160,72 @@ mod tests {
         let account = block_on(login.task).unwrap();
 
         let stored = secrets.get(account.id).unwrap();
-        let synced = block_on(core.sync().sync_labels(account.id));
+        let started = Instant::now();
+        let mut sync = core.sync().full_sync(account.id);
+        let (mut seen, mut inbox_shown) = (vec![], None);
+        let synced = block_on(async {
+            loop {
+                match select(sync, Box::pin(events.recv())).await {
+                    Either::Left((result, _)) => break result,
+                    Either::Right((event, unfinished)) => {
+                        sync = unfinished;
+                        seen.push(event.unwrap());
+                        // The sign-in and the labels come first, then the newest inbox mail.
+                        if seen.len() == 3 {
+                            inbox_shown = Some(started.elapsed());
+                        }
+                    }
+                }
+            }
+        });
+        let took = started.elapsed();
         // Clean up before asserting, so a failure leaves nothing in the Keychain.
         secrets.delete(account.id).unwrap();
         assert!(stored.is_some(), "no refresh token in the Keychain");
+        assert_eq!(synced, Ok(()));
         assert_eq!(
             block_on(core.accounts().list()).unwrap(),
             vec![account.clone()]
         );
-        assert_eq!(block_on(events.recv()), Ok(CoreEvent::AccountsChanged));
-        assert_eq!(synced, Ok(()));
         assert_eq!(
-            block_on(events.recv()),
-            Ok(CoreEvent::MailChanged(account.id))
+            seen[..2],
+            [
+                CoreEvent::AccountsChanged,
+                CoreEvent::MailChanged(account.id)
+            ]
         );
+        let state = db.sync_state().get(account.id).unwrap();
+        assert!(state.history_id.is_some() && state.full_sync_history_id.is_none());
+
         let labels = db.mail().list_labels(account.id).unwrap();
-        assert!(
-            labels
-                .iter()
-                .any(|l| l.system() == Some(SystemLabel::Inbox))
-        );
-        // Only the email and counts: never a token, nor more of the account than needed.
+        let inbox = labels
+            .iter()
+            .find(|l| l.system() == Some(SystemLabel::Inbox))
+            .unwrap();
+        let threads = db
+            .mail()
+            .list_threads(account.id, inbox.id, 5000, None)
+            .unwrap();
+        let messages: Vec<_> = threads
+            .iter()
+            .flat_map(|t| db.mail().get_thread(t.id).unwrap().unwrap().messages)
+            .collect();
+        let encoded = messages
+            .iter()
+            .filter(|m| m.subject.contains("=?") || m.from_addr.contains("=?"))
+            .count();
+        let total = seen.iter().rev().find_map(|e| match e {
+            CoreEvent::SyncProgress { total, .. } => Some(*total),
+            _ => None,
+        });
+        // Only the email, counts and times: never a token, nor anything from the mail.
         eprintln!(
-            "Signed in as {}, with {} labels, {} of them for the sidebar.",
+            "Signed in as {}: {} labels; inbox shown after {inbox_shown:?}; {total:?} messages \
+             in {took:?}; {} inbox threads holding {} messages, {encoded} with encoded headers.",
             account.email,
             labels.len(),
-            labels.iter().filter(|l| l.in_sidebar()).count()
+            threads.len(),
+            messages.len(),
         );
     }
 }

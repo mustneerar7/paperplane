@@ -164,6 +164,29 @@ impl DieselMail {
         })
     }
 
+    fn not_stored(
+        &self,
+        account: AccountId,
+        remote_ids: &[String],
+    ) -> Result<Vec<String>, DbError> {
+        let mut conn = self.pool.get()?;
+        let mut stored = HashSet::new();
+        // In chunks, because SQLite limits how many parameters one query can have.
+        for chunk in remote_ids.chunks(1000) {
+            let found = messages::table
+                .filter(messages::account_id.eq(account.get()))
+                .filter(messages::remote_id.eq_any(chunk))
+                .select(messages::remote_id)
+                .load::<String>(&mut conn)?;
+            stored.extend(found);
+        }
+        Ok(remote_ids
+            .iter()
+            .filter(|id| !stored.contains(*id))
+            .cloned()
+            .collect())
+    }
+
     fn all_labels(&self, account: AccountId) -> Result<Vec<Label>, DbError> {
         let mut conn = self.pool.get()?;
         labels::table
@@ -245,6 +268,14 @@ impl MailRepository for DieselMail {
 
     fn delete_messages(&self, account: AccountId, remote_ids: &[String]) -> CoreResult<()> {
         Ok(self.remove_messages(account, remote_ids)?)
+    }
+
+    fn missing_messages(
+        &self,
+        account: AccountId,
+        remote_ids: &[String],
+    ) -> CoreResult<Vec<String>> {
+        Ok(self.not_stored(account, remote_ids)?)
     }
 
     fn list_labels(&self, account: AccountId) -> CoreResult<Vec<Label>> {
@@ -692,6 +723,20 @@ mod tests {
         mail.delete_messages(account, &strings(&["1"])).unwrap();
         assert_eq!(mail.get_thread(id), Ok(None));
         assert_eq!(hits(&db, "subject1"), 0);
+    }
+
+    #[test]
+    fn missing_messages_are_this_accounts_and_keep_their_order() {
+        let db = Database::open_in_memory().unwrap();
+        let ann = add_account(&db, "ann@example.com");
+        let bob = add_account(&db, "bob@example.com");
+        for (account, id) in [(ann, "2"), (bob, "3")] {
+            db.mail()
+                .upsert_messages(account, &batch(&[message(id, "t", 1000, &[])]))
+                .unwrap();
+        }
+        let missing = db.mail().missing_messages(ann, &strings(&["3", "2", "1"]));
+        assert_eq!(missing, Ok(strings(&["3", "1"])));
     }
 
     #[test]

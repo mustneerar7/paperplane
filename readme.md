@@ -27,13 +27,14 @@ about 1 minute 45 seconds (334 crates) on an Apple M1 with 8 cores. Later builds
   localhost, so a test that reaches the internet fails.
 - Checks against the real services are ignored by default. Run them by hand:
   - `cargo test -p paperplane -- --ignored --nocapture manual`: a whole Gmail sign-in
-    through core and a sync of the mailbox's labels, saving to a throwaway database and a
+    through core and a first sync of the mailbox, saving to a throwaway database and a
     test Keychain entry it deletes again.
   - `PAPERPLANE_GOOGLE_CLIENT=<path to google-client.toml> cargo test -p paperplane-gmail
     -- --ignored --nocapture manual`: the sign-in alone, up to the checked account.
   - `cargo test -p paperplane-secrets -- --ignored`: a Keychain round trip.
 
-  The sign-in tests open your browser and print only the email that signed in.
+  The sign-in tests open your browser and print only the email that signed in, plus counts
+  and times for the sync.
 
 ## Running
 

@@ -123,6 +123,7 @@ pub(crate) struct NewMessageRow<'a> {
 #[diesel(table_name = sync_state, check_for_backend(Sqlite))]
 pub(crate) struct SyncStateRow {
     pub(crate) history_id: Option<String>,
+    pub(crate) full_sync_history_id: Option<String>,
     pub(crate) last_full_sync_at: Option<i64>,
     pub(crate) last_error: Option<String>,
 }

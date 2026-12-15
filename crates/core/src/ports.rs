@@ -47,6 +47,12 @@ pub trait MailRepository: Send + Sync {
     /// Ignores ids that are not stored.
     fn delete_messages(&self, account: AccountId, remote_ids: &[String]) -> CoreResult<()>;
 
+    /// The `remote_ids` that are not stored, in the same order.
+    fn missing_messages(
+        &self,
+        account: AccountId,
+        remote_ids: &[String],
+    ) -> CoreResult<Vec<String>>;
     fn list_labels(&self, account: AccountId) -> CoreResult<Vec<Label>>;
     /// Threads with a message under `label`, newest first, continuing after `before`.
     fn list_threads(
@@ -65,6 +71,10 @@ pub trait SyncStateRepository: Send + Sync {
     /// Also clears the last error, since a new cursor means the sync worked.
     fn set_history_id(&self, account: AccountId, history_id: &str) -> CoreResult<()>;
     fn record_error(&self, account: AccountId, message: &str) -> CoreResult<()>;
+    /// Remembers the cursor a full sync begins at, so an interrupted one can resume.
+    fn start_full_sync(&self, account: AccountId, history_id: &str) -> CoreResult<()>;
+    /// Makes the cursor the full sync began at the current one, and notes the time.
+    fn finish_full_sync(&self, account: AccountId) -> CoreResult<()>;
 }
 
 /// The OS secret store, holding each account's refresh token. Tokens never go in SQLite.

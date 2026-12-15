@@ -31,7 +31,7 @@ pub use ports::{
 };
 pub use provider::{
     AccessGrant, AccessTokens, AuthProvider, LoginOutcome, LoginSession, MailProvider,
-    ProviderFuture,
+    MessageFilter, ProviderFuture,
 };
 pub use runtime::{CoreRuntime, CoreTask};
 pub use services::{
@@ -53,6 +53,7 @@ pub(crate) struct Inner {
     pub(crate) settings: Arc<dyn SettingsRepository>,
     pub(crate) accounts: Arc<dyn AccountRepository>,
     pub(crate) mail: Arc<dyn MailRepository>,
+    pub(crate) sync_state: Arc<dyn SyncStateRepository>,
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) providers: Arc<HashMap<ProviderKind, Arc<dyn AuthProvider>>>,
     pub(crate) mail_providers: HashMap<ProviderKind, Arc<dyn MailProvider>>,
@@ -106,6 +107,7 @@ pub struct CoreBuilder {
     settings: Option<Arc<dyn SettingsRepository>>,
     accounts: Option<Arc<dyn AccountRepository>>,
     mail: Option<Arc<dyn MailRepository>>,
+    sync_state: Option<Arc<dyn SyncStateRepository>>,
     secrets: Option<Arc<dyn SecretStore>>,
     providers: HashMap<ProviderKind, Arc<dyn AuthProvider>>,
     mail_providers: HashMap<ProviderKind, Arc<dyn MailProvider>>,
@@ -119,6 +121,7 @@ impl CoreBuilder {
             settings: None,
             accounts: None,
             mail: None,
+            sync_state: None,
             secrets: None,
             providers: HashMap::new(),
             mail_providers: HashMap::new(),
@@ -136,6 +139,10 @@ impl CoreBuilder {
     }
     pub fn mail(mut self, mail: Arc<dyn MailRepository>) -> Self {
         self.mail = Some(mail);
+        self
+    }
+    pub fn sync_state(mut self, sync_state: Arc<dyn SyncStateRepository>) -> Self {
+        self.sync_state = Some(sync_state);
         self
     }
     pub fn secrets(mut self, secrets: Arc<dyn SecretStore>) -> Self {
@@ -164,6 +171,9 @@ impl CoreBuilder {
             .accounts
             .ok_or(CoreBuildError::MissingPort("accounts"))?;
         let mail = self.mail.ok_or(CoreBuildError::MissingPort("mail"))?;
+        let sync_state = self
+            .sync_state
+            .ok_or(CoreBuildError::MissingPort("sync_state"))?;
         let secrets = self.secrets.ok_or(CoreBuildError::MissingPort("secrets"))?;
         Ok(Core {
             inner: Arc::new(Inner {
@@ -172,6 +182,7 @@ impl CoreBuilder {
                 settings,
                 accounts,
                 mail,
+                sync_state,
                 secrets,
                 providers: Arc::new(self.providers),
                 mail_providers: self.mail_providers,
@@ -189,6 +200,7 @@ impl fmt::Debug for CoreBuilder {
             .field("settings", &self.settings.is_some())
             .field("accounts", &self.accounts.is_some())
             .field("mail", &self.mail.is_some())
+            .field("sync_state", &self.sync_state.is_some())
             .field("secrets", &self.secrets.is_some())
             .field("providers", &self.providers.keys().collect::<Vec<_>>())
             .field(
@@ -211,7 +223,7 @@ pub enum CoreBuildError {
 mod tests {
     use super::*;
     use crate::test_support::{
-        InMemoryAccounts, InMemoryMail, InMemorySecretStore, InMemorySettings,
+        InMemoryAccounts, InMemoryMail, InMemorySecretStore, InMemorySettings, InMemorySyncState,
     };
 
     #[test]
@@ -240,11 +252,26 @@ mod tests {
     }
 
     #[test]
+    fn build_without_sync_state_port_fails() {
+        let result = CoreBuilder::new(CoreRuntime::new().unwrap())
+            .settings(Arc::new(InMemorySettings::new()))
+            .accounts(Arc::new(InMemoryAccounts::new()))
+            .mail(Arc::new(InMemoryMail::new()))
+            .secrets(Arc::new(InMemorySecretStore::new()))
+            .build();
+        assert_eq!(
+            result.err(),
+            Some(CoreBuildError::MissingPort("sync_state"))
+        );
+    }
+
+    #[test]
     fn build_without_secrets_port_fails() {
         let result = CoreBuilder::new(CoreRuntime::new().unwrap())
             .settings(Arc::new(InMemorySettings::new()))
             .accounts(Arc::new(InMemoryAccounts::new()))
             .mail(Arc::new(InMemoryMail::new()))
+            .sync_state(Arc::new(InMemorySyncState::new()))
             .build();
         assert_eq!(result.err(), Some(CoreBuildError::MissingPort("secrets")));
     }
@@ -255,6 +282,7 @@ mod tests {
             .settings(Arc::new(InMemorySettings::new()))
             .accounts(Arc::new(InMemoryAccounts::new()))
             .mail(Arc::new(InMemoryMail::new()))
+            .sync_state(Arc::new(InMemorySyncState::new()))
             .secrets(Arc::new(InMemorySecretStore::new()))
             .build();
         assert!(result.is_ok());

@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use crate::error::CoreResult;
-use crate::model::{AccountId, NewAccount, NewLabel, ProviderKind, Secret};
+use crate::model::{
+    AccountId, NewAccount, NewLabel, NewMessage, ProviderKind, Secret, SystemLabel,
+};
 
 /// What provider methods return: a `Send` future that owns everything it needs.
 pub type ProviderFuture<T> = Pin<Box<dyn Future<Output = CoreResult<T>> + Send + 'static>>;
@@ -104,11 +106,18 @@ pub struct LoginOutcome {
     pub refresh_token: Secret,
 }
 
+/// Which messages [`MailProvider::list_messages`] returns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MessageFilter {
+    pub label: Option<SystemLabel>,
+    pub max_age_days: Option<u32>,
+    pub limit: usize,
+}
+
 /// Reads mail from a provider. Like [`AuthProvider`], it only talks to the network: core
 /// stores what it returns.
 ///
 /// Methods arriving later in M2:
-/// - `full_sync(account, sink)` downloads everything and returns the `SyncState`.
 /// - `incremental_sync(account, state, sink)` applies changes since the cursor.
 /// - `fetch_body(account, message_id)` downloads one message body.
 pub trait MailProvider: Send + Sync {
@@ -120,4 +129,27 @@ pub trait MailProvider: Send + Sync {
         account: AccountId,
         tokens: Arc<dyn AccessTokens>,
     ) -> ProviderFuture<Vec<NewLabel>>;
+
+    /// The mailbox's current cursor: later changes can be asked for from here.
+    fn current_history_id(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+    ) -> ProviderFuture<String>;
+
+    /// The remote ids of the messages `filter` matches, newest first.
+    fn list_messages(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        filter: MessageFilter,
+    ) -> ProviderFuture<Vec<String>>;
+
+    /// The messages without their bodies. Ones that no longer exist are left out.
+    fn fetch_messages(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        remote_ids: Vec<String>,
+    ) -> ProviderFuture<Vec<NewMessage>>;
 }

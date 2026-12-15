@@ -1,15 +1,30 @@
 //! Keeps stored mail in step with the provider.
 
+use std::future::Future;
 use std::sync::Arc;
 
 use crate::Inner;
 use crate::error::{CoreError, CoreResult};
 use crate::events::{CoreEvent, EventBus};
-use crate::model::AccountId;
-use crate::ports::MailRepository;
-use crate::provider::{AccessTokens, MailProvider};
+use crate::model::{AccountId, MessageBatch, SystemLabel};
+use crate::ports::{MailRepository, SyncStateRepository};
+use crate::provider::{AccessTokens, MailProvider, MessageFilter};
 use crate::runtime::{CoreTask, blocking};
 use crate::services::AccountService;
+
+const INBOX_FIRST: MessageFilter = MessageFilter {
+    label: Some(SystemLabel::Inbox),
+    max_age_days: None,
+    limit: 100,
+};
+
+const RECENT: MessageFilter = MessageFilter {
+    label: None,
+    max_age_days: Some(90),
+    limit: 2000,
+};
+
+const BATCH_SIZE: usize = 100;
 
 #[derive(Debug, Clone, Copy)]
 pub struct SyncService<'a> {
@@ -23,12 +38,33 @@ impl<'a> SyncService<'a> {
 
     /// Downloads the account's labels and replaces the stored ones.
     pub fn sync_labels(&self, account: AccountId) -> CoreTask<()> {
+        let sync = self.prepare(account);
+        self.inner
+            .runtime
+            .spawn(async move { sync.await?.labels().await })
+    }
+
+    /// Downloads the account's labels and recent mail, the newest inbox messages first.
+    /// After an interruption, running it again carries on where it stopped. Run only one
+    /// sync per account at a time.
+    pub fn full_sync(&self, account: AccountId) -> CoreTask<()> {
+        let sync = self.prepare(account);
+        self.inner
+            .runtime
+            .spawn(async move { sync.await?.full().await })
+    }
+
+    fn prepare(
+        &self,
+        account: AccountId,
+    ) -> impl Future<Output = CoreResult<AccountSync>> + Send + use<> {
         let accounts = self.inner.accounts.clone();
         let providers = self.inner.mail_providers.clone();
         let tokens = AccountService::new(self.inner).access_tokens();
         let mail = self.inner.mail.clone();
+        let state = self.inner.sync_state.clone();
         let bus = self.inner.bus.clone();
-        self.inner.runtime.spawn(async move {
+        async move {
             let kind = blocking(move || accounts.get(account))
                 .await?
                 .ok_or(CoreError::NotFound("account"))?
@@ -37,16 +73,15 @@ impl<'a> SyncService<'a> {
                 .get(&kind)
                 .cloned()
                 .ok_or(CoreError::ProviderNotConfigured(kind))?;
-            AccountSync {
+            Ok(AccountSync {
                 account,
                 provider,
                 tokens,
                 mail,
+                state,
                 bus,
-            }
-            .labels()
-            .await
-        })
+            })
+        }
     }
 }
 
@@ -56,9 +91,12 @@ struct AccountSync {
     provider: Arc<dyn MailProvider>,
     tokens: Arc<dyn AccessTokens>,
     mail: Arc<dyn MailRepository>,
+    state: Arc<dyn SyncStateRepository>,
     bus: EventBus,
 }
 
+// Events are emitted on the blocking pool, right after the write they announce, so a dropped
+// task cannot store something and then never say so.
 impl AccountSync {
     async fn labels(&self) -> CoreResult<()> {
         let account = self.account;
@@ -67,8 +105,6 @@ impl AccountSync {
             .list_labels(account, self.tokens.clone())
             .await?;
         let (mail, bus) = (self.mail.clone(), self.bus.clone());
-        // Announced from the blocking pool too, so a dropped task cannot store the labels
-        // and then never say so.
         blocking(move || {
             mail.replace_labels(account, &labels)?;
             tracing::debug!(
@@ -77,6 +113,101 @@ impl AccountSync {
                 "synced labels"
             );
             bus.emit(CoreEvent::MailChanged(account));
+            Ok(())
+        })
+        .await
+    }
+
+    async fn full(&self) -> CoreResult<()> {
+        let account = self.account;
+        self.begin_full().await?;
+        self.labels().await?;
+
+        let inbox = self.list(INBOX_FIRST).await?;
+        for batch in self.missing(inbox).await?.chunks(BATCH_SIZE) {
+            self.fetch(batch, None).await?;
+        }
+
+        let recent = self.list(RECENT).await?;
+        let total = recent.len();
+        let missing = self.missing(recent).await?;
+        let mut done = total - missing.len();
+        for batch in missing.chunks(BATCH_SIZE) {
+            done += batch.len();
+            self.fetch(batch, Some((done, total))).await?;
+        }
+
+        let (state, bus) = (self.state.clone(), self.bus.clone());
+        blocking(move || {
+            state.finish_full_sync(account)?;
+            tracing::info!(
+                account = account.get(),
+                messages = total,
+                "full sync finished"
+            );
+            bus.emit(CoreEvent::SyncFinished(account));
+            Ok(())
+        })
+        .await
+    }
+
+    // The cursor is taken before anything is listed, so no change can slip in between. A
+    // resumed sync keeps its first cursor: it skips messages stored earlier, and only a
+    // cursor from before then still covers what happened to them since.
+    async fn begin_full(&self) -> CoreResult<()> {
+        let account = self.account;
+        let state = self.state.clone();
+        let unfinished = blocking(move || state.get(account))
+            .await?
+            .full_sync_history_id;
+        if unfinished.is_some() {
+            tracing::info!(account = account.get(), "resuming the full sync");
+            return Ok(());
+        }
+        let history_id = self
+            .provider
+            .current_history_id(account, self.tokens.clone())
+            .await?;
+        let state = self.state.clone();
+        blocking(move || state.start_full_sync(account, &history_id)).await
+    }
+
+    async fn list(&self, filter: MessageFilter) -> CoreResult<Vec<String>> {
+        self.provider
+            .list_messages(self.account, self.tokens.clone(), filter)
+            .await
+    }
+
+    async fn missing(&self, remote_ids: Vec<String>) -> CoreResult<Vec<String>> {
+        let (account, mail) = (self.account, self.mail.clone());
+        blocking(move || mail.missing_messages(account, &remote_ids)).await
+    }
+
+    async fn fetch(
+        &self,
+        remote_ids: &[String],
+        progress: Option<(usize, usize)>,
+    ) -> CoreResult<()> {
+        let account = self.account;
+        let messages = self
+            .provider
+            .fetch_messages(account, self.tokens.clone(), remote_ids.to_vec())
+            .await?;
+        let batch = MessageBatch {
+            messages,
+            history_id: None,
+        };
+        let (mail, bus) = (self.mail.clone(), self.bus.clone());
+        blocking(move || {
+            mail.upsert_messages(account, &batch)?;
+            bus.emit(CoreEvent::MailChanged(account));
+            if let Some((done, total)) = progress {
+                bus.emit(CoreEvent::SyncProgress {
+                    account,
+                    done,
+                    total,
+                });
+            }
             Ok(())
         })
         .await
@@ -91,10 +222,12 @@ mod tests {
 
     use super::*;
     use crate::error::AuthError;
-    use crate::model::{LabelKind, NewLabel, ProviderKind, Secret};
+    use crate::events::EventReceiver;
+    use crate::model::{LabelKind, NewLabel, NewMessage, ProviderKind, Secret, Timestamp};
     use crate::ports::AccountRepository;
     use crate::provider::AccessGrant;
     use crate::services::fixture::{Fixture, outcome};
+    use crate::test_support::MailCall;
 
     fn label(remote_id: &str, name: &str, kind: LabelKind, unread_count: i64) -> NewLabel {
         NewLabel {
@@ -214,5 +347,132 @@ mod tests {
             block_on(f.core.sync().sync_labels(account.id)),
             Err(CoreError::ProviderNotConfigured(ProviderKind::Gmail))
         );
+    }
+
+    /// `count` messages, newest first, of which every other one is in the inbox.
+    fn mailbox(count: usize) -> Vec<NewMessage> {
+        (0..count)
+            .map(|i| NewMessage {
+                remote_id: format!("m{i}"),
+                thread_remote_id: format!("t{i}"),
+                from_addr: "bob@example.com".to_owned(),
+                to_addrs: "ada@example.com".to_owned(),
+                subject: String::new(),
+                date: Timestamp::from_millis(1_000_000 - i64::try_from(i).unwrap()),
+                snippet: String::new(),
+                size: 1,
+                label_remote_ids: if i % 2 == 0 {
+                    vec!["INBOX".to_owned()]
+                } else {
+                    vec![]
+                },
+            })
+            .collect()
+    }
+
+    fn fetched(calls: &[MailCall]) -> Vec<String> {
+        let ids = calls.iter().filter_map(|call| match call {
+            MailCall::Fetch(ids) => Some(ids.clone()),
+            _ => None,
+        });
+        ids.flatten().collect()
+    }
+
+    fn events_until_finished(events: &mut EventReceiver) -> Vec<CoreEvent> {
+        let mut seen = vec![];
+        while seen
+            .last()
+            .is_none_or(|e| !matches!(e, CoreEvent::SyncFinished(_)))
+        {
+            seen.push(block_on(events.recv()).unwrap());
+        }
+        seen
+    }
+
+    #[test]
+    fn a_full_sync_takes_the_cursor_first_then_the_inbox_then_the_rest() {
+        let f = Fixture::new();
+        let account = signed_in(&f);
+        f.mail_provider.set_history_id("500");
+        f.mail_provider.set_messages(mailbox(350));
+        let mut events = f.core.events();
+
+        block_on(f.core.sync().full_sync(account)).unwrap();
+
+        let calls = f.mail_provider.take_calls();
+        assert_eq!(
+            calls[..3],
+            [
+                MailCall::HistoryId,
+                MailCall::Labels,
+                MailCall::List(INBOX_FIRST)
+            ]
+        );
+        let inbox: Vec<_> = (0..100).map(|i| format!("m{}", i * 2)).collect();
+        assert_eq!(calls[3], MailCall::Fetch(inbox));
+        assert_eq!(calls[4], MailCall::List(RECENT));
+        assert_eq!(fetched(&calls).len(), 350, "each message is fetched once");
+        assert_eq!(f.mail.messages(account).len(), 350);
+
+        let progress = |done| CoreEvent::SyncProgress {
+            account,
+            done,
+            total: 350,
+        };
+        assert_eq!(
+            events_until_finished(&mut events),
+            [
+                CoreEvent::MailChanged(account),
+                CoreEvent::MailChanged(account),
+                CoreEvent::MailChanged(account),
+                progress(200),
+                CoreEvent::MailChanged(account),
+                progress(300),
+                CoreEvent::MailChanged(account),
+                progress(350),
+                CoreEvent::SyncFinished(account),
+            ]
+        );
+
+        let state = f.sync_state.get(account).unwrap();
+        assert_eq!(state.history_id.as_deref(), Some("500"));
+        assert_eq!(state.full_sync_history_id, None);
+        assert!(state.last_full_sync_at.is_some());
+    }
+
+    #[test]
+    fn an_interrupted_sync_resumes_from_its_first_cursor() {
+        let f = Fixture::new();
+        let account = signed_in(&f);
+        f.mail_provider.set_history_id("500");
+        f.mail_provider.set_messages(mailbox(350));
+        f.mail_provider.go_offline_after(Some(2));
+
+        let failed = block_on(f.core.sync().full_sync(account));
+        assert!(matches!(failed, Err(CoreError::Network(_))), "{failed:?}");
+        assert_eq!(f.mail.messages(account).len(), 200);
+        assert_eq!(f.sync_state.get(account).unwrap().history_id, None);
+
+        f.mail_provider.take_calls();
+        f.mail_provider.go_offline_after(None);
+        f.mail_provider.set_history_id("600");
+        block_on(f.core.sync().full_sync(account)).unwrap();
+
+        let calls = f.mail_provider.take_calls();
+        assert!(!calls.contains(&MailCall::HistoryId));
+        assert_eq!(fetched(&calls).len(), 150, "stored messages are skipped");
+        assert_eq!(f.mail.messages(account).len(), 350);
+        let state = f.sync_state.get(account).unwrap();
+        assert_eq!(state.history_id.as_deref(), Some("500"));
+    }
+
+    #[test]
+    fn an_empty_mailbox_still_finishes() {
+        let f = Fixture::new();
+        let account = signed_in(&f);
+        f.mail_provider.set_history_id("1");
+        block_on(f.core.sync().full_sync(account)).unwrap();
+        let state = f.sync_state.get(account).unwrap();
+        assert_eq!(state.history_id.as_deref(), Some("1"));
     }
 }

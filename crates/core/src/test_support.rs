@@ -10,12 +10,15 @@ use futures::channel::oneshot;
 use crate::error::{CoreError, CoreResult};
 use crate::model::{
     Account, AccountId, AccountStatus, Label, LabelId, MessageBatch, NewAccount, NewLabel,
-    ProviderKind, Secret, SettingKey, Thread, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
+    NewMessage, ProviderKind, Secret, SettingKey, SyncState, Thread, ThreadCursor, ThreadId,
+    ThreadSummary, Timestamp,
 };
-use crate::ports::{AccountRepository, MailRepository, SecretStore, SettingsRepository};
+use crate::ports::{
+    AccountRepository, MailRepository, SecretStore, SettingsRepository, SyncStateRepository,
+};
 use crate::provider::{
     AccessGrant, AccessTokens, AuthProvider, LoginOutcome, LoginSession, MailProvider,
-    ProviderFuture,
+    MessageFilter, ProviderFuture,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -163,7 +166,8 @@ impl AccountRepository for InMemoryAccounts {
     }
 }
 
-/// A [`MailRepository`] that keeps labels only; everything about messages fails.
+/// A [`MailRepository`] that keeps labels and messages as they were given. It has no threads,
+/// so reading those fails.
 #[derive(Debug, Default)]
 pub struct InMemoryMail {
     state: Mutex<MailState>,
@@ -173,6 +177,7 @@ pub struct InMemoryMail {
 struct MailState {
     last_id: i64,
     labels: Vec<(AccountId, Label)>,
+    messages: Vec<(AccountId, NewMessage)>,
 }
 
 impl InMemoryMail {
@@ -180,10 +185,15 @@ impl InMemoryMail {
         Self::default()
     }
 
-    fn no_messages<T>() -> CoreResult<T> {
-        Err(CoreError::Storage(
-            "InMemoryMail does not store messages".to_owned(),
-        ))
+    /// The account's messages, in the order they were first stored.
+    pub fn messages(&self, account: AccountId) -> Vec<NewMessage> {
+        let state = lock(&self.state);
+        let own = state.messages.iter().filter(|(a, _)| *a == account);
+        own.map(|(_, message)| message.clone()).collect()
+    }
+
+    fn no_threads<T>() -> CoreResult<T> {
+        Err(CoreError::Storage("InMemoryMail has no threads".to_owned()))
     }
 }
 
@@ -214,16 +224,53 @@ impl MailRepository for InMemoryMail {
         Ok(())
     }
 
-    fn upsert_messages(&self, _: AccountId, _: &MessageBatch) -> CoreResult<()> {
-        Self::no_messages()
+    /// Ignores the batch's cursor: sync state is a separate fake.
+    fn upsert_messages(&self, account: AccountId, batch: &MessageBatch) -> CoreResult<()> {
+        let mut state = lock(&self.state);
+        for new in &batch.messages {
+            let stored = state
+                .messages
+                .iter_mut()
+                .find(|(a, m)| *a == account && m.remote_id == new.remote_id);
+            match stored {
+                Some((_, message)) => message.clone_from(new),
+                None => state.messages.push((account, new.clone())),
+            }
+        }
+        Ok(())
     }
 
-    fn set_message_labels(&self, _: AccountId, _: &str, _: &[String]) -> CoreResult<()> {
-        Self::no_messages()
+    fn set_message_labels(
+        &self,
+        account: AccountId,
+        message: &str,
+        labels: &[String],
+    ) -> CoreResult<()> {
+        let mut state = lock(&self.state);
+        let (_, stored) = state
+            .messages
+            .iter_mut()
+            .find(|(a, m)| *a == account && m.remote_id == message)
+            .ok_or(CoreError::NotFound("message"))?;
+        stored.label_remote_ids = labels.to_vec();
+        Ok(())
     }
 
-    fn delete_messages(&self, _: AccountId, _: &[String]) -> CoreResult<()> {
-        Self::no_messages()
+    fn delete_messages(&self, account: AccountId, remote_ids: &[String]) -> CoreResult<()> {
+        lock(&self.state)
+            .messages
+            .retain(|(a, m)| *a != account || !remote_ids.contains(&m.remote_id));
+        Ok(())
+    }
+
+    fn missing_messages(
+        &self,
+        account: AccountId,
+        remote_ids: &[String],
+    ) -> CoreResult<Vec<String>> {
+        let stored = self.messages(account);
+        let is_missing = |id: &&String| !stored.iter().any(|m| m.remote_id == **id);
+        Ok(remote_ids.iter().filter(is_missing).cloned().collect())
     }
 
     fn list_labels(&self, account: AccountId) -> CoreResult<Vec<Label>> {
@@ -245,20 +292,88 @@ impl MailRepository for InMemoryMail {
         _: u32,
         _: Option<ThreadCursor>,
     ) -> CoreResult<Vec<ThreadSummary>> {
-        Self::no_messages()
+        Self::no_threads()
     }
 
     fn get_thread(&self, _: ThreadId) -> CoreResult<Option<Thread>> {
-        Self::no_messages()
+        Self::no_threads()
     }
 }
 
-/// A Gmail [`MailProvider`] that answers with what the test queued. Like a real one, it gets
-/// an access token before each call.
+/// A [`SyncStateRepository`] backed by a `HashMap`.
+#[derive(Debug, Default)]
+pub struct InMemorySyncState {
+    states: Mutex<HashMap<AccountId, SyncState>>,
+}
+
+impl InMemorySyncState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl SyncStateRepository for InMemorySyncState {
+    fn get(&self, account: AccountId) -> CoreResult<SyncState> {
+        Ok(lock(&self.states)
+            .get(&account)
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    fn set_history_id(&self, account: AccountId, history_id: &str) -> CoreResult<()> {
+        let mut states = lock(&self.states);
+        let state = states.entry(account).or_default();
+        state.history_id = Some(history_id.to_owned());
+        state.last_error = None;
+        Ok(())
+    }
+
+    fn record_error(&self, account: AccountId, message: &str) -> CoreResult<()> {
+        let mut states = lock(&self.states);
+        states.entry(account).or_default().last_error = Some(message.to_owned());
+        Ok(())
+    }
+
+    fn start_full_sync(&self, account: AccountId, history_id: &str) -> CoreResult<()> {
+        let mut states = lock(&self.states);
+        states.entry(account).or_default().full_sync_history_id = Some(history_id.to_owned());
+        Ok(())
+    }
+
+    fn finish_full_sync(&self, account: AccountId) -> CoreResult<()> {
+        let mut states = lock(&self.states);
+        let state = states.entry(account).or_default();
+        state.history_id = state.full_sync_history_id.take();
+        state.last_full_sync_at = Some(Timestamp::now());
+        state.last_error = None;
+        Ok(())
+    }
+}
+
+/// A Gmail [`MailProvider`] serving a mailbox the test sets up. Like a real one, it gets an
+/// access token before each call.
 #[derive(Debug, Default)]
 pub struct FakeMailProvider {
-    labels: Mutex<VecDeque<CoreResult<Vec<NewLabel>>>>,
-    tokens_used: Arc<Mutex<Vec<Secret>>>,
+    state: Arc<Mutex<FakeMailbox>>,
+}
+
+#[derive(Debug, Default)]
+struct FakeMailbox {
+    labels: VecDeque<CoreResult<Vec<NewLabel>>>,
+    history_id: String,
+    messages: Vec<NewMessage>,
+    fetches_left: Option<usize>,
+    tokens_used: Vec<Secret>,
+    calls: Vec<MailCall>,
+}
+
+/// One call a [`FakeMailProvider`] answered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MailCall {
+    Labels,
+    HistoryId,
+    List(MessageFilter),
+    Fetch(Vec<String>),
 }
 
 impl FakeMailProvider {
@@ -266,12 +381,49 @@ impl FakeMailProvider {
         Self::default()
     }
 
+    /// Queues the answer to the next label list; with nothing queued, there are no labels.
     pub fn expect_labels(&self, result: CoreResult<Vec<NewLabel>>) {
-        lock(&self.labels).push_back(result);
+        lock(&self.state).labels.push_back(result);
+    }
+
+    pub fn set_history_id(&self, history_id: &str) {
+        history_id.clone_into(&mut lock(&self.state).history_id);
+    }
+
+    /// Sets what is in the mailbox, newest first.
+    pub fn set_messages(&self, messages: Vec<NewMessage>) {
+        lock(&self.state).messages = messages;
+    }
+
+    /// Makes fetches fail as offline after the next `count`, or never for `None`.
+    pub fn go_offline_after(&self, count: Option<usize>) {
+        lock(&self.state).fetches_left = count;
     }
 
     pub fn tokens_used(&self) -> Vec<Secret> {
-        lock(&self.tokens_used).clone()
+        lock(&self.state).tokens_used.clone()
+    }
+
+    /// Every call since the last time this was asked.
+    pub fn take_calls(&self) -> Vec<MailCall> {
+        std::mem::take(&mut lock(&self.state).calls)
+    }
+
+    fn answer<T: Send + 'static>(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        call: MailCall,
+        answer: impl FnOnce(&mut FakeMailbox) -> CoreResult<T> + Send + 'static,
+    ) -> ProviderFuture<T> {
+        let state = self.state.clone();
+        Box::pin(async move {
+            let token = tokens.get(account).await?;
+            let mut state = lock(&state);
+            state.tokens_used.push(token);
+            state.calls.push(call);
+            answer(&mut state)
+        })
     }
 }
 
@@ -285,16 +437,54 @@ impl MailProvider for FakeMailProvider {
         account: AccountId,
         tokens: Arc<dyn AccessTokens>,
     ) -> ProviderFuture<Vec<NewLabel>> {
-        let result = lock(&self.labels).pop_front().unwrap_or_else(|| {
-            Err(CoreError::Network(
-                "FakeMailProvider: no label list was expected".to_owned(),
-            ))
-        });
-        let used = self.tokens_used.clone();
-        Box::pin(async move {
-            let token = tokens.get(account).await?;
-            lock(&used).push(token);
-            result
+        self.answer(account, tokens, MailCall::Labels, |mailbox| {
+            mailbox.labels.pop_front().unwrap_or(Ok(vec![]))
+        })
+    }
+
+    fn current_history_id(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+    ) -> ProviderFuture<String> {
+        self.answer(account, tokens, MailCall::HistoryId, |mailbox| {
+            Ok(mailbox.history_id.clone())
+        })
+    }
+
+    /// Ignores the filter's age, as the fake has no clock.
+    fn list_messages(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        filter: MessageFilter,
+    ) -> ProviderFuture<Vec<String>> {
+        self.answer(account, tokens, MailCall::List(filter), move |mailbox| {
+            let matches = |m: &&NewMessage| {
+                filter
+                    .label
+                    .is_none_or(|l| m.label_remote_ids.iter().any(|id| id == l.remote_id()))
+            };
+            let found = mailbox.messages.iter().filter(matches).take(filter.limit);
+            Ok(found.map(|m| m.remote_id.clone()).collect())
+        })
+    }
+
+    fn fetch_messages(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        remote_ids: Vec<String>,
+    ) -> ProviderFuture<Vec<NewMessage>> {
+        let call = MailCall::Fetch(remote_ids.clone());
+        self.answer(account, tokens, call, move |mailbox| {
+            if let Some(left) = &mut mailbox.fetches_left {
+                *left = left
+                    .checked_sub(1)
+                    .ok_or_else(|| CoreError::Network("FakeMailProvider: offline".to_owned()))?;
+            }
+            let find = |id: &String| mailbox.messages.iter().find(|m| m.remote_id == *id);
+            Ok(remote_ids.iter().filter_map(find).cloned().collect())
         })
     }
 }

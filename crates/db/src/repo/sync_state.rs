@@ -24,6 +24,7 @@ impl DieselSyncState {
             .optional()?;
         Ok(row.map_or_else(SyncState::default, |row| SyncState {
             history_id: row.history_id,
+            full_sync_history_id: row.full_sync_history_id,
             last_full_sync_at: row.last_full_sync_at.map(Timestamp::from_millis),
             last_error: row.last_error,
         }))
@@ -32,6 +33,38 @@ impl DieselSyncState {
     fn write_history_id(&self, account: AccountId, history_id: &str) -> Result<(), DbError> {
         let mut conn = self.pool.get()?;
         conn.immediate_transaction(|conn| store_history_id(conn, account.get(), history_id))?;
+        Ok(())
+    }
+
+    fn write_full_sync_start(&self, account: AccountId, history_id: &str) -> Result<(), DbError> {
+        let mut conn = self.pool.get()?;
+        conn.immediate_transaction(|conn| {
+            diesel::insert_into(sync_state::table)
+                .values((
+                    sync_state::account_id.eq(account.get()),
+                    sync_state::full_sync_history_id.eq(history_id),
+                ))
+                .on_conflict(sync_state::account_id)
+                .do_update()
+                .set(sync_state::full_sync_history_id.eq(history_id))
+                .execute(conn)
+        })?;
+        Ok(())
+    }
+
+    fn write_full_sync_end(&self, account: AccountId) -> Result<(), DbError> {
+        let mut conn = self.pool.get()?;
+        let now = Timestamp::now().as_millis();
+        conn.immediate_transaction(|conn| {
+            diesel::update(sync_state::table.find(account.get()))
+                .set((
+                    sync_state::history_id.eq(sync_state::full_sync_history_id),
+                    sync_state::full_sync_history_id.eq(None::<String>),
+                    sync_state::last_full_sync_at.eq(now),
+                    sync_state::last_error.eq(None::<String>),
+                ))
+                .execute(conn)
+        })?;
         Ok(())
     }
 
@@ -85,6 +118,14 @@ impl SyncStateRepository for DieselSyncState {
     fn record_error(&self, account: AccountId, message: &str) -> CoreResult<()> {
         Ok(self.write_error(account, message)?)
     }
+
+    fn start_full_sync(&self, account: AccountId, history_id: &str) -> CoreResult<()> {
+        Ok(self.write_full_sync_start(account, history_id)?)
+    }
+
+    fn finish_full_sync(&self, account: AccountId) -> CoreResult<()> {
+        Ok(self.write_full_sync_end(account)?)
+    }
 }
 
 #[cfg(test)]
@@ -117,6 +158,26 @@ mod tests {
         let recovered = state.get(account).unwrap();
         assert_eq!(recovered.history_id.as_deref(), Some("200"));
         assert_eq!(recovered.last_error, None);
+    }
+
+    #[test]
+    fn a_finished_full_sync_promotes_the_cursor_it_began_at() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let state = db.sync_state();
+
+        state.start_full_sync(account, "100").unwrap();
+        state.record_error(account, "offline").unwrap();
+        let unfinished = state.get(account).unwrap();
+        assert_eq!(unfinished.history_id, None);
+        assert_eq!(unfinished.full_sync_history_id.as_deref(), Some("100"));
+
+        state.finish_full_sync(account).unwrap();
+        let finished = state.get(account).unwrap();
+        assert_eq!(finished.history_id.as_deref(), Some("100"));
+        assert_eq!(finished.full_sync_history_id, None);
+        assert!(finished.last_full_sync_at.is_some());
+        assert_eq!(finished.last_error, None);
     }
 
     #[test]

@@ -45,7 +45,7 @@ mod tests {
 
     use crate::ports::SettingsRepository;
     use crate::test_support::{
-        InMemoryAccounts, InMemoryMail, InMemorySecretStore, InMemorySettings,
+        InMemoryAccounts, InMemoryMail, InMemorySecretStore, InMemorySettings, InMemorySyncState,
     };
     use crate::{Core, CoreBuilder, CoreRuntime};
 
@@ -57,6 +57,7 @@ mod tests {
             .settings(settings.clone())
             .accounts(Arc::new(InMemoryAccounts::new()))
             .mail(Arc::new(InMemoryMail::new()))
+            .sync_state(Arc::new(InMemorySyncState::new()))
             .secrets(Arc::new(InMemorySecretStore::new()))
             .build()
             .unwrap();

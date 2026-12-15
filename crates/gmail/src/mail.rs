@@ -2,11 +2,11 @@ use std::sync::Arc;
 
 use futures::future::try_join_all;
 use paperplane_core::{
-    AccessTokens, AccountId, CoreResult, LabelKind, MailProvider, NewLabel, ProviderFuture,
-    ProviderKind, SystemLabel,
+    AccessTokens, AccountId, CoreResult, LabelKind, MailProvider, MessageFilter, NewLabel,
+    NewMessage, ProviderFuture, ProviderKind, SystemLabel, Timestamp,
 };
 
-use crate::api::{GmailApi, GmailLabel, Mailbox};
+use crate::api::{GmailApi, GmailLabel, GmailMessage, Mailbox};
 
 impl MailProvider for GmailApi {
     fn kind(&self) -> ProviderKind {
@@ -20,6 +20,47 @@ impl MailProvider for GmailApi {
     ) -> ProviderFuture<Vec<NewLabel>> {
         let mailbox = self.mailbox(account, tokens);
         Box::pin(async move { labels_with_counts(&mailbox).await })
+    }
+
+    fn current_history_id(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+    ) -> ProviderFuture<String> {
+        let mailbox = self.mailbox(account, tokens);
+        Box::pin(async move { Ok(mailbox.profile().await?.history_id) })
+    }
+
+    fn list_messages(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        filter: MessageFilter,
+    ) -> ProviderFuture<Vec<String>> {
+        let mailbox = self.mailbox(account, tokens);
+        Box::pin(async move {
+            let label = filter.label.map(SystemLabel::remote_id);
+            let search = filter
+                .max_age_days
+                .map(|days| format!("newer_than:{days}d"));
+            let refs = mailbox
+                .message_refs(label, search.as_deref(), filter.limit)
+                .await?;
+            Ok(refs.into_iter().map(|r| r.id).collect())
+        })
+    }
+
+    fn fetch_messages(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        remote_ids: Vec<String>,
+    ) -> ProviderFuture<Vec<NewMessage>> {
+        let mailbox = self.mailbox(account, tokens);
+        Box::pin(async move {
+            let messages = mailbox.messages(&remote_ids).await?;
+            Ok(messages.into_iter().map(new_message).collect())
+        })
     }
 }
 
@@ -63,10 +104,38 @@ fn new_label(label: GmailLabel) -> NewLabel {
     }
 }
 
+fn new_message(message: GmailMessage) -> NewMessage {
+    let header = |name| message.header(name).unwrap_or_default().to_owned();
+    NewMessage {
+        from_addr: header("From"),
+        to_addrs: header("To"),
+        subject: header("Subject"),
+        // Not the Date header, which the sender writes and can get wrong.
+        date: Timestamp::from_millis(message.internal_date),
+        snippet: unescape(&message.snippet),
+        size: message.size_estimate,
+        remote_id: message.id,
+        thread_remote_id: message.thread_id,
+        label_remote_ids: message.label_ids,
+    }
+}
+
+// Undoes the HTML escaping Gmail applies to snippets. `&amp;` goes last, so an escaped
+// "&lt;" that was in the mail itself stays as written.
+fn unescape(snippet: &str) -> String {
+    snippet
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&amp;", "&")
+}
+
 #[cfg(test)]
 mod tests {
     use paperplane_core::CoreError;
-    use wiremock::MockServer;
+    use wiremock::matchers::{path, query_param};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
     use super::*;
     use crate::test_util::{FakeTokens, api_for, mount};
@@ -133,5 +202,87 @@ mod tests {
         mount(&server, "GET", "/me/labels", 200, "{}").await;
         let result = list(&server).await;
         assert!(matches!(result, Err(CoreError::Network(_))), "{result:?}");
+    }
+
+    fn tokens() -> Arc<FakeTokens> {
+        Arc::new(FakeTokens::default())
+    }
+
+    #[tokio::test]
+    async fn a_message_is_converted_for_storage() {
+        let server = MockServer::start().await;
+        mount(
+            &server,
+            "GET",
+            "/me/messages/m1",
+            200,
+            r#"{"id":"m1","threadId":"t1","labelIds":["INBOX"],
+                "snippet":"Tom &amp; Ann&#39;s &lt;3 &amp;lt;","internalDate":"1765843200000",
+                "sizeEstimate":2048,"payload":{"headers":[
+                    {"name":"From","value":"Bob <bob@example.com>"},
+                    {"name":"Date","value":"Thu, 1 Jan 1970 00:00:00 +0000"}]}}"#,
+        )
+        .await;
+
+        let messages = api_for(&server)
+            .fetch_messages(AccountId::new(1), tokens(), vec!["m1".to_owned()])
+            .await
+            .unwrap();
+
+        assert_eq!(
+            messages,
+            [NewMessage {
+                remote_id: "m1".to_owned(),
+                thread_remote_id: "t1".to_owned(),
+                from_addr: "Bob <bob@example.com>".to_owned(),
+                to_addrs: String::new(),
+                subject: String::new(),
+                date: Timestamp::from_millis(1_765_843_200_000),
+                snippet: "Tom & Ann's <3 &lt;".to_owned(),
+                size: 2048,
+                label_remote_ids: vec!["INBOX".to_owned()],
+            }]
+        );
+    }
+
+    #[tokio::test]
+    async fn filters_become_gmail_queries() {
+        let server = MockServer::start().await;
+        for (param, value, id) in [("labelIds", "INBOX", "a"), ("q", "newer_than:90d", "b")] {
+            let body = format!(r#"{{"messages":[{{"id":"{id}","threadId":"t"}}]}}"#);
+            Mock::given(path("/me/messages"))
+                .and(query_param(param, value))
+                .respond_with(ResponseTemplate::new(200).set_body_raw(body, "application/json"))
+                .mount(&server)
+                .await;
+        }
+        let list = |label, max_age_days| {
+            let filter = MessageFilter {
+                label,
+                max_age_days,
+                limit: 100,
+            };
+            api_for(&server).list_messages(AccountId::new(1), tokens(), filter)
+        };
+        assert_eq!(
+            list(Some(SystemLabel::Inbox), None).await,
+            Ok(vec!["a".to_owned()])
+        );
+        assert_eq!(list(None, Some(90)).await, Ok(vec!["b".to_owned()]));
+    }
+
+    #[tokio::test]
+    async fn the_cursor_is_the_profiles_history_id() {
+        let server = MockServer::start().await;
+        mount(
+            &server,
+            "GET",
+            "/me/profile",
+            200,
+            crate::test_util::GMAIL_PROFILE_RESPONSE,
+        )
+        .await;
+        let cursor = api_for(&server).current_history_id(AccountId::new(1), tokens());
+        assert_eq!(cursor.await, Ok("123456".to_owned()));
     }
 }

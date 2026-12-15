@@ -193,6 +193,8 @@ pub struct MessageBatch {
 pub struct SyncState {
     /// The provider's opaque cursor, such as Gmail's `historyId`.
     pub history_id: Option<String>,
+    /// Where the full sync now under way began. `None` when none is unfinished.
+    pub full_sync_history_id: Option<String>,
     pub last_full_sync_at: Option<Timestamp>,
     pub last_error: Option<String>,
 }

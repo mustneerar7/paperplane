@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use gpui::{Entity, TestAppContext};
 use paperplane_core::test_support::{
     FakeAuthProvider, InMemoryAccounts, InMemoryMail, InMemorySecretStore, InMemorySettings,
+    InMemorySyncState,
 };
 use paperplane_core::{
     Account, AccountId, AccountStatus, Core, CoreBuilder, CoreError, CoreResult, CoreRuntime,
@@ -23,6 +24,7 @@ pub(crate) fn core_with(settings: impl SettingsRepository + 'static) -> Core {
         .settings(Arc::new(settings))
         .accounts(Arc::new(InMemoryAccounts::new()))
         .mail(Arc::new(InMemoryMail::new()))
+        .sync_state(Arc::new(InMemorySyncState::new()))
         .secrets(Arc::new(InMemorySecretStore::new()))
         .build()
         .unwrap()
@@ -35,6 +37,7 @@ pub(crate) fn core_with_provider() -> (Core, Arc<FakeAuthProvider>) {
         .settings(Arc::new(InMemorySettings::new()))
         .accounts(Arc::new(InMemoryAccounts::new()))
         .mail(Arc::new(InMemoryMail::new()))
+        .sync_state(Arc::new(InMemorySyncState::new()))
         .secrets(Arc::new(InMemorySecretStore::new()))
         .auth_provider(provider.clone())
         .build()

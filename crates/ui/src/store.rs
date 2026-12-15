@@ -218,8 +218,10 @@ impl AppStore {
             CoreEvent::AccountStatusChanged(id, status) => {
                 self.apply_account_status(id, status, cx);
             }
-            // Nothing shows mail yet; the inbox UI (07-gmail-sync step 09) reloads here.
-            CoreEvent::MailChanged(_) => {}
+            // Nothing shows mail yet; the inbox UI (07-gmail-sync step 09) handles these.
+            CoreEvent::MailChanged(_)
+            | CoreEvent::SyncProgress { .. }
+            | CoreEvent::SyncFinished(_) => {}
         }
     }
 
