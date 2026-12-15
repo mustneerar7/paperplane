@@ -3,7 +3,7 @@
 use diesel::prelude::*;
 use diesel::sqlite::Sqlite;
 
-use crate::schema::{accounts, settings};
+use crate::schema::{accounts, labels, messages, settings, sync_state, threads};
 
 #[derive(Debug, Queryable, Selectable)]
 #[diesel(table_name = settings, check_for_backend(Sqlite))]
@@ -49,4 +49,80 @@ pub(crate) struct NewAccountRow<'a> {
     pub(crate) created_at: i64,
     pub(crate) updated_at: i64,
     pub(crate) avatar: Option<&'a [u8]>,
+}
+
+#[derive(Debug, Queryable, Selectable)]
+#[diesel(table_name = labels, check_for_backend(Sqlite))]
+pub(crate) struct LabelRow {
+    pub(crate) id: i64,
+    pub(crate) remote_id: String,
+    pub(crate) name: String,
+    pub(crate) kind: String,
+    pub(crate) unread_count: i64,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = labels)]
+pub(crate) struct NewLabelRow<'a> {
+    pub(crate) account_id: i64,
+    pub(crate) remote_id: &'a str,
+    pub(crate) name: &'a str,
+    pub(crate) kind: &'a str,
+    pub(crate) unread_count: i64,
+}
+
+#[derive(Debug, Queryable, Selectable, QueryableByName)]
+#[diesel(table_name = threads, check_for_backend(Sqlite))]
+pub(crate) struct ThreadRow {
+    pub(crate) id: i64,
+    pub(crate) subject: String,
+    pub(crate) snippet: String,
+    pub(crate) last_message_at: i64,
+    pub(crate) unread: bool,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = threads)]
+pub(crate) struct NewThreadRow<'a> {
+    pub(crate) account_id: i64,
+    pub(crate) remote_id: &'a str,
+    pub(crate) subject: &'a str,
+    pub(crate) snippet: &'a str,
+    pub(crate) last_message_at: i64,
+}
+
+#[derive(Debug, Queryable, Selectable)]
+#[diesel(table_name = messages, check_for_backend(Sqlite))]
+pub(crate) struct MessageRow {
+    pub(crate) id: i64,
+    pub(crate) remote_id: String,
+    pub(crate) from_addr: String,
+    pub(crate) to_addrs: String,
+    pub(crate) subject: String,
+    pub(crate) date: i64,
+    pub(crate) snippet: String,
+    pub(crate) size: i64,
+    pub(crate) has_body: bool,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = messages)]
+pub(crate) struct NewMessageRow<'a> {
+    pub(crate) account_id: i64,
+    pub(crate) thread_id: i64,
+    pub(crate) remote_id: &'a str,
+    pub(crate) from_addr: &'a str,
+    pub(crate) to_addrs: &'a str,
+    pub(crate) subject: &'a str,
+    pub(crate) date: i64,
+    pub(crate) snippet: &'a str,
+    pub(crate) size: i64,
+}
+
+#[derive(Debug, Queryable, Selectable)]
+#[diesel(table_name = sync_state, check_for_backend(Sqlite))]
+pub(crate) struct SyncStateRow {
+    pub(crate) history_id: Option<String>,
+    pub(crate) last_full_sync_at: Option<i64>,
+    pub(crate) last_error: Option<String>,
 }

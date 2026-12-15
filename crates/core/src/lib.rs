@@ -22,10 +22,13 @@ pub mod test_support;
 pub use error::{AuthError, CoreError, CoreResult};
 pub use events::{CoreEvent, EventBus, EventReceiver, EventRecvError};
 pub use model::{
-    Account, AccountId, AccountStatus, Appearance, Avatar, NewAccount, ProviderKind, Secret,
-    SettingKey, Timestamp,
+    Account, AccountId, AccountStatus, Appearance, Avatar, Label, LabelId, LabelKind, MessageBatch,
+    MessageHeader, MessageId, NewAccount, NewLabel, NewMessage, ProviderKind, Secret, SettingKey,
+    SyncState, Thread, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
 };
-pub use ports::{AccountRepository, SecretStore, SettingsRepository};
+pub use ports::{
+    AccountRepository, MailRepository, SecretStore, SettingsRepository, SyncStateRepository,
+};
 pub use provider::{
     AccessGrant, AuthProvider, LoginOutcome, LoginSession, MailProvider, ProviderFuture,
 };

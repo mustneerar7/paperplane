@@ -4,11 +4,16 @@
 //! nor the database leaks its internals to the other.
 
 mod account;
+mod mail;
 mod secret;
 mod setting;
 mod time;
 
 pub use account::{Account, AccountId, AccountStatus, Avatar, NewAccount, ProviderKind};
+pub use mail::{
+    Label, LabelId, LabelKind, MessageBatch, MessageHeader, MessageId, NewLabel, NewMessage,
+    SyncState, Thread, ThreadCursor, ThreadId, ThreadSummary,
+};
 pub use secret::Secret;
 pub use setting::{Appearance, SettingKey};
 pub use time::Timestamp;

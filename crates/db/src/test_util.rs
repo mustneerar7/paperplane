@@ -2,13 +2,28 @@ use std::path::PathBuf;
 
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
+use paperplane_core::{AccountId, AccountStatus, NewAccount, ProviderKind};
 use tempfile::TempDir;
+
+use crate::Database;
 
 // The folder is deleted when the TempDir drops, so tests leave no files behind.
 pub(crate) fn temp_db_path() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("paperplane.db");
     (dir, path)
+}
+
+pub(crate) fn add_account(db: &Database, email: &str) -> AccountId {
+    let account = NewAccount {
+        provider: ProviderKind::Gmail,
+        email: email.to_owned(),
+        display_name: None,
+        avatar: None,
+        scopes: vec![],
+        status: AccountStatus::Active,
+    };
+    db.accounts().insert(&account).unwrap().id
 }
 
 #[derive(QueryableByName)]

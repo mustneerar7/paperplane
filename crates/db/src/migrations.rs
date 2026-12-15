@@ -87,7 +87,7 @@ mod tests {
 
     use super::*;
     use crate::Database;
-    use crate::test_util::{query_int, query_plan, schema_snapshot, temp_db_path};
+    use crate::test_util::{query_int, schema_snapshot, temp_db_path};
 
     const ONE_MESSAGE: &str = "
         INSERT INTO accounts (id, provider, email, scopes, created_at, updated_at)
@@ -233,26 +233,5 @@ mod tests {
         assert_eq!(hits(replace, "cafe"), 1);
         assert_eq!(hits("", "lunch"), 0);
         assert_eq!(hits("DELETE FROM messages_fts WHERE rowid = 1;", "cafe"), 0);
-    }
-
-    #[test]
-    fn listing_a_label_walks_threads_newest_first() {
-        let db = Database::open_in_memory().unwrap();
-        // CROSS JOIN fixes the join order. With a plain JOIN, SQLite rescans the whole label
-        // for every thread: 800 ms instead of 1 ms on 50,000 messages.
-        let plan = query_plan(
-            &mut db.pool.get().unwrap(),
-            "SELECT t.* FROM threads t
-             WHERE t.account_id = 1 AND EXISTS (
-                 SELECT 1 FROM messages m
-                 CROSS JOIN message_labels ml ON ml.message_id = m.id AND ml.label_id = 1
-                 WHERE m.thread_id = t.id
-             )
-             ORDER BY t.last_message_at DESC LIMIT 100",
-        );
-        assert!(plan.contains("INDEX threads_by_newest"), "{plan}");
-        assert!(plan.contains("INDEX messages_by_thread"), "{plan}");
-        assert!(!plan.contains("SCAN"), "{plan}");
-        assert!(!plan.contains("TEMP B-TREE"), "{plan}");
     }
 }

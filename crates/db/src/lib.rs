@@ -17,11 +17,13 @@ use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
-use paperplane_core::{AccountRepository, CoreResult, SettingsRepository};
+use paperplane_core::{
+    AccountRepository, CoreResult, MailRepository, SettingsRepository, SyncStateRepository,
+};
 
 use crate::error::DbError;
 use crate::pool::DbPool;
-use crate::repo::{DieselAccounts, DieselSettings};
+use crate::repo::{DieselAccounts, DieselMail, DieselSettings, DieselSyncState};
 
 #[derive(Clone)]
 pub struct Database {
@@ -47,6 +49,14 @@ impl Database {
 
     pub fn accounts(&self) -> Arc<dyn AccountRepository> {
         Arc::new(DieselAccounts::new(self.pool.clone()))
+    }
+
+    pub fn mail(&self) -> Arc<dyn MailRepository> {
+        Arc::new(DieselMail::new(self.pool.clone()))
+    }
+
+    pub fn sync_state(&self) -> Arc<dyn SyncStateRepository> {
+        Arc::new(DieselSyncState::new(self.pool.clone()))
     }
 }
 

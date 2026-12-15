@@ -5,7 +5,10 @@
 //! and `app` hands it to core as an `Arc<dyn Trait>`.
 
 use crate::error::CoreResult;
-use crate::model::{Account, AccountId, AccountStatus, NewAccount, Secret, SettingKey};
+use crate::model::{
+    Account, AccountId, AccountStatus, Label, LabelId, MessageBatch, NewAccount, NewLabel, Secret,
+    SettingKey, SyncState, Thread, ThreadCursor, ThreadId, ThreadSummary,
+};
 
 /// Key-value storage for app settings.
 pub trait SettingsRepository: Send + Sync {
@@ -25,6 +28,42 @@ pub trait AccountRepository: Send + Sync {
     fn update_status(&self, id: AccountId, status: AccountStatus) -> CoreResult<()>;
     /// Succeeds even if no account has this id.
     fn delete(&self, id: AccountId) -> CoreResult<()>;
+}
+
+/// Storage for synced mail. Every write is one transaction and safe to repeat.
+pub trait MailRepository: Send + Sync {
+    fn upsert_labels(&self, account: AccountId, labels: &[NewLabel]) -> CoreResult<()>;
+    /// The write lock is held for the whole batch, so keep batches to about 100 messages.
+    fn upsert_messages(&self, account: AccountId, batch: &MessageBatch) -> CoreResult<()>;
+    /// Replaces the labels of one message. Both it and the labels are named by remote id.
+    /// Fails with `CoreError::NotFound` if the message is not stored.
+    fn set_message_labels(
+        &self,
+        account: AccountId,
+        message: &str,
+        labels: &[String],
+    ) -> CoreResult<()>;
+    /// Ignores ids that are not stored.
+    fn delete_messages(&self, account: AccountId, remote_ids: &[String]) -> CoreResult<()>;
+
+    fn list_labels(&self, account: AccountId) -> CoreResult<Vec<Label>>;
+    /// Threads with a message under `label`, newest first, continuing after `before`.
+    fn list_threads(
+        &self,
+        account: AccountId,
+        label: LabelId,
+        limit: u32,
+        before: Option<ThreadCursor>,
+    ) -> CoreResult<Vec<ThreadSummary>>;
+    fn get_thread(&self, id: ThreadId) -> CoreResult<Option<Thread>>;
+}
+
+/// Storage for each account's sync progress.
+pub trait SyncStateRepository: Send + Sync {
+    fn get(&self, account: AccountId) -> CoreResult<SyncState>;
+    /// Also clears the last error, since a new cursor means the sync worked.
+    fn set_history_id(&self, account: AccountId, history_id: &str) -> CoreResult<()>;
+    fn record_error(&self, account: AccountId, message: &str) -> CoreResult<()>;
 }
 
 /// The OS secret store, holding each account's refresh token. Tokens never go in SQLite.

@@ -1,0 +1,791 @@
+use std::collections::{BTreeSet, HashMap};
+
+use diesel::dsl::{exists, not};
+use diesel::prelude::*;
+use diesel::sql_types::{BigInt, Text};
+use diesel::upsert::excluded;
+use paperplane_core::{
+    AccountId, CoreError, CoreResult, Label, LabelId, LabelKind, MailRepository, MessageBatch,
+    MessageHeader, MessageId, NewLabel, NewMessage, Thread, ThreadCursor, ThreadId, ThreadSummary,
+    Timestamp,
+};
+
+use crate::error::DbError;
+use crate::models::{LabelRow, MessageRow, NewLabelRow, NewMessageRow, NewThreadRow, ThreadRow};
+use crate::pool::DbPool;
+use crate::repo::{search, sync_state};
+use crate::schema::{labels, message_labels, messages, threads};
+
+// CROSS JOIN fixes the join order. With a plain JOIN, SQLite rescans the whole label for
+// every thread: 800 ms instead of 1 ms on 50,000 messages.
+// Ties go by ascending id because that is the order the index already has.
+const LIST_THREADS: &str = "
+    SELECT t.id, t.subject, t.snippet, t.last_message_at, t.unread
+    FROM threads t
+    WHERE t.account_id = ?1
+      AND t.last_message_at <= ?3
+      AND (t.last_message_at < ?3 OR t.id > ?4)
+      AND EXISTS (
+          SELECT 1 FROM messages m
+          CROSS JOIN message_labels ml ON ml.message_id = m.id AND ml.label_id = ?2
+          WHERE m.thread_id = t.id
+      )
+    ORDER BY t.last_message_at DESC, t.id
+    LIMIT ?5";
+
+const ROLL_UP_THREAD: &str = "
+    UPDATE threads SET
+        subject = (
+            SELECT subject FROM messages WHERE thread_id = ?1 ORDER BY date, id LIMIT 1
+        ),
+        (snippet, last_message_at) = (
+            SELECT snippet, date FROM messages WHERE thread_id = ?1
+            ORDER BY date DESC, id DESC LIMIT 1
+        ),
+        unread = EXISTS (
+            SELECT 1 FROM messages m
+            CROSS JOIN message_labels ml ON ml.message_id = m.id
+            CROSS JOIN labels l ON l.id = ml.label_id AND l.remote_id = ?2
+            WHERE m.thread_id = ?1
+        )
+    WHERE id = ?1";
+
+pub(crate) struct DieselMail {
+    pool: DbPool,
+}
+
+impl DieselMail {
+    pub(crate) fn new(pool: DbPool) -> Self {
+        Self { pool }
+    }
+
+    fn write_labels(&self, account: AccountId, new: &[NewLabel]) -> Result<(), DbError> {
+        let mut conn = self.pool.get()?;
+        conn.immediate_transaction(|conn| {
+            for label in new {
+                diesel::insert_into(labels::table)
+                    .values(NewLabelRow {
+                        account_id: account.get(),
+                        remote_id: &label.remote_id,
+                        name: &label.name,
+                        kind: kind_to_str(label.kind),
+                        unread_count: label.unread_count,
+                    })
+                    .on_conflict((labels::account_id, labels::remote_id))
+                    .do_update()
+                    .set((
+                        labels::name.eq(excluded(labels::name)),
+                        labels::kind.eq(excluded(labels::kind)),
+                        labels::unread_count.eq(excluded(labels::unread_count)),
+                    ))
+                    .execute(conn)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn write_messages(&self, account: AccountId, batch: &MessageBatch) -> Result<(), DbError> {
+        let account = account.get();
+        let mut conn = self.pool.get()?;
+        conn.immediate_transaction(|conn| {
+            let mut thread_ids = HashMap::new();
+            for message in &batch.messages {
+                let remote_id = message.thread_remote_id.as_str();
+                if !thread_ids.contains_key(remote_id) {
+                    thread_ids.insert(remote_id, find_or_add_thread(conn, account, message)?);
+                }
+            }
+
+            let mut stored = Vec::with_capacity(batch.messages.len());
+            for message in &batch.messages {
+                let thread = thread_ids[message.thread_remote_id.as_str()];
+                stored.push(upsert_message(conn, account, thread, message)?);
+            }
+
+            let mut label_ids = LabelIds::load(conn, account)?;
+            for (id, message) in stored.iter().zip(&batch.messages) {
+                replace_labels(conn, &mut label_ids, *id, &message.label_remote_ids)?;
+            }
+
+            for id in &stored {
+                search::index(conn, *id)?;
+            }
+            for thread in thread_ids.into_values() {
+                roll_up_thread(conn, thread)?;
+            }
+            if let Some(history_id) = &batch.history_id {
+                sync_state::store_history_id(conn, account, history_id)?;
+            }
+            Ok(())
+        })
+    }
+
+    // False when the message is not stored.
+    fn write_message_labels(
+        &self,
+        account: AccountId,
+        message: &str,
+        new: &[String],
+    ) -> Result<bool, DbError> {
+        let mut conn = self.pool.get()?;
+        conn.immediate_transaction(|conn| {
+            let Some((id, thread)) = find_message(conn, account.get(), message)? else {
+                return Ok(false);
+            };
+            let mut label_ids = LabelIds::load(conn, account.get())?;
+            replace_labels(conn, &mut label_ids, id, new)?;
+            roll_up_thread(conn, thread)?;
+            Ok(true)
+        })
+    }
+
+    fn remove_messages(&self, account: AccountId, remote_ids: &[String]) -> Result<(), DbError> {
+        let mut conn = self.pool.get()?;
+        conn.immediate_transaction(|conn| {
+            let mut touched = BTreeSet::new();
+            for remote_id in remote_ids {
+                let Some((id, thread)) = find_message(conn, account.get(), remote_id)? else {
+                    continue;
+                };
+                search::remove(conn, id)?;
+                diesel::delete(messages::table.find(id)).execute(conn)?;
+                touched.insert(thread);
+            }
+            for thread in touched {
+                roll_up_thread(conn, thread)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn all_labels(&self, account: AccountId) -> Result<Vec<Label>, DbError> {
+        let mut conn = self.pool.get()?;
+        labels::table
+            .filter(labels::account_id.eq(account.get()))
+            .select(LabelRow::as_select())
+            .order((labels::name, labels::id))
+            .load(&mut conn)?
+            .into_iter()
+            .map(row_to_label)
+            .collect()
+    }
+
+    fn page(
+        &self,
+        account: AccountId,
+        label: LabelId,
+        limit: u32,
+        before: Option<ThreadCursor>,
+    ) -> Result<Vec<ThreadSummary>, DbError> {
+        let mut conn = self.pool.get()?;
+        let (time, id) = before.map_or((i64::MAX, 0), |c| {
+            (c.last_message_at.as_millis(), c.id.get())
+        });
+        let rows = diesel::sql_query(LIST_THREADS)
+            .bind::<BigInt, _>(account.get())
+            .bind::<BigInt, _>(label.get())
+            .bind::<BigInt, _>(time)
+            .bind::<BigInt, _>(id)
+            .bind::<BigInt, _>(i64::from(limit))
+            .load::<ThreadRow>(&mut conn)?;
+        Ok(rows.into_iter().map(row_to_summary).collect())
+    }
+
+    fn find_thread(&self, id: ThreadId) -> Result<Option<Thread>, DbError> {
+        let mut conn = self.pool.get()?;
+        // One transaction, so a sync cannot commit between the two reads.
+        conn.transaction(|conn| {
+            let Some(thread) = threads::table
+                .find(id.get())
+                .select(ThreadRow::as_select())
+                .first(conn)
+                .optional()?
+            else {
+                return Ok(None);
+            };
+            let messages = messages::table
+                .filter(messages::thread_id.eq(id.get()))
+                .select(MessageRow::as_select())
+                .order((messages::date, messages::id))
+                .load(conn)?;
+            Ok(Some(Thread {
+                summary: row_to_summary(thread),
+                messages: messages.into_iter().map(row_to_message).collect(),
+            }))
+        })
+    }
+}
+
+impl MailRepository for DieselMail {
+    fn upsert_labels(&self, account: AccountId, labels: &[NewLabel]) -> CoreResult<()> {
+        Ok(self.write_labels(account, labels)?)
+    }
+
+    fn upsert_messages(&self, account: AccountId, batch: &MessageBatch) -> CoreResult<()> {
+        Ok(self.write_messages(account, batch)?)
+    }
+
+    fn set_message_labels(
+        &self,
+        account: AccountId,
+        message: &str,
+        labels: &[String],
+    ) -> CoreResult<()> {
+        if !self.write_message_labels(account, message, labels)? {
+            return Err(CoreError::NotFound("message"));
+        }
+        Ok(())
+    }
+
+    fn delete_messages(&self, account: AccountId, remote_ids: &[String]) -> CoreResult<()> {
+        Ok(self.remove_messages(account, remote_ids)?)
+    }
+
+    fn list_labels(&self, account: AccountId) -> CoreResult<Vec<Label>> {
+        Ok(self.all_labels(account)?)
+    }
+
+    fn list_threads(
+        &self,
+        account: AccountId,
+        label: LabelId,
+        limit: u32,
+        before: Option<ThreadCursor>,
+    ) -> CoreResult<Vec<ThreadSummary>> {
+        Ok(self.page(account, label, limit, before)?)
+    }
+
+    fn get_thread(&self, id: ThreadId) -> CoreResult<Option<Thread>> {
+        Ok(self.find_thread(id)?)
+    }
+}
+
+/// An account's label ids by remote id.
+struct LabelIds {
+    account: i64,
+    ids: HashMap<String, i64>,
+}
+
+impl LabelIds {
+    fn load(conn: &mut SqliteConnection, account: i64) -> QueryResult<Self> {
+        let ids = labels::table
+            .filter(labels::account_id.eq(account))
+            .select((labels::remote_id, labels::id))
+            .load::<(String, i64)>(conn)?
+            .into_iter()
+            .collect();
+        Ok(Self { account, ids })
+    }
+
+    // A message can carry a label made after the last label sync. A stand-in named by its
+    // remote id keeps the link, and the next label sync fills in the real name.
+    fn get_or_add(&mut self, conn: &mut SqliteConnection, remote_id: &str) -> QueryResult<i64> {
+        if let Some(id) = self.ids.get(remote_id) {
+            return Ok(*id);
+        }
+        let id = diesel::insert_into(labels::table)
+            .values(NewLabelRow {
+                account_id: self.account,
+                remote_id,
+                name: remote_id,
+                kind: kind_to_str(LabelKind::User),
+                unread_count: 0,
+            })
+            .returning(labels::id)
+            .get_result(conn)?;
+        self.ids.insert(remote_id.to_owned(), id);
+        Ok(id)
+    }
+}
+
+fn find_message(
+    conn: &mut SqliteConnection,
+    account: i64,
+    remote_id: &str,
+) -> QueryResult<Option<(i64, i64)>> {
+    messages::table
+        .filter(messages::account_id.eq(account))
+        .filter(messages::remote_id.eq(remote_id))
+        .select((messages::id, messages::thread_id))
+        .first(conn)
+        .optional()
+}
+
+fn find_or_add_thread(
+    conn: &mut SqliteConnection,
+    account: i64,
+    message: &NewMessage,
+) -> QueryResult<i64> {
+    let found = threads::table
+        .filter(threads::account_id.eq(account))
+        .filter(threads::remote_id.eq(&message.thread_remote_id))
+        .select(threads::id)
+        .first(conn)
+        .optional()?;
+    if let Some(id) = found {
+        return Ok(id);
+    }
+    diesel::insert_into(threads::table)
+        .values(NewThreadRow {
+            account_id: account,
+            remote_id: &message.thread_remote_id,
+            subject: &message.subject,
+            snippet: &message.snippet,
+            last_message_at: message.date.as_millis(),
+        })
+        .returning(threads::id)
+        .get_result(conn)
+}
+
+// Leaves `has_body` alone, so syncing a message again keeps its downloaded body.
+fn upsert_message(
+    conn: &mut SqliteConnection,
+    account: i64,
+    thread: i64,
+    message: &NewMessage,
+) -> QueryResult<i64> {
+    diesel::insert_into(messages::table)
+        .values(NewMessageRow {
+            account_id: account,
+            thread_id: thread,
+            remote_id: &message.remote_id,
+            from_addr: &message.from_addr,
+            to_addrs: &message.to_addrs,
+            subject: &message.subject,
+            date: message.date.as_millis(),
+            snippet: &message.snippet,
+            size: message.size,
+        })
+        .on_conflict((messages::account_id, messages::remote_id))
+        .do_update()
+        .set((
+            messages::from_addr.eq(excluded(messages::from_addr)),
+            messages::to_addrs.eq(excluded(messages::to_addrs)),
+            messages::subject.eq(excluded(messages::subject)),
+            messages::date.eq(excluded(messages::date)),
+            messages::snippet.eq(excluded(messages::snippet)),
+            messages::size.eq(excluded(messages::size)),
+        ))
+        .returning(messages::id)
+        .get_result(conn)
+}
+
+fn replace_labels(
+    conn: &mut SqliteConnection,
+    label_ids: &mut LabelIds,
+    message: i64,
+    remote_ids: &[String],
+) -> QueryResult<()> {
+    diesel::delete(message_labels::table.filter(message_labels::message_id.eq(message)))
+        .execute(conn)?;
+    for remote_id in remote_ids {
+        let label = label_ids.get_or_add(conn, remote_id)?;
+        diesel::insert_into(message_labels::table)
+            .values((
+                message_labels::message_id.eq(message),
+                message_labels::label_id.eq(label),
+            ))
+            .on_conflict_do_nothing()
+            .execute(conn)?;
+    }
+    Ok(())
+}
+
+// Recomputes what a thread shows from its messages, or deletes it when none are left.
+fn roll_up_thread(conn: &mut SqliteConnection, thread: i64) -> QueryResult<()> {
+    let its_messages = messages::table.filter(messages::thread_id.eq(thread));
+    let deleted = diesel::delete(
+        threads::table
+            .find(thread)
+            .filter(not(exists(its_messages))),
+    )
+    .execute(conn)?;
+    if deleted == 0 {
+        diesel::sql_query(ROLL_UP_THREAD)
+            .bind::<BigInt, _>(thread)
+            .bind::<Text, _>(Label::UNREAD)
+            .execute(conn)?;
+    }
+    Ok(())
+}
+
+fn row_to_label(row: LabelRow) -> Result<Label, DbError> {
+    Ok(Label {
+        id: LabelId::new(row.id),
+        remote_id: row.remote_id,
+        name: row.name,
+        kind: kind_from_str(&row.kind)?,
+        unread_count: row.unread_count,
+    })
+}
+
+fn row_to_summary(row: ThreadRow) -> ThreadSummary {
+    ThreadSummary {
+        id: ThreadId::new(row.id),
+        subject: row.subject,
+        snippet: row.snippet,
+        last_message_at: Timestamp::from_millis(row.last_message_at),
+        unread: row.unread,
+    }
+}
+
+fn row_to_message(row: MessageRow) -> MessageHeader {
+    MessageHeader {
+        id: MessageId::new(row.id),
+        remote_id: row.remote_id,
+        from_addr: row.from_addr,
+        to_addrs: row.to_addrs,
+        subject: row.subject,
+        date: Timestamp::from_millis(row.date),
+        snippet: row.snippet,
+        size: row.size,
+        has_body: row.has_body,
+    }
+}
+
+// Stored strings are part of the schema: never change an existing one.
+
+fn kind_to_str(kind: LabelKind) -> &'static str {
+    match kind {
+        LabelKind::System => "system",
+        LabelKind::User => "user",
+    }
+}
+
+fn kind_from_str(value: &str) -> Result<LabelKind, DbError> {
+    match value {
+        "system" => Ok(LabelKind::System),
+        "user" => Ok(LabelKind::User),
+        _ => Err(DbError::unknown_value("labels.kind", value)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use diesel::connection::SimpleConnection;
+
+    use super::*;
+    use crate::Database;
+    use crate::test_util::{add_account, query_int, query_plan, query_text};
+
+    fn strings(values: &[&str]) -> Vec<String> {
+        values.iter().map(|v| (*v).to_owned()).collect()
+    }
+
+    fn message(id: &str, thread: &str, date: i64, labels: &[&str]) -> NewMessage {
+        NewMessage {
+            remote_id: id.to_owned(),
+            thread_remote_id: thread.to_owned(),
+            from_addr: "Bob <bob@example.com>".to_owned(),
+            to_addrs: "ann@example.com".to_owned(),
+            subject: format!("subject{id}"),
+            date: Timestamp::from_millis(date),
+            snippet: format!("snippet{id}"),
+            size: 100,
+            label_remote_ids: strings(labels),
+        }
+    }
+
+    fn batch(messages: &[NewMessage]) -> MessageBatch {
+        MessageBatch {
+            messages: messages.to_vec(),
+            history_id: None,
+        }
+    }
+
+    fn label(remote_id: &str, name: &str, kind: LabelKind) -> NewLabel {
+        NewLabel {
+            remote_id: remote_id.to_owned(),
+            name: name.to_owned(),
+            kind,
+            unread_count: 0,
+        }
+    }
+
+    fn label_id(db: &Database, account: AccountId, remote_id: &str) -> LabelId {
+        let labels = db.mail().list_labels(account).unwrap();
+        labels.iter().find(|l| l.remote_id == remote_id).unwrap().id
+    }
+
+    fn inbox(db: &Database, account: AccountId) -> Vec<ThreadSummary> {
+        let label = label_id(db, account, "INBOX");
+        db.mail().list_threads(account, label, 100, None).unwrap()
+    }
+
+    fn hits(db: &Database, word: &str) -> i64 {
+        query_int(
+            &mut db.pool.get().unwrap(),
+            &format!("SELECT count(*) AS v FROM messages_fts WHERE messages_fts MATCH '{word}'"),
+        )
+    }
+
+    fn all_rows(db: &Database) -> Vec<String> {
+        let mut conn = db.pool.get().unwrap();
+        [
+            "SELECT group_concat(concat_ws('|', id, remote_id, name, kind), ';') AS v FROM labels",
+            "SELECT group_concat(concat_ws('|', id, remote_id, subject, snippet, last_message_at,
+                unread), ';') AS v FROM threads",
+            "SELECT group_concat(concat_ws('|', id, thread_id, remote_id, from_addr, to_addrs,
+                subject, date, snippet, size, has_body), ';') AS v FROM messages",
+            "SELECT group_concat(concat_ws('|', message_id, label_id), ';') AS v
+                FROM message_labels",
+            "SELECT group_concat(rowid, ';') AS v FROM messages_fts",
+            "SELECT group_concat(concat_ws('|', account_id, history_id), ';') AS v
+                FROM sync_state",
+        ]
+        .iter()
+        .map(|sql| query_text(&mut conn, sql))
+        .collect()
+    }
+
+    #[test]
+    fn storing_the_same_batch_twice_changes_nothing() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let labels = [label("INBOX", "Inbox", LabelKind::System)];
+        let batch = MessageBatch {
+            messages: vec![
+                message("1", "t1", 1000, &["INBOX", "UNREAD"]),
+                message("2", "t1", 2000, &["INBOX"]),
+                message("3", "t2", 3000, &["INBOX"]),
+            ],
+            history_id: Some("42".to_owned()),
+        };
+        let store = || {
+            db.mail().upsert_labels(account, &labels).unwrap();
+            db.mail().upsert_messages(account, &batch).unwrap();
+            all_rows(&db)
+        };
+        let first = store();
+        assert_eq!(store(), first);
+        assert_eq!(hits(&db, "subject1"), 1);
+    }
+
+    #[test]
+    fn the_cursor_commits_with_its_batch_or_not_at_all() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let batch = MessageBatch {
+            messages: vec![message("1", "t1", 1000, &["INBOX"])],
+            history_id: Some("42".to_owned()),
+        };
+        let run = |sql: &str| db.pool.get().unwrap().batch_execute(sql).unwrap();
+
+        run("CREATE TRIGGER fail BEFORE INSERT ON sync_state
+             BEGIN SELECT raise(ABORT, 'disk full'); END;");
+        assert!(db.mail().upsert_messages(account, &batch).is_err());
+        assert_eq!(db.mail().list_labels(account), Ok(vec![]));
+        assert_eq!(hits(&db, "subject1"), 0);
+
+        run("DROP TRIGGER fail;");
+        db.mail().upsert_messages(account, &batch).unwrap();
+        assert_eq!(inbox(&db, account).len(), 1);
+        let state = db.sync_state().get(account).unwrap();
+        assert_eq!(state.history_id.as_deref(), Some("42"));
+    }
+
+    #[test]
+    fn a_thread_shows_its_oldest_subject_and_newest_snippet_in_any_order() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        // Newest first, as the back-fill delivers them.
+        for (id, date) in [("3", 3000), ("2", 2000), ("1", 1000)] {
+            db.mail()
+                .upsert_messages(account, &batch(&[message(id, "t1", date, &["INBOX"])]))
+                .unwrap();
+        }
+        let threads = inbox(&db, account);
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0].subject, "subject1");
+        assert_eq!(threads[0].snippet, "snippet3");
+        assert_eq!(threads[0].last_message_at, Timestamp::from_millis(3000));
+
+        let thread = db.mail().get_thread(threads[0].id).unwrap().unwrap();
+        assert_eq!(thread.summary, threads[0]);
+        let order: Vec<_> = thread.messages.iter().map(|m| &m.remote_id).collect();
+        assert_eq!(order, ["1", "2", "3"]);
+    }
+
+    #[test]
+    fn a_thread_is_unread_while_any_message_is() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let mail = db.mail();
+        mail.upsert_messages(
+            account,
+            &batch(&[
+                message("1", "t1", 1000, &["INBOX", "UNREAD"]),
+                message("2", "t1", 2000, &["INBOX"]),
+            ]),
+        )
+        .unwrap();
+        assert!(inbox(&db, account)[0].unread);
+
+        mail.set_message_labels(account, "1", &strings(&["INBOX"]))
+            .unwrap();
+        assert!(!inbox(&db, account)[0].unread);
+
+        mail.set_message_labels(account, "2", &strings(&["INBOX", "UNREAD"]))
+            .unwrap();
+        assert!(inbox(&db, account)[0].unread);
+    }
+
+    #[test]
+    fn a_thread_leaves_a_label_when_its_last_message_does() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let mail = db.mail();
+        let both = [
+            message("1", "t1", 1000, &["INBOX"]),
+            message("2", "t1", 2000, &["INBOX"]),
+        ];
+        mail.upsert_messages(account, &batch(&both)).unwrap();
+        mail.set_message_labels(account, "1", &[]).unwrap();
+        assert_eq!(inbox(&db, account).len(), 1);
+        mail.set_message_labels(account, "2", &[]).unwrap();
+        assert_eq!(inbox(&db, account), []);
+    }
+
+    #[test]
+    fn labelling_a_message_that_is_not_stored_is_not_found() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        assert_eq!(
+            db.mail()
+                .set_message_labels(account, "missing", &strings(&["INBOX"])),
+            Err(CoreError::NotFound("message"))
+        );
+    }
+
+    #[test]
+    fn deleting_messages_rolls_the_thread_back_then_removes_it() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let mail = db.mail();
+        mail.upsert_messages(
+            account,
+            &batch(&[
+                message("1", "t1", 1000, &["INBOX"]),
+                message("2", "t1", 2000, &["INBOX", "UNREAD"]),
+            ]),
+        )
+        .unwrap();
+        let id = inbox(&db, account)[0].id;
+
+        mail.delete_messages(account, &strings(&["2", "missing"]))
+            .unwrap();
+        let threads = inbox(&db, account);
+        assert_eq!(threads[0].snippet, "snippet1");
+        assert_eq!(threads[0].last_message_at, Timestamp::from_millis(1000));
+        assert!(!threads[0].unread);
+        assert_eq!((hits(&db, "subject2"), hits(&db, "subject1")), (0, 1));
+
+        mail.delete_messages(account, &strings(&["1"])).unwrap();
+        assert_eq!(mail.get_thread(id), Ok(None));
+        assert_eq!(hits(&db, "subject1"), 0);
+    }
+
+    #[test]
+    fn syncing_a_message_again_keeps_its_body() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let batch = batch(&[message("1", "t1", 1000, &["INBOX"])]);
+        db.mail().upsert_messages(account, &batch).unwrap();
+        db.pool
+            .get()
+            .unwrap()
+            .batch_execute(
+                "INSERT INTO bodies (message_id, text, raw_size) SELECT id, 'cafe', 4 FROM messages;
+                 UPDATE messages SET has_body = 1;",
+            )
+            .unwrap();
+
+        db.mail().upsert_messages(account, &batch).unwrap();
+        let id = inbox(&db, account)[0].id;
+        assert!(db.mail().get_thread(id).unwrap().unwrap().messages[0].has_body);
+        assert_eq!(hits(&db, "cafe"), 1);
+    }
+
+    #[test]
+    fn a_label_seen_first_on_a_message_is_completed_by_the_label_sync() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let mail = db.mail();
+        mail.upsert_messages(account, &batch(&[message("1", "t1", 1000, &["Label_7"])]))
+            .unwrap();
+        let id = label_id(&db, account, "Label_7");
+
+        mail.upsert_labels(account, &[label("Label_7", "Receipts", LabelKind::User)])
+            .unwrap();
+        let labels = mail.list_labels(account).unwrap();
+        assert_eq!(labels.len(), 1);
+        assert_eq!((labels[0].id, labels[0].name.as_str()), (id, "Receipts"));
+        assert_eq!(mail.list_threads(account, id, 10, None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn accounts_with_the_same_remote_ids_stay_apart() {
+        let db = Database::open_in_memory().unwrap();
+        let ann = add_account(&db, "ann@example.com");
+        let bob = add_account(&db, "bob@example.com");
+        let same = batch(&[message("1", "t1", 1000, &["INBOX"])]);
+        for account in [ann, bob] {
+            db.mail().upsert_messages(account, &same).unwrap();
+        }
+        db.mail().delete_messages(ann, &strings(&["1"])).unwrap();
+        assert_eq!(inbox(&db, ann), []);
+        assert_eq!(inbox(&db, bob).len(), 1);
+    }
+
+    #[test]
+    fn deleting_an_account_forgets_only_its_search_rows() {
+        let db = Database::open_in_memory().unwrap();
+        let ann = add_account(&db, "ann@example.com");
+        let bob = add_account(&db, "bob@example.com");
+        for (account, id) in [(ann, "1"), (bob, "2")] {
+            db.mail()
+                .upsert_messages(account, &batch(&[message(id, "t", 1000, &[])]))
+                .unwrap();
+        }
+        db.accounts().delete(ann).unwrap();
+        assert_eq!((hits(&db, "subject1"), hits(&db, "subject2")), (0, 1));
+    }
+
+    #[test]
+    fn pages_cover_every_thread_once_even_when_times_are_equal() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let messages: Vec<_> = [5000, 4000, 4000, 4000, 3000, 2000, 2000]
+            .iter()
+            .enumerate()
+            .map(|(i, date)| message(&i.to_string(), &format!("t{i}"), *date, &["INBOX"]))
+            .collect();
+        db.mail()
+            .upsert_messages(account, &batch(&messages))
+            .unwrap();
+
+        let label = label_id(&db, account, "INBOX");
+        let (mut paged, mut before) = (vec![], None);
+        loop {
+            let page = db.mail().list_threads(account, label, 2, before).unwrap();
+            let Some(last) = page.last() else { break };
+            before = Some(last.cursor());
+            paged.extend(page);
+        }
+        assert_eq!(paged.len(), messages.len());
+        assert_eq!(paged, inbox(&db, account));
+    }
+
+    #[test]
+    fn listing_a_label_walks_threads_newest_first() {
+        let db = Database::open_in_memory().unwrap();
+        let sql = (1..=5).fold(LIST_THREADS.to_owned(), |sql, n| {
+            sql.replace(&format!("?{n}"), "1")
+        });
+        let plan = query_plan(&mut db.pool.get().unwrap(), &sql);
+        assert!(plan.contains("INDEX threads_by_newest"), "{plan}");
+        assert!(plan.contains("INDEX messages_by_thread"), "{plan}");
+        assert!(!plan.contains("SCAN"), "{plan}");
+        assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+    }
+}

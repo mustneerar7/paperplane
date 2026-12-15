@@ -9,6 +9,7 @@ use paperplane_core::{
 use crate::error::DbError;
 use crate::models::{AccountRow, NewAccountRow};
 use crate::pool::DbPool;
+use crate::repo::search;
 use crate::schema::accounts;
 
 define_sql_function! {
@@ -97,6 +98,7 @@ impl DieselAccounts {
     fn remove(&self, id: AccountId) -> Result<(), DbError> {
         let mut conn = self.pool.get()?;
         conn.immediate_transaction(|conn| {
+            search::remove_account(conn, id.get())?;
             diesel::delete(accounts::table.find(id.get())).execute(conn)
         })?;
         Ok(())
