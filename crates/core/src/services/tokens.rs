@@ -11,7 +11,7 @@ use crate::error::{AuthError, CoreError, CoreResult};
 use crate::events::{CoreEvent, EventBus};
 use crate::model::{AccountId, AccountStatus, ProviderKind, Secret};
 use crate::ports::{AccountRepository, SecretStore};
-use crate::provider::AuthProvider;
+use crate::provider::{AccessTokens, AuthProvider, ProviderFuture};
 use crate::runtime::blocking;
 
 /// One account's cached access token. The async lock around it also makes sure only one
@@ -43,6 +43,7 @@ impl TokenCache {
 }
 
 /// Everything getting an access token needs.
+#[derive(Clone)]
 pub(crate) struct TokenSource {
     pub(crate) accounts: Arc<dyn AccountRepository>,
     pub(crate) secrets: Arc<dyn SecretStore>,
@@ -56,6 +57,10 @@ impl TokenSource {
     /// one from the provider. Fails with `AuthError::Expired` once the account needs a new
     /// sign-in.
     pub(crate) async fn access_token(self, id: AccountId) -> CoreResult<Secret> {
+        self.token_other_than(None, id).await
+    }
+
+    async fn token_other_than(self, rejected: Option<Secret>, id: AccountId) -> CoreResult<Secret> {
         let accounts = self.accounts.clone();
         let account = blocking(move || accounts.get(id))
             .await?
@@ -71,8 +76,11 @@ impl TokenSource {
 
         let slot = self.cache.slot(id);
         let mut cached = slot.lock().await;
-        if let Some(token) = cached.as_ref().filter(|t| t.expires_at > Instant::now()) {
-            return Ok(token.token.clone());
+        if let Some(cached) = cached.as_ref()
+            && cached.expires_at > Instant::now()
+            && Some(&cached.token) != rejected.as_ref()
+        {
+            return Ok(cached.token.clone());
         }
 
         let secrets = self.secrets.clone();
@@ -127,6 +135,16 @@ impl TokenSource {
             }
         }
         AuthError::Expired.into()
+    }
+}
+
+impl AccessTokens for TokenSource {
+    fn get(&self, account: AccountId) -> ProviderFuture<Secret> {
+        Box::pin(self.clone().access_token(account))
+    }
+
+    fn replace(&self, account: AccountId, rejected: Secret) -> ProviderFuture<Secret> {
+        Box::pin(self.clone().token_other_than(Some(rejected), account))
     }
 }
 
@@ -213,6 +231,29 @@ mod tests {
             assert_eq!(token, Ok(Secret::new("ya29.a")));
         }
         assert_eq!(f.provider.refreshed_with().len(), 1);
+    }
+
+    #[test]
+    fn callers_with_the_same_rejected_token_share_one_refresh() {
+        let f = Fixture::new();
+        let account = signed_in(&f, "1//refresh");
+        f.provider.expect_refresh(Ok(grant("ya29.a", HOUR, None)));
+        f.provider.expect_refresh(Ok(grant("ya29.b", HOUR, None)));
+
+        let tokens = f.core.accounts().access_tokens();
+        let results = f.core.inner.runtime.spawn(async move {
+            let rejected = tokens.get(account.id).await?;
+            let replaced =
+                join_all((0..10).map(|_| tokens.replace(account.id, rejected.clone()))).await;
+            Ok((rejected, replaced))
+        });
+        let (rejected, replaced) = block_on(results).unwrap();
+
+        assert_eq!(rejected, Secret::new("ya29.a"));
+        for token in replaced {
+            assert_eq!(token, Ok(Secret::new("ya29.b")));
+        }
+        assert_eq!(f.provider.refreshed_with().len(), 2);
     }
 
     #[test]

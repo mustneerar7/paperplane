@@ -9,7 +9,7 @@ use std::pin::Pin;
 use std::time::Instant;
 
 use crate::error::CoreResult;
-use crate::model::{NewAccount, ProviderKind, Secret};
+use crate::model::{AccountId, NewAccount, ProviderKind, Secret};
 
 /// What provider methods return: a `Send` future that owns everything it needs.
 pub type ProviderFuture<T> = Pin<Box<dyn Future<Output = CoreResult<T>> + Send + 'static>>;
@@ -33,6 +33,17 @@ pub trait AuthProvider: Send + Sync {
     /// Revokes the grant behind a refresh token at the provider. A token the provider
     /// already forgot counts as revoked.
     fn revoke(&self, refresh_token: Secret) -> ProviderFuture<()>;
+}
+
+/// Hands access tokens to providers, so they never see a refresh token. The futures must run
+/// on core's runtime.
+pub trait AccessTokens: Send + Sync {
+    /// Fails with `AuthError::Expired` once the account needs a new sign-in.
+    fn get(&self, account: AccountId) -> ProviderFuture<Secret>;
+
+    /// A token to use instead of one the provider rejected before it ran out. Callers that
+    /// had the same token rejected share one refresh.
+    fn replace(&self, account: AccountId, rejected: Secret) -> ProviderFuture<Secret>;
 }
 
 /// A fresh access token from [`AuthProvider::refresh_access_token`].

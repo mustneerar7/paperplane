@@ -30,7 +30,8 @@ pub use ports::{
     AccountRepository, MailRepository, SecretStore, SettingsRepository, SyncStateRepository,
 };
 pub use provider::{
-    AccessGrant, AuthProvider, LoginOutcome, LoginSession, MailProvider, ProviderFuture,
+    AccessGrant, AccessTokens, AuthProvider, LoginOutcome, LoginSession, MailProvider,
+    ProviderFuture,
 };
 pub use runtime::{CoreRuntime, CoreTask};
 pub use services::{

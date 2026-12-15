@@ -1,9 +1,10 @@
-//! Paperplane's Gmail provider: Google sign-in now, the Gmail API in M2.
+//! Paperplane's Gmail provider: Google sign-in and the Gmail API.
 //!
 //! Layer rule: only this crate knows about oauth2 or Google's endpoints. It implements core's
 //! provider traits, and `app` registers it with core.
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
+mod api;
 mod auth;
 mod avatar;
 mod config;
@@ -13,6 +14,10 @@ mod profile;
 mod test_util;
 mod token;
 
+pub use api::{
+    GmailApi, GmailLabel, GmailMessage, GmailProfile, History, HistoryRecord, LabelChange, Mailbox,
+    MessageChange, MessageRef,
+};
 pub use auth::{GoogleAuth, PendingLogin};
 pub use config::{ConfigError, GoogleClientConfig};
 pub use token::TokenSet;

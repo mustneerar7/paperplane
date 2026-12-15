@@ -1,0 +1,131 @@
+//! The parts of Gmail's replies that Paperplane reads. Gmail leaves empty lists out.
+
+use serde::{Deserialize, Deserializer};
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GmailProfile {
+    pub email_address: String,
+    pub history_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GmailLabel {
+    pub id: String,
+    pub name: String,
+    /// `system` or `user`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// Only `labels.get` sends this, never `labels.list`.
+    pub messages_unread: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageRef {
+    pub id: String,
+    pub thread_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GmailMessage {
+    pub id: String,
+    pub thread_id: String,
+    #[serde(default)]
+    pub label_ids: Vec<String>,
+    /// HTML-escaped, as Gmail sends it.
+    #[serde(default)]
+    pub snippet: String,
+    /// When Gmail received the message, in unix milliseconds.
+    #[serde(deserialize_with = "number_in_string")]
+    pub internal_date: i64,
+    #[serde(default)]
+    pub size_estimate: i64,
+    #[serde(default)]
+    payload: Payload,
+}
+
+impl GmailMessage {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.payload
+            .headers
+            .iter()
+            .find(|h| h.name.eq_ignore_ascii_case(name))
+            .map(|h| h.value.as_str())
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+struct Payload {
+    #[serde(default)]
+    headers: Vec<Header>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct Header {
+    name: String,
+    value: String,
+}
+
+/// Everything that changed since a cursor, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct History {
+    pub records: Vec<HistoryRecord>,
+    /// The cursor to continue from next time.
+    pub history_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HistoryRecord {
+    pub messages_added: Vec<MessageChange>,
+    pub messages_deleted: Vec<MessageChange>,
+    pub labels_added: Vec<LabelChange>,
+    pub labels_removed: Vec<LabelChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MessageChange {
+    pub message: MessageRef,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LabelChange {
+    pub message: MessageRef,
+    /// Only the labels added or removed, not all the message has.
+    #[serde(default)]
+    pub label_ids: Vec<String>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct LabelList {
+    #[serde(default)]
+    pub(super) labels: Vec<GmailLabel>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct MessagePage {
+    #[serde(default)]
+    pub(super) messages: Vec<MessageRef>,
+    pub(super) next_page_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct HistoryPage {
+    #[serde(default)]
+    pub(super) history: Vec<HistoryRecord>,
+    pub(super) next_page_token: Option<String>,
+    pub(super) history_id: String,
+}
+
+// Google sends 64-bit integers as JSON strings.
+fn number_in_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+    String::deserialize(deserializer)?
+        .parse()
+        .map_err(serde::de::Error::custom)
+}

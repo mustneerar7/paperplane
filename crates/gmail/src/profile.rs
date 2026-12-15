@@ -6,6 +6,7 @@ use reqwest::StatusCode;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
+use crate::api::GmailProfile;
 use crate::auth::GoogleAuth;
 
 pub(crate) const USERINFO_URL: &str = "https://openidconnect.googleapis.com/v1/userinfo";
@@ -47,13 +48,6 @@ struct UserInfo {
     picture: Option<String>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GmailProfile {
-    email_address: String,
-    history_id: String,
-}
-
 /// Google's error bodies: `{"error": {"message": ...}}` from APIs, or
 /// `{"error": "...", "error_description": ...}` from OAuth endpoints.
 #[derive(Deserialize)]
@@ -65,11 +59,29 @@ pub(crate) struct ErrorBody {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum ErrorDetail {
-    Api { message: String },
+    Api {
+        message: String,
+        #[serde(default)]
+        errors: Vec<ErrorReason>,
+    },
     OAuth(String),
 }
 
+#[derive(Deserialize)]
+struct ErrorReason {
+    #[serde(default)]
+    reason: String,
+}
+
 impl ErrorBody {
+    /// Whether an API error gives `reason`, such as `rateLimitExceeded`.
+    pub(crate) fn has_reason(&self, reason: &str) -> bool {
+        match &self.error {
+            ErrorDetail::Api { errors, .. } => errors.iter().any(|e| e.reason == reason),
+            ErrorDetail::OAuth(_) => false,
+        }
+    }
+
     pub(crate) fn oauth_code(&self) -> Option<&str> {
         match &self.error {
             ErrorDetail::OAuth(code) => Some(code),
@@ -79,7 +91,7 @@ impl ErrorBody {
 
     pub(crate) fn message(self) -> String {
         match self.error {
-            ErrorDetail::Api { message } => message,
+            ErrorDetail::Api { message, .. } => message,
             ErrorDetail::OAuth(code) => match self.error_description {
                 Some(description) => format!("{code}: {description}"),
                 None => code,

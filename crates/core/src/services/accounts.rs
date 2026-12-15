@@ -9,7 +9,7 @@ use crate::error::{CoreError, CoreResult};
 use crate::events::{CoreEvent, EventBus};
 use crate::model::{Account, AccountId, ProviderKind, Secret};
 use crate::ports::{AccountRepository, SecretStore};
-use crate::provider::{AuthProvider, LoginOutcome};
+use crate::provider::{AccessTokens, AuthProvider, LoginOutcome};
 use crate::runtime::{self, CoreTask, blocking};
 use crate::services::tokens::{TokenCache, TokenSource};
 
@@ -100,14 +100,23 @@ impl<'a> AccountService<'a> {
     /// cached one has run out. Fails with `AuthError::Expired`, and marks the account
     /// `NeedsReauth`, once the provider stops accepting its refresh token.
     pub fn access_token(&self, id: AccountId) -> CoreTask<Secret> {
-        let source = TokenSource {
+        let source = self.token_source();
+        self.inner.runtime.spawn(source.access_token(id))
+    }
+
+    /// The same tokens as [`Self::access_token`], in the form a mail provider takes them.
+    pub fn access_tokens(&self) -> Arc<dyn AccessTokens> {
+        Arc::new(self.token_source())
+    }
+
+    fn token_source(&self) -> TokenSource {
+        TokenSource {
             accounts: self.inner.accounts.clone(),
             secrets: self.inner.secrets.clone(),
             providers: self.inner.providers.clone(),
             bus: self.inner.bus.clone(),
             cache: self.inner.tokens.clone(),
-        };
-        self.inner.runtime.spawn(source.access_token(id))
+        }
     }
 
     /// Revokes the account's grant at its provider, then removes its refresh token, its

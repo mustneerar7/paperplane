@@ -4105,6 +4105,8 @@ dependencies = [
 name = "paperplane-gmail"
 version = "0.1.0"
 dependencies = [
+ "fastrand",
+ "futures",
  "oauth2",
  "paperplane-core",
  "reqwest",

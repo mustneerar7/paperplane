@@ -211,7 +211,7 @@ fn token_error(e: TokenError) -> CoreError {
 }
 
 /// `e` and its causes joined, since oauth2's own message is just "client error".
-fn error_chain(e: &dyn Error) -> String {
+pub(crate) fn error_chain(e: &dyn Error) -> String {
     let mut text = e.to_string();
     let mut source = e.source();
     while let Some(cause) = source {

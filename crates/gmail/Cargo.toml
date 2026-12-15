@@ -6,9 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
-# The Gmail provider: Google sign-in now, the Gmail API in M2.
+# The Gmail provider: Google sign-in and the Gmail API.
 [dependencies]
 paperplane-core.workspace = true
+fastrand.workspace = true
+futures.workspace = true
 oauth2.workspace = true
 reqwest.workspace = true
 serde.workspace = true
