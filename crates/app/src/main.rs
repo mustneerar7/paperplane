@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result};
 use paperplane_core::{Core, CoreBuilder, CoreRuntime};
 use paperplane_db::Database;
-use paperplane_gmail::{GoogleAuth, GoogleClientConfig};
+use paperplane_gmail::{GmailApi, GoogleAuth, GoogleClientConfig};
 use paperplane_secrets::KeychainSecretStore;
 
 use crate::paths::AppPaths;
@@ -45,8 +45,8 @@ fn run(started: Instant) -> Result<()> {
     );
 
     let http = http_client()?;
-    let gmail = gmail_auth(&paths, http);
-    let core = build_core(&paths, gmail)?;
+    let gmail = gmail_auth(&paths, http.clone());
+    let core = build_core(&paths, gmail, GmailApi::new(http))?;
     tracing::info!(
         elapsed_ms = started.elapsed().as_millis(),
         "core ready, opening the window"
@@ -62,7 +62,7 @@ fn run(started: Instant) -> Result<()> {
 
 // `db` is dropped on return, leaving core with the only handle to the pool, so SQLite
 // closes cleanly when core stops at quit.
-fn build_core(paths: &AppPaths, gmail: Option<GoogleAuth>) -> Result<Core> {
+fn build_core(paths: &AppPaths, gmail: Option<GoogleAuth>, api: GmailApi) -> Result<Core> {
     let db_file = paths.db_file();
     let db = Database::open(&db_file)
         .with_context(|| format!("could not open the database at {}", db_file.display()))?;
@@ -70,7 +70,9 @@ fn build_core(paths: &AppPaths, gmail: Option<GoogleAuth>) -> Result<Core> {
     let mut builder = CoreBuilder::new(runtime)
         .settings(db.settings())
         .accounts(db.accounts())
-        .secrets(Arc::new(KeychainSecretStore::new()));
+        .mail(db.mail())
+        .secrets(Arc::new(KeychainSecretStore::new()))
+        .mail_provider(Arc::new(api));
     if let Some(gmail) = gmail {
         builder = builder.auth_provider(Arc::new(gmail));
     }
@@ -114,23 +116,25 @@ fn gmail_auth(paths: &AppPaths, http: reqwest::Client) -> Option<GoogleAuth> {
 #[cfg(test)]
 mod tests {
     use futures::executor::block_on;
-    use paperplane_core::{CoreEvent, ProviderKind, SecretStore};
+    use paperplane_core::{CoreEvent, ProviderKind, SecretStore, SystemLabel};
 
     use super::*;
 
     /// Run by hand to check a whole real sign-in through core: Google, the account row in
     /// a throwaway database, and the refresh token in the real Keychain under a test
-    /// service, which the test deletes again. Reads the app's own `google-client.toml`.
+    /// service, which the test deletes again. It then syncs the mailbox's labels into that
+    /// database and prints how many there are. Reads the app's own `google-client.toml`.
     /// `cargo test -p paperplane -- --ignored --nocapture manual`
     #[test]
     #[ignore = "opens a browser for a real Google sign-in and writes to the Keychain"]
-    fn manual_gmail_sign_in_saves_the_account_and_its_token() {
+    fn manual_gmail_sign_in_saves_the_account_and_syncs_its_labels() {
         let _ = tracing_subscriber::fmt()
             .with_env_filter("paperplane=debug,paperplane_core=debug,paperplane_gmail=debug")
             .with_test_writer()
             .try_init();
         let paths = AppPaths::resolve().unwrap();
-        let gmail = gmail_auth(&paths, http_client().unwrap()).expect("no google-client.toml");
+        let http = http_client().unwrap();
+        let gmail = gmail_auth(&paths, http.clone()).expect("no google-client.toml");
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(&dir.path().join("test.db")).unwrap();
         let secrets = Arc::new(KeychainSecretStore::with_service(
@@ -139,8 +143,10 @@ mod tests {
         let core = CoreBuilder::new(CoreRuntime::new().unwrap())
             .settings(db.settings())
             .accounts(db.accounts())
+            .mail(db.mail())
             .secrets(secrets.clone())
             .auth_provider(Arc::new(gmail))
+            .mail_provider(Arc::new(GmailApi::new(http)))
             .build()
             .unwrap();
         let mut events = core.events();
@@ -151,6 +157,7 @@ mod tests {
         let account = block_on(login.task).unwrap();
 
         let stored = secrets.get(account.id).unwrap();
+        let synced = block_on(core.sync().sync_labels(account.id));
         // Clean up before asserting, so a failure leaves nothing in the Keychain.
         secrets.delete(account.id).unwrap();
         assert!(stored.is_some(), "no refresh token in the Keychain");
@@ -159,7 +166,23 @@ mod tests {
             vec![account.clone()]
         );
         assert_eq!(block_on(events.recv()), Ok(CoreEvent::AccountsChanged));
-        // Only the email: never a token, nor more of the account than needed.
-        eprintln!("Signed in as {}.", account.email);
+        assert_eq!(synced, Ok(()));
+        assert_eq!(
+            block_on(events.recv()),
+            Ok(CoreEvent::MailChanged(account.id))
+        );
+        let labels = db.mail().list_labels(account.id).unwrap();
+        assert!(
+            labels
+                .iter()
+                .any(|l| l.system() == Some(SystemLabel::Inbox))
+        );
+        // Only the email and counts: never a token, nor more of the account than needed.
+        eprintln!(
+            "Signed in as {}, with {} labels, {} of them for the sidebar.",
+            account.email,
+            labels.len(),
+            labels.iter().filter(|l| l.in_sidebar()).count()
+        );
     }
 }

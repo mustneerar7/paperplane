@@ -6,10 +6,11 @@
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Instant;
 
 use crate::error::CoreResult;
-use crate::model::{AccountId, NewAccount, ProviderKind, Secret};
+use crate::model::{AccountId, NewAccount, NewLabel, ProviderKind, Secret};
 
 /// What provider methods return: a `Send` future that owns everything it needs.
 pub type ProviderFuture<T> = Pin<Box<dyn Future<Output = CoreResult<T>> + Send + 'static>>;
@@ -103,11 +104,20 @@ pub struct LoginOutcome {
     pub refresh_token: Secret,
 }
 
-/// Reads mail from a provider.
+/// Reads mail from a provider. Like [`AuthProvider`], it only talks to the network: core
+/// stores what it returns.
 ///
-/// Methods arriving in M2:
-/// - `list_labels(account)` lists labels.
+/// Methods arriving later in M2:
 /// - `full_sync(account, sink)` downloads everything and returns the `SyncState`.
 /// - `incremental_sync(account, state, sink)` applies changes since the cursor.
 /// - `fetch_body(account, message_id)` downloads one message body.
-pub trait MailProvider: Send + Sync {}
+pub trait MailProvider: Send + Sync {
+    fn kind(&self) -> ProviderKind;
+
+    /// Every label of the account, with unread counts where the provider has them.
+    fn list_labels(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+    ) -> ProviderFuture<Vec<NewLabel>>;
+}

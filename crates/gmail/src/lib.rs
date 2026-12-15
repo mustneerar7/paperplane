@@ -9,6 +9,7 @@ mod auth;
 mod avatar;
 mod config;
 mod loopback;
+mod mail;
 mod profile;
 #[cfg(test)]
 mod test_util;

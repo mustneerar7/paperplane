@@ -102,7 +102,8 @@ pub struct LabelChange {
 
 #[derive(Deserialize)]
 pub(super) struct LabelList {
-    #[serde(default)]
+    // No default: every mailbox has system labels, and reading a reply without any as "no
+    // labels" would delete the stored ones.
     pub(super) labels: Vec<GmailLabel>,
 }
 

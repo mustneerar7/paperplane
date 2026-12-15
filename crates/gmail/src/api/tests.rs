@@ -1,11 +1,10 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
-use paperplane_core::{ProviderFuture, Secret};
 use wiremock::matchers::{header, method, path, query_param, query_param_is_missing};
 use wiremock::{Mock, MockBuilder, MockServer, ResponseTemplate};
 
 use super::*;
+use crate::test_util::{FakeTokens, api_for};
 
 fn account() -> AccountId {
     AccountId::new(1)
@@ -16,31 +15,8 @@ const RATE_LIMITED: &str = r#"{"error":{"code":403,"message":"Quota exceeded",
 const API_DISABLED: &str = r#"{"error":{"code":403,"message":"Gmail API is disabled",
     "errors":[{"domain":"usageLimits","reason":"accessNotConfigured"}]}}"#;
 
-/// Hands out `token-0`, then `token-1` after the first replacement, and so on.
-#[derive(Default)]
-struct FakeTokens {
-    replaced: AtomicUsize,
-}
-
-impl AccessTokens for FakeTokens {
-    fn get(&self, _: AccountId) -> ProviderFuture<Secret> {
-        let token = Secret::new(format!("token-{}", self.replaced.load(Ordering::SeqCst)));
-        Box::pin(async move { Ok(token) })
-    }
-
-    fn replace(&self, account: AccountId, _: Secret) -> ProviderFuture<Secret> {
-        self.replaced.fetch_add(1, Ordering::SeqCst);
-        self.get(account)
-    }
-}
-
-fn api(server: &MockServer) -> GmailApi {
-    let base = Url::parse(&format!("{}/me", server.uri())).unwrap();
-    GmailApi::with_base(reqwest::Client::new(), base, Duration::from_millis(1))
-}
-
 fn mailbox(server: &MockServer) -> Mailbox {
-    api(server).mailbox(account(), Arc::new(FakeTokens::default()))
+    api_for(server).mailbox(account(), Arc::new(FakeTokens::default()))
 }
 
 fn get(route: &str) -> MockBuilder {
@@ -392,7 +368,7 @@ async fn an_account_never_has_more_than_ten_requests_in_flight() {
         .respond_with(json(200, &message_json("m")).set_delay(Duration::from_millis(400)))
         .mount(&server)
         .await;
-    let api = api(&server);
+    let api = api_for(&server);
     // Two handles for one account, as the sync and an opened thread would have.
     let first = api.mailbox(account(), Arc::new(FakeTokens::default()));
     let second = api.mailbox(account(), Arc::new(FakeTokens::default()));

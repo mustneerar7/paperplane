@@ -7,15 +7,18 @@ use crate::model::{AccountId, AccountStatus, NewAccount, ProviderKind, Secret};
 use crate::ports::SecretStore;
 use crate::provider::LoginOutcome;
 use crate::test_support::{
-    FakeAuthProvider, InMemoryAccounts, InMemorySecretStore, InMemorySettings,
+    FakeAuthProvider, FakeMailProvider, InMemoryAccounts, InMemoryMail, InMemorySecretStore,
+    InMemorySettings,
 };
 use crate::{Core, CoreBuilder, CoreRuntime};
 
 pub(crate) struct Fixture {
     pub(crate) core: Core,
     pub(crate) accounts: Arc<InMemoryAccounts>,
+    pub(crate) mail: Arc<InMemoryMail>,
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) provider: Arc<FakeAuthProvider>,
+    pub(crate) mail_provider: Arc<FakeMailProvider>,
 }
 
 impl Fixture {
@@ -33,19 +36,26 @@ impl Fixture {
 
     fn build(secrets: Arc<dyn SecretStore>, with_provider: bool) -> Self {
         let accounts = Arc::new(InMemoryAccounts::new());
+        let mail = Arc::new(InMemoryMail::new());
         let provider = Arc::new(FakeAuthProvider::new());
+        let mail_provider = Arc::new(FakeMailProvider::new());
         let mut builder = CoreBuilder::new(CoreRuntime::new().unwrap())
             .settings(Arc::new(InMemorySettings::new()))
             .accounts(accounts.clone())
+            .mail(mail.clone())
             .secrets(secrets.clone());
         if with_provider {
-            builder = builder.auth_provider(provider.clone());
+            builder = builder
+                .auth_provider(provider.clone())
+                .mail_provider(mail_provider.clone());
         }
         Self {
             core: builder.build().unwrap(),
             accounts,
+            mail,
             secrets,
             provider,
+            mail_provider,
         }
     }
 }

@@ -15,6 +15,8 @@ pub enum CoreEvent {
     CounterChanged(i64),
     AccountsChanged,
     AccountStatusChanged(AccountId, AccountStatus),
+    /// Labels, threads or messages of the account changed.
+    MailChanged(AccountId),
 }
 
 /// Broadcasts [`CoreEvent`]s to any number of subscribers.

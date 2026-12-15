@@ -55,9 +55,61 @@ pub struct Label {
 }
 
 impl Label {
-    /// The remote id of the label that marks a message unread. It is Gmail's; a provider
-    /// without labels has to translate its own unread flag to this.
-    pub const UNREAD: &'static str = "UNREAD";
+    pub fn system(&self) -> Option<SystemLabel> {
+        match self.kind {
+            LabelKind::System => SystemLabel::from_remote_id(&self.remote_id),
+            LabelKind::User => None,
+        }
+    }
+
+    /// False for system labels Paperplane gives no meaning to, such as Gmail's `CATEGORY_*`.
+    pub fn in_sidebar(&self) -> bool {
+        self.kind == LabelKind::User || self.system().is_some()
+    }
+}
+
+/// The system labels Paperplane knows. Their remote ids are Gmail's; a provider without
+/// labels has to translate its own folders and flags to these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SystemLabel {
+    Inbox,
+    Sent,
+    Draft,
+    Trash,
+    Spam,
+    Starred,
+    Important,
+    Unread,
+}
+
+impl SystemLabel {
+    const ALL: [Self; 8] = [
+        Self::Inbox,
+        Self::Sent,
+        Self::Draft,
+        Self::Trash,
+        Self::Spam,
+        Self::Starred,
+        Self::Important,
+        Self::Unread,
+    ];
+
+    pub fn remote_id(self) -> &'static str {
+        match self {
+            Self::Inbox => "INBOX",
+            Self::Sent => "SENT",
+            Self::Draft => "DRAFT",
+            Self::Trash => "TRASH",
+            Self::Spam => "SPAM",
+            Self::Starred => "STARRED",
+            Self::Important => "IMPORTANT",
+            Self::Unread => "UNREAD",
+        }
+    }
+
+    pub fn from_remote_id(remote_id: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|l| l.remote_id() == remote_id)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,4 +195,39 @@ pub struct SyncState {
     pub history_id: Option<String>,
     pub last_full_sync_at: Option<Timestamp>,
     pub last_error: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn label(remote_id: &str, kind: LabelKind) -> Label {
+        Label {
+            id: LabelId::new(1),
+            remote_id: remote_id.to_owned(),
+            name: remote_id.to_owned(),
+            kind,
+            unread_count: 0,
+        }
+    }
+
+    #[test]
+    fn every_system_label_maps_back_from_its_remote_id() {
+        for system in SystemLabel::ALL {
+            let label = label(system.remote_id(), LabelKind::System);
+            assert_eq!(label.system(), Some(system));
+            assert!(label.in_sidebar());
+        }
+    }
+
+    #[test]
+    fn categories_stay_out_of_the_sidebar_and_user_labels_do_not() {
+        let category = label("CATEGORY_PROMOTIONS", LabelKind::System);
+        assert_eq!(category.system(), None);
+        assert!(!category.in_sidebar());
+
+        let user = label("Label_7", LabelKind::User);
+        assert_eq!(user.system(), None);
+        assert!(user.in_sidebar());
+    }
 }

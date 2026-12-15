@@ -32,7 +32,8 @@ pub trait AccountRepository: Send + Sync {
 
 /// Storage for synced mail. Every write is one transaction and safe to repeat.
 pub trait MailRepository: Send + Sync {
-    fn upsert_labels(&self, account: AccountId, labels: &[NewLabel]) -> CoreResult<()>;
+    /// Adds and updates these labels, and deletes the account's others.
+    fn replace_labels(&self, account: AccountId, labels: &[NewLabel]) -> CoreResult<()>;
     /// The write lock is held for the whole batch, so keep batches to about 100 messages.
     fn upsert_messages(&self, account: AccountId, batch: &MessageBatch) -> CoreResult<()>;
     /// Replaces the labels of one message. Both it and the labels are named by remote id.

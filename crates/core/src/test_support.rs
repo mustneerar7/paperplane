@@ -3,16 +3,20 @@
 //! Enabled by the `test-support` feature, and always on in core's own tests.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::channel::oneshot;
 
 use crate::error::{CoreError, CoreResult};
 use crate::model::{
-    Account, AccountId, AccountStatus, NewAccount, ProviderKind, Secret, SettingKey, Timestamp,
+    Account, AccountId, AccountStatus, Label, LabelId, MessageBatch, NewAccount, NewLabel,
+    ProviderKind, Secret, SettingKey, Thread, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
 };
-use crate::ports::{AccountRepository, SecretStore, SettingsRepository};
-use crate::provider::{AccessGrant, AuthProvider, LoginOutcome, LoginSession, ProviderFuture};
+use crate::ports::{AccountRepository, MailRepository, SecretStore, SettingsRepository};
+use crate::provider::{
+    AccessGrant, AccessTokens, AuthProvider, LoginOutcome, LoginSession, MailProvider,
+    ProviderFuture,
+};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     // A panic in another test thread must not cascade, so ignore poisoning.
@@ -156,6 +160,142 @@ impl AccountRepository for InMemoryAccounts {
     fn delete(&self, id: AccountId) -> CoreResult<()> {
         self.state().accounts.retain(|a| a.id != id);
         Ok(())
+    }
+}
+
+/// A [`MailRepository`] that keeps labels only; everything about messages fails.
+#[derive(Debug, Default)]
+pub struct InMemoryMail {
+    state: Mutex<MailState>,
+}
+
+#[derive(Debug, Default)]
+struct MailState {
+    last_id: i64,
+    labels: Vec<(AccountId, Label)>,
+}
+
+impl InMemoryMail {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn no_messages<T>() -> CoreResult<T> {
+        Err(CoreError::Storage(
+            "InMemoryMail does not store messages".to_owned(),
+        ))
+    }
+}
+
+impl MailRepository for InMemoryMail {
+    fn replace_labels(&self, account: AccountId, labels: &[NewLabel]) -> CoreResult<()> {
+        let state = &mut *lock(&self.state);
+        let (old, others): (Vec<_>, Vec<_>) =
+            state.labels.drain(..).partition(|(a, _)| *a == account);
+        state.labels = others;
+        for new in labels {
+            let known = old.iter().find(|(_, l)| l.remote_id == new.remote_id);
+            let id = known.map_or_else(
+                || {
+                    state.last_id += 1;
+                    LabelId::new(state.last_id)
+                },
+                |(_, l)| l.id,
+            );
+            let label = Label {
+                id,
+                remote_id: new.remote_id.clone(),
+                name: new.name.clone(),
+                kind: new.kind,
+                unread_count: new.unread_count,
+            };
+            state.labels.push((account, label));
+        }
+        Ok(())
+    }
+
+    fn upsert_messages(&self, _: AccountId, _: &MessageBatch) -> CoreResult<()> {
+        Self::no_messages()
+    }
+
+    fn set_message_labels(&self, _: AccountId, _: &str, _: &[String]) -> CoreResult<()> {
+        Self::no_messages()
+    }
+
+    fn delete_messages(&self, _: AccountId, _: &[String]) -> CoreResult<()> {
+        Self::no_messages()
+    }
+
+    fn list_labels(&self, account: AccountId) -> CoreResult<Vec<Label>> {
+        let state = lock(&self.state);
+        let mut labels: Vec<_> = state
+            .labels
+            .iter()
+            .filter(|(a, _)| *a == account)
+            .map(|(_, label)| label.clone())
+            .collect();
+        labels.sort_by(|a, b| (&a.name, a.id).cmp(&(&b.name, b.id)));
+        Ok(labels)
+    }
+
+    fn list_threads(
+        &self,
+        _: AccountId,
+        _: LabelId,
+        _: u32,
+        _: Option<ThreadCursor>,
+    ) -> CoreResult<Vec<ThreadSummary>> {
+        Self::no_messages()
+    }
+
+    fn get_thread(&self, _: ThreadId) -> CoreResult<Option<Thread>> {
+        Self::no_messages()
+    }
+}
+
+/// A Gmail [`MailProvider`] that answers with what the test queued. Like a real one, it gets
+/// an access token before each call.
+#[derive(Debug, Default)]
+pub struct FakeMailProvider {
+    labels: Mutex<VecDeque<CoreResult<Vec<NewLabel>>>>,
+    tokens_used: Arc<Mutex<Vec<Secret>>>,
+}
+
+impl FakeMailProvider {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn expect_labels(&self, result: CoreResult<Vec<NewLabel>>) {
+        lock(&self.labels).push_back(result);
+    }
+
+    pub fn tokens_used(&self) -> Vec<Secret> {
+        lock(&self.tokens_used).clone()
+    }
+}
+
+impl MailProvider for FakeMailProvider {
+    fn kind(&self) -> ProviderKind {
+        ProviderKind::Gmail
+    }
+
+    fn list_labels(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+    ) -> ProviderFuture<Vec<NewLabel>> {
+        let result = lock(&self.labels).pop_front().unwrap_or_else(|| {
+            Err(CoreError::Network(
+                "FakeMailProvider: no label list was expected".to_owned(),
+            ))
+        });
+        let used = self.tokens_used.clone();
+        Box::pin(async move {
+            let token = tokens.get(account).await?;
+            lock(&used).push(token);
+            result
+        })
     }
 }
 

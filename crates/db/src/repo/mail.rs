@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use diesel::dsl::{exists, not};
 use diesel::prelude::*;
@@ -6,8 +6,8 @@ use diesel::sql_types::{BigInt, Text};
 use diesel::upsert::excluded;
 use paperplane_core::{
     AccountId, CoreError, CoreResult, Label, LabelId, LabelKind, MailRepository, MessageBatch,
-    MessageHeader, MessageId, NewLabel, NewMessage, Thread, ThreadCursor, ThreadId, ThreadSummary,
-    Timestamp,
+    MessageHeader, MessageId, NewLabel, NewMessage, SystemLabel, Thread, ThreadCursor, ThreadId,
+    ThreadSummary, Timestamp,
 };
 
 use crate::error::DbError;
@@ -62,6 +62,12 @@ impl DieselMail {
     fn write_labels(&self, account: AccountId, new: &[NewLabel]) -> Result<(), DbError> {
         let mut conn = self.pool.get()?;
         conn.immediate_transaction(|conn| {
+            let keep: HashSet<_> = new.iter().map(|l| l.remote_id.as_str()).collect();
+            for (remote_id, id) in LabelIds::load(conn, account.get())?.ids {
+                if !keep.contains(remote_id.as_str()) {
+                    diesel::delete(labels::table.find(id)).execute(conn)?;
+                }
+            }
             for label in new {
                 diesel::insert_into(labels::table)
                     .values(NewLabelRow {
@@ -217,7 +223,7 @@ impl DieselMail {
 }
 
 impl MailRepository for DieselMail {
-    fn upsert_labels(&self, account: AccountId, labels: &[NewLabel]) -> CoreResult<()> {
+    fn replace_labels(&self, account: AccountId, labels: &[NewLabel]) -> CoreResult<()> {
         Ok(self.write_labels(account, labels)?)
     }
 
@@ -403,7 +409,7 @@ fn roll_up_thread(conn: &mut SqliteConnection, thread: i64) -> QueryResult<()> {
     if deleted == 0 {
         diesel::sql_query(ROLL_UP_THREAD)
             .bind::<BigInt, _>(thread)
-            .bind::<Text, _>(Label::UNREAD)
+            .bind::<Text, _>(SystemLabel::Unread.remote_id())
             .execute(conn)?;
     }
     Ok(())
@@ -542,7 +548,10 @@ mod tests {
     fn storing_the_same_batch_twice_changes_nothing() {
         let db = Database::open_in_memory().unwrap();
         let account = add_account(&db, "a@example.com");
-        let labels = [label("INBOX", "Inbox", LabelKind::System)];
+        let labels = [
+            label("INBOX", "Inbox", LabelKind::System),
+            label("UNREAD", "Unread", LabelKind::System),
+        ];
         let batch = MessageBatch {
             messages: vec![
                 message("1", "t1", 1000, &["INBOX", "UNREAD"]),
@@ -552,7 +561,7 @@ mod tests {
             history_id: Some("42".to_owned()),
         };
         let store = || {
-            db.mail().upsert_labels(account, &labels).unwrap();
+            db.mail().replace_labels(account, &labels).unwrap();
             db.mail().upsert_messages(account, &batch).unwrap();
             all_rows(&db)
         };
@@ -715,12 +724,41 @@ mod tests {
             .unwrap();
         let id = label_id(&db, account, "Label_7");
 
-        mail.upsert_labels(account, &[label("Label_7", "Receipts", LabelKind::User)])
+        mail.replace_labels(account, &[label("Label_7", "Receipts", LabelKind::User)])
             .unwrap();
         let labels = mail.list_labels(account).unwrap();
         assert_eq!(labels.len(), 1);
         assert_eq!((labels[0].id, labels[0].name.as_str()), (id, "Receipts"));
         assert_eq!(mail.list_threads(account, id, 10, None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn replacing_labels_drops_missing_ones_but_keeps_their_messages() {
+        let db = Database::open_in_memory().unwrap();
+        let ann = add_account(&db, "ann@example.com");
+        let bob = add_account(&db, "bob@example.com");
+        let mail = db.mail();
+        let inbox_label = label("INBOX", "Inbox", LabelKind::System);
+        let both = [
+            inbox_label.clone(),
+            label("Label_7", "Receipts", LabelKind::User),
+        ];
+        for account in [ann, bob] {
+            mail.replace_labels(account, &both).unwrap();
+            mail.upsert_messages(
+                account,
+                &batch(&[message("1", "t1", 1000, &["INBOX", "Label_7"])]),
+            )
+            .unwrap();
+        }
+        let before = label_id(&db, ann, "INBOX");
+
+        mail.replace_labels(ann, &[inbox_label]).unwrap();
+
+        assert_eq!(mail.list_labels(ann).unwrap().len(), 1);
+        assert_eq!(label_id(&db, ann, "INBOX"), before);
+        assert_eq!(inbox(&db, ann).len(), 1);
+        assert_eq!(mail.list_labels(bob).unwrap().len(), 2);
     }
 
     #[test]

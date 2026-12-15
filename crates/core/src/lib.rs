@@ -24,7 +24,7 @@ pub use events::{CoreEvent, EventBus, EventReceiver, EventRecvError};
 pub use model::{
     Account, AccountId, AccountStatus, Appearance, Avatar, Label, LabelId, LabelKind, MessageBatch,
     MessageHeader, MessageId, NewAccount, NewLabel, NewMessage, ProviderKind, Secret, SettingKey,
-    SyncState, Thread, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
+    SyncState, SystemLabel, Thread, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
 };
 pub use ports::{
     AccountRepository, MailRepository, SecretStore, SettingsRepository, SyncStateRepository,
@@ -35,7 +35,7 @@ pub use provider::{
 };
 pub use runtime::{CoreRuntime, CoreTask};
 pub use services::{
-    AccountService, CounterService, LoginHandle, PreferencesService, SignOutOutcome,
+    AccountService, CounterService, LoginHandle, PreferencesService, SignOutOutcome, SyncService,
 };
 
 use crate::services::TokenCache;
@@ -52,8 +52,10 @@ pub(crate) struct Inner {
     pub(crate) bus: EventBus,
     pub(crate) settings: Arc<dyn SettingsRepository>,
     pub(crate) accounts: Arc<dyn AccountRepository>,
+    pub(crate) mail: Arc<dyn MailRepository>,
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) providers: Arc<HashMap<ProviderKind, Arc<dyn AuthProvider>>>,
+    pub(crate) mail_providers: HashMap<ProviderKind, Arc<dyn MailProvider>>,
     pub(crate) tokens: Arc<TokenCache>,
     pub(crate) counter_lock: Arc<Mutex<()>>,
     pub(crate) login_lock: Arc<Mutex<()>>,
@@ -73,6 +75,10 @@ impl Core {
     /// The account service.
     pub fn accounts(&self) -> AccountService<'_> {
         AccountService::new(&self.inner)
+    }
+
+    pub fn sync(&self) -> SyncService<'_> {
+        SyncService::new(&self.inner)
     }
 
     /// A new subscription to core events.
@@ -99,8 +105,10 @@ pub struct CoreBuilder {
     runtime: CoreRuntime,
     settings: Option<Arc<dyn SettingsRepository>>,
     accounts: Option<Arc<dyn AccountRepository>>,
+    mail: Option<Arc<dyn MailRepository>>,
     secrets: Option<Arc<dyn SecretStore>>,
     providers: HashMap<ProviderKind, Arc<dyn AuthProvider>>,
+    mail_providers: HashMap<ProviderKind, Arc<dyn MailProvider>>,
 }
 
 impl CoreBuilder {
@@ -110,8 +118,10 @@ impl CoreBuilder {
             runtime,
             settings: None,
             accounts: None,
+            mail: None,
             secrets: None,
             providers: HashMap::new(),
+            mail_providers: HashMap::new(),
         }
     }
 
@@ -122,6 +132,10 @@ impl CoreBuilder {
     }
     pub fn accounts(mut self, accounts: Arc<dyn AccountRepository>) -> Self {
         self.accounts = Some(accounts);
+        self
+    }
+    pub fn mail(mut self, mail: Arc<dyn MailRepository>) -> Self {
+        self.mail = Some(mail);
         self
     }
     pub fn secrets(mut self, secrets: Arc<dyn SecretStore>) -> Self {
@@ -136,6 +150,11 @@ impl CoreBuilder {
         self
     }
 
+    pub fn mail_provider(mut self, provider: Arc<dyn MailProvider>) -> Self {
+        self.mail_providers.insert(provider.kind(), provider);
+        self
+    }
+
     /// Builds the [`Core`], failing if a required port was not set.
     pub fn build(self) -> Result<Core, CoreBuildError> {
         let settings = self
@@ -144,6 +163,7 @@ impl CoreBuilder {
         let accounts = self
             .accounts
             .ok_or(CoreBuildError::MissingPort("accounts"))?;
+        let mail = self.mail.ok_or(CoreBuildError::MissingPort("mail"))?;
         let secrets = self.secrets.ok_or(CoreBuildError::MissingPort("secrets"))?;
         Ok(Core {
             inner: Arc::new(Inner {
@@ -151,8 +171,10 @@ impl CoreBuilder {
                 bus: EventBus::new(),
                 settings,
                 accounts,
+                mail,
                 secrets,
                 providers: Arc::new(self.providers),
+                mail_providers: self.mail_providers,
                 tokens: Arc::new(TokenCache::default()),
                 counter_lock: Arc::new(Mutex::new(())),
                 login_lock: Arc::new(Mutex::new(())),
@@ -166,8 +188,13 @@ impl fmt::Debug for CoreBuilder {
         f.debug_struct("CoreBuilder")
             .field("settings", &self.settings.is_some())
             .field("accounts", &self.accounts.is_some())
+            .field("mail", &self.mail.is_some())
             .field("secrets", &self.secrets.is_some())
             .field("providers", &self.providers.keys().collect::<Vec<_>>())
+            .field(
+                "mail_providers",
+                &self.mail_providers.keys().collect::<Vec<_>>(),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -183,7 +210,9 @@ pub enum CoreBuildError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{InMemoryAccounts, InMemorySecretStore, InMemorySettings};
+    use crate::test_support::{
+        InMemoryAccounts, InMemoryMail, InMemorySecretStore, InMemorySettings,
+    };
 
     #[test]
     fn build_without_settings_port_fails() {
@@ -201,10 +230,21 @@ mod tests {
     }
 
     #[test]
+    fn build_without_mail_port_fails() {
+        let result = CoreBuilder::new(CoreRuntime::new().unwrap())
+            .settings(Arc::new(InMemorySettings::new()))
+            .accounts(Arc::new(InMemoryAccounts::new()))
+            .secrets(Arc::new(InMemorySecretStore::new()))
+            .build();
+        assert_eq!(result.err(), Some(CoreBuildError::MissingPort("mail")));
+    }
+
+    #[test]
     fn build_without_secrets_port_fails() {
         let result = CoreBuilder::new(CoreRuntime::new().unwrap())
             .settings(Arc::new(InMemorySettings::new()))
             .accounts(Arc::new(InMemoryAccounts::new()))
+            .mail(Arc::new(InMemoryMail::new()))
             .build();
         assert_eq!(result.err(), Some(CoreBuildError::MissingPort("secrets")));
     }
@@ -214,6 +254,7 @@ mod tests {
         let result = CoreBuilder::new(CoreRuntime::new().unwrap())
             .settings(Arc::new(InMemorySettings::new()))
             .accounts(Arc::new(InMemoryAccounts::new()))
+            .mail(Arc::new(InMemoryMail::new()))
             .secrets(Arc::new(InMemorySecretStore::new()))
             .build();
         assert!(result.is_ok());

@@ -1,8 +1,14 @@
 //! A fake Google for the crate's tests, so no test talks to the real one.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use paperplane_core::{AccessTokens, AccountId, ProviderFuture, Secret};
+use reqwest::Url;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
+use crate::api::GmailApi;
 use crate::auth::{Endpoints, GoogleAuth};
 use crate::config::GoogleClientConfig;
 
@@ -114,4 +120,28 @@ pub(crate) fn auth_for(server: &MockServer) -> GoogleAuth {
         reqwest::Client::new(),
         Endpoints::at(&server.uri()),
     )
+}
+
+/// Hands out `token-0`, then `token-1` after the first replacement, and so on.
+#[derive(Default)]
+pub(crate) struct FakeTokens {
+    replaced: AtomicUsize,
+}
+
+impl AccessTokens for FakeTokens {
+    fn get(&self, _: AccountId) -> ProviderFuture<Secret> {
+        let token = Secret::new(format!("token-{}", self.replaced.load(Ordering::SeqCst)));
+        Box::pin(async move { Ok(token) })
+    }
+
+    fn replace(&self, account: AccountId, _: Secret) -> ProviderFuture<Secret> {
+        self.replaced.fetch_add(1, Ordering::SeqCst);
+        self.get(account)
+    }
+}
+
+/// A [`GmailApi`] for the mailbox under `/me` on `server`, with retries that do not wait.
+pub(crate) fn api_for(server: &MockServer) -> GmailApi {
+    let base = Url::parse(&format!("{}/me", server.uri())).unwrap();
+    GmailApi::with_base(reqwest::Client::new(), base, Duration::from_millis(1))
 }
