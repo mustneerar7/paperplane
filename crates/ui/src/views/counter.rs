@@ -2,13 +2,14 @@
 
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
+    Render, SharedString, Styled, Subscription, Window, div, px,
 };
 
 use crate::actions::{COUNTER_CONTEXT, Decrement, Increment};
 use crate::store::{AppStore, Loadable};
 use crate::theme::Theme;
-use crate::views::components::{button, card, card_row, icon_circle};
+use crate::views::components::{Button, card, card_row, icon_circle};
+use crate::views::layout::h_flex;
 
 pub(crate) struct CounterView {
     store: Entity<AppStore>,
@@ -61,11 +62,9 @@ impl Render for CounterView {
         let theme = *Theme::get(cx);
         let value = self.value_label(cx);
 
-        let controls = div()
-            .flex()
-            .items_center()
+        let controls = h_flex()
             .gap_2()
-            .child(button("decrement", "−", &theme).on_click(
+            .child(Button::new("decrement").label("−").on_click(
                 cx.listener(|this, _, window, cx| this.on_decrement(&Decrement, window, cx)),
             ))
             .child(
@@ -77,7 +76,7 @@ impl Render for CounterView {
                     .text_xl()
                     .child(value),
             )
-            .child(button("increment", "+", &theme).on_click(
+            .child(Button::new("increment").label("+").on_click(
                 cx.listener(|this, _, window, cx| this.on_increment(&Increment, window, cx)),
             ));
 

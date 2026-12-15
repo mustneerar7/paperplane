@@ -4,9 +4,11 @@ use std::sync::Arc;
 
 use gpui::{
     AnyElement, FontWeight, Hsla, Image, ImageFormat, IntoElement, ObjectFit, ParentElement,
-    Pixels, Styled, StyledImage, div, img, rgb, white,
+    Pixels, Styled, StyledImage, img, rgb, white,
 };
 use paperplane_core::Account;
+
+use crate::views::layout::h_flex;
 
 const INITIAL_COLOURS: [u32; 6] = [0x1a73e8, 0x188038, 0xd93025, 0x8430ce, 0x007b83, 0xe8710a];
 
@@ -31,13 +33,11 @@ pub(crate) fn avatar(account: &Account, size: Pixels) -> AnyElement {
 }
 
 fn initial_circle(letter: &str, colour: Hsla, size: Pixels) -> impl IntoElement {
-    div()
+    h_flex()
         .size(size)
         .flex_shrink_0()
         .rounded_full()
         .bg(colour)
-        .flex()
-        .items_center()
         .justify_center()
         .text_color(white())
         .text_size(size * 0.45)

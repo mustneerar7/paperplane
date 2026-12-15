@@ -1,53 +1,91 @@
 //! A minimal colour palette, stored as a GPUI global.
 
-use gpui::{App, Global, Hsla, rgb};
+use gpui::{App, Global, Hsla, WindowAppearance, rgb};
+use paperplane_core::Appearance;
+
+pub(crate) const BODY_FONT: &str = "Inter";
+pub(crate) const HEADING_FONT: &str = "Raleway";
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Theme {
+    pub(crate) is_dark: bool,
     pub(crate) background: Hsla,
     pub(crate) surface: Hsla,
-    #[expect(dead_code, reason = "buttons stay unstyled on hover for now")]
     pub(crate) surface_hover: Hsla,
+    pub(crate) surface_active: Hsla,
     pub(crate) text: Hsla,
     pub(crate) text_muted: Hsla,
-    #[expect(dead_code, reason = "nothing is accented yet")]
     pub(crate) accent: Hsla,
+    pub(crate) on_accent: Hsla,
     pub(crate) attention: Hsla,
+    pub(crate) danger: Hsla,
 }
 
 impl Global for Theme {}
 
 impl Theme {
-    #[allow(
-        dead_code,
-        reason = "one theme is installed until it follows the system"
-    )]
     pub(crate) fn dark() -> Self {
         Self {
-            background: rgb(0x16171a).into(),
+            is_dark: true,
+            background: rgb(0x000000).into(),
             surface: rgb(0x23252b).into(),
             surface_hover: rgb(0x2e3138).into(),
+            surface_active: rgb(0x3a3d45).into(),
             text: rgb(0xe8e9ed).into(),
             text_muted: rgb(0x9a9ea8).into(),
             accent: rgb(0xffffff).into(),
+            on_accent: rgb(0x000000).into(),
             attention: rgb(0xe3a23b).into(),
+            danger: rgb(0xf97066).into(),
         }
     }
 
-    #[allow(
-        dead_code,
-        reason = "one theme is installed until it follows the system"
-    )]
     pub(crate) fn light() -> Self {
         Self {
-            background: rgb(0xf7f7f8).into(),
+            is_dark: false,
+            background: rgb(0xffffff).into(),
             surface: rgb(0xebecef).into(),
             surface_hover: rgb(0xdfe0e5).into(),
+            surface_active: rgb(0xd2d4da).into(),
             text: rgb(0x18191c).into(),
             text_muted: rgb(0x5f636c).into(),
             accent: rgb(0x000000).into(),
+            on_accent: rgb(0xffffff).into(),
             attention: rgb(0xb7701c).into(),
+            danger: rgb(0xd92d20).into(),
         }
+    }
+
+    pub(crate) fn new(appearance: Appearance) -> Self {
+        match appearance {
+            Appearance::Light => Self::light(),
+            Appearance::Dark => Self::dark(),
+        }
+    }
+
+    pub(crate) fn system_appearance(cx: &App) -> Appearance {
+        match cx.window_appearance() {
+            WindowAppearance::Dark | WindowAppearance::VibrantDark => Appearance::Dark,
+            WindowAppearance::Light | WindowAppearance::VibrantLight => Appearance::Light,
+        }
+    }
+
+    pub(crate) fn appearance(&self) -> Appearance {
+        if self.is_dark {
+            Appearance::Dark
+        } else {
+            Appearance::Light
+        }
+    }
+
+    pub(crate) fn toggle(cx: &mut App) -> Appearance {
+        let next = match Self::get(cx).appearance() {
+            Appearance::Light => Appearance::Dark,
+            Appearance::Dark => Appearance::Light,
+        };
+        cx.set_global(Self::new(next));
+        cx.refresh_windows();
+        next
     }
 
     pub(crate) fn get(cx: &App) -> &Self {

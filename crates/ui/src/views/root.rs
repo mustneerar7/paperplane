@@ -1,19 +1,22 @@
-//! The window root view: the heading, the counter, the accounts, and the latest message.
-
 use gpui::{
-    AppContext, Context, Entity, Focusable, IntoElement, ParentElement, Render, SharedString,
-    Styled, Subscription, Window, div,
+    AnyView, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Window, div,
 };
 
+use crate::actions::{ShowAccounts, ShowDrafts, ShowImportant, ShowInbox, ShowSent};
 use crate::store::{AppStore, StoreEvent};
-use crate::theme::Theme;
-use crate::views::accounts::AccountsView;
-use crate::views::counter::CounterView;
+use crate::theme::{BODY_FONT, Theme};
+use crate::views::layout::{h_flex, v_flex};
+use crate::views::navigation::Page;
+use crate::views::pages::{AccountsPage, MailboxPage};
+use crate::views::sidebar::sidebar;
 
 pub(crate) struct RootView {
-    counter: Entity<CounterView>,
-    accounts: Entity<AccountsView>,
-    /// The latest error or notice from the store.
+    page: Page,
+    focus_handle: FocusHandle,
+    accounts: Entity<AccountsPage>,
+    // Pages live as long as the window, so each keeps its state while another is shown.
+    pages: Vec<(Page, AnyView)>,
     last_message: Option<SharedString>,
     _subscriptions: Vec<Subscription>,
 }
@@ -26,66 +29,200 @@ impl RootView {
             this.last_message = Some(message.clone().into());
             cx.notify();
         });
-        let counter = cx.new(CounterView::new);
-        counter.read(cx).focus_handle(cx).focus(window, cx);
+        let accounts = cx.new(AccountsPage::new);
+        let mut pages: Vec<(Page, AnyView)> = Page::MAILBOXES
+            .into_iter()
+            .map(|page| (page, cx.new(|_| MailboxPage::new(page)).into()))
+            .collect();
+        pages.push((Page::Accounts, accounts.clone().into()));
+
+        let focus_handle = cx.focus_handle();
+        focus_handle.focus(window, cx);
         Self {
-            counter,
-            accounts: cx.new(AccountsView::new),
+            page: Page::Inbox,
+            focus_handle,
+            accounts,
+            pages,
             last_message: None,
             _subscriptions: vec![messages],
         }
+    }
+
+    fn show(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = page;
+        // Keys go to the focused element, so focus follows the page; otherwise the
+        // counter's arrow keys would stay live on a page that doesn't show it.
+        match page {
+            Page::Accounts => self.accounts.focus_handle(cx).focus(window, cx),
+            _ => self.focus_handle.focus(window, cx),
+        }
+        cx.notify();
+    }
+
+    fn current_view(&self) -> AnyView {
+        self.pages
+            .iter()
+            .find(|(page, _)| *page == self.page)
+            .map(|(_, view)| view.clone())
+            .expect("every page has a view")
+    }
+}
+
+impl Focusable for RootView {
+    fn focus_handle(&self, _cx: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 
 impl Render for RootView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *Theme::get(cx);
-        div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap_6()
-            .bg(theme.background)
-            .text_color(theme.text)
-            .child(div().text_2xl().child("A paperplane has flown"))
-            .child(self.counter.clone())
-            .child(self.accounts.clone())
+        let content = v_flex()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(self.current_view())
             .children(self.last_message.clone().map(|message| {
-                div()
+                h_flex()
                     .absolute()
                     .bottom_4()
-                    .text_sm()
-                    .text_color(theme.text_muted)
-                    .child(message)
+                    .w_full()
+                    .justify_center()
+                    .child(div().text_sm().text_color(theme.text_muted).child(message))
+            }));
+
+        h_flex()
+            .track_focus(&self.focus_handle)
+            .on_action(
+                cx.listener(|this, _: &ShowInbox, window, cx| this.show(Page::Inbox, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &ShowSent, window, cx| this.show(Page::Sent, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ShowImportant, window, cx| {
+                this.show(Page::Important, window, cx)
             }))
+            .on_action(
+                cx.listener(|this, _: &ShowDrafts, window, cx| this.show(Page::Drafts, window, cx)),
+            )
+            .on_action(cx.listener(|this, _: &ShowAccounts, window, cx| {
+                this.show(Page::Accounts, window, cx)
+            }))
+            .size_full()
+            .items_start()
+            .bg(theme.background)
+            .text_color(theme.text)
+            .font_family(BODY_FONT)
+            .child(sidebar(self.page, &theme))
+            .child(content)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
+    use std::time::{Duration, Instant};
+
+    use futures::executor::block_on;
+    use gpui::{Modifiers, TestAppContext};
+    use paperplane_core::{Appearance, Core};
 
     use super::*;
     use crate::actions::Increment;
     use crate::test_support::{FailingSettings, core_with, memory_core, start, wait_for_counter};
 
     #[gpui::test]
-    async fn keys_and_actions_reach_the_counter_without_a_click(cx: &mut TestAppContext) {
+    async fn the_inbox_shows_first(cx: &mut TestAppContext) {
+        start(cx, memory_core());
+        let (root, cx) = cx.add_window_view(RootView::new);
+        root.read_with(cx, |root, _| assert_eq!(root.page, Page::Inbox));
+    }
+
+    #[gpui::test]
+    async fn clicking_a_sidebar_item_shows_its_page(cx: &mut TestAppContext) {
+        start(cx, memory_core());
+        let (root, cx) = cx.add_window_view(RootView::new);
+        cx.run_until_parked();
+
+        for page in Page::ALL {
+            let item = cx.debug_bounds(page.nav_id()).unwrap();
+            cx.simulate_click(item.center(), Modifiers::none());
+            cx.run_until_parked();
+            root.read_with(cx, |root, _| assert_eq!(root.page, page));
+        }
+    }
+
+    #[gpui::test]
+    async fn shortcuts_switch_pages(cx: &mut TestAppContext) {
+        start(cx, memory_core());
+        let (root, cx) = cx.add_window_view(RootView::new);
+
+        cx.simulate_keystrokes("cmd-4");
+        root.read_with(cx, |root, _| assert_eq!(root.page, Page::Drafts));
+        cx.simulate_keystrokes("cmd-1");
+        root.read_with(cx, |root, _| assert_eq!(root.page, Page::Inbox));
+    }
+
+    #[gpui::test]
+    async fn on_the_accounts_page_keys_and_actions_reach_the_counter(cx: &mut TestAppContext) {
         let store = start(cx, memory_core());
         let (root, cx) = cx.add_window_view(RootView::new);
         wait_for_counter(cx, &store, 0).await;
 
-        // RootView focuses the counter, so the "up" binding is live straight away.
+        cx.simulate_keystrokes("cmd-5");
         cx.simulate_keystrokes("up");
         wait_for_counter(cx, &store, 1).await;
         cx.dispatch_action(Increment);
         wait_for_counter(cx, &store, 2).await;
 
         root.read_with(cx, |root, cx| {
-            assert_eq!(root.counter.read(cx).value_label(cx), "2");
+            let counter = root.accounts.read(cx).counter.read(cx);
+            assert_eq!(counter.value_label(cx), "2");
         });
+
+        // Leaving the page takes the arrow keys with it.
+        cx.simulate_keystrokes("cmd-1 up");
+        cx.run_until_parked();
+        assert_eq!(store.read_with(cx, |store, _| store.counter()), Some(2));
+    }
+
+    fn is_dark(cx: &mut gpui::VisualTestContext) -> bool {
+        cx.update(|_, cx| Theme::get(cx).is_dark)
+    }
+
+    async fn wait_for_saved(cx: &mut gpui::VisualTestContext, core: &Core, expected: Appearance) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while block_on(core.preferences().appearance()) != Ok(Some(expected)) {
+            assert!(Instant::now() < deadline, "{expected:?} was never saved");
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[gpui::test]
+    async fn the_sidebar_button_switches_and_saves_the_theme(cx: &mut TestAppContext) {
+        let core = memory_core();
+        start(cx, core.clone());
+        let (_root, cx) = cx.add_window_view(RootView::new);
+        cx.run_until_parked();
+        assert!(!is_dark(cx));
+
+        for expected in [Appearance::Dark, Appearance::Light] {
+            let toggle = cx.debug_bounds("toggle-theme").unwrap();
+            cx.simulate_click(toggle.center(), Modifiers::none());
+            cx.run_until_parked();
+            assert_eq!(is_dark(cx), expected == Appearance::Dark);
+            wait_for_saved(cx, &core, expected).await;
+        }
+    }
+
+    #[gpui::test]
+    async fn a_saved_theme_wins_over_the_system_one(cx: &mut TestAppContext) {
+        let core = memory_core();
+        block_on(core.preferences().set_appearance(Appearance::Dark)).unwrap();
+        start(cx, core);
+        let (_root, cx) = cx.add_window_view(RootView::new);
+        assert!(is_dark(cx));
     }
 
     #[gpui::test]
@@ -94,6 +231,7 @@ mod tests {
         let (root, cx) = cx.add_window_view(RootView::new);
         wait_for_counter(cx, &store, 0).await;
 
+        cx.simulate_keystrokes("cmd-5");
         cx.dispatch_action(Increment);
         cx.condition(&root, |root, _| root.last_message.is_some())
             .await;

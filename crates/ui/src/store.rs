@@ -4,8 +4,8 @@
 
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task};
 use paperplane_core::{
-    Account, AccountId, AccountStatus, Core, CoreError, CoreEvent, CoreResult, ProviderKind,
-    SignOutOutcome,
+    Account, AccountId, AccountStatus, Appearance, Core, CoreError, CoreEvent, CoreResult,
+    ProviderKind, SignOutOutcome,
 };
 
 use crate::bridge;
@@ -188,6 +188,14 @@ impl AppStore {
         }
         self.login = LoginState::Idle;
         cx.notify();
+    }
+
+    pub(crate) fn save_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
+        bridge::run_core(
+            cx,
+            self.core.preferences().set_appearance(appearance),
+            |_, (), _| {},
+        );
     }
 
     pub(crate) fn sign_out(&mut self, id: AccountId, cx: &mut Context<Self>) {

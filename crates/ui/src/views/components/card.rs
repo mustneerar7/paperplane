@@ -1,14 +1,11 @@
-//! A bordered card, and the row that lays out its contents.
-
 use gpui::{Div, FontWeight, IntoElement, ParentElement, SharedString, Styled, div, px};
 
 use crate::theme::Theme;
+use crate::views::layout::{h_flex, v_flex};
 
 pub(crate) fn card(theme: &Theme) -> Div {
-    div()
+    v_flex()
         .w(px(420.))
-        .flex()
-        .flex_col()
         .rounded(px(12.))
         .border_1()
         .border_color(theme.surface)
@@ -21,11 +18,9 @@ pub(crate) fn card_row(
     trailing: impl IntoElement,
     theme: &Theme,
 ) -> Div {
-    let text = div()
+    let text = v_flex()
         .flex_1()
         .min_w(px(0.))
-        .flex()
-        .flex_col()
         .child(
             div()
                 .truncate()
@@ -39,20 +34,11 @@ pub(crate) fn card_row(
                 .text_color(theme.text_muted)
                 .child(subtitle)
         }));
-    div()
-        .flex()
-        .items_center()
+    h_flex()
         .gap_3()
         .px_4()
         .py_3()
         .child(leading)
         .child(text)
-        .child(
-            div()
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap_2()
-                .child(trailing),
-        )
+        .child(h_flex().flex_shrink_0().gap_2().child(trailing))
 }

@@ -1,0 +1,55 @@
+use std::borrow::Cow;
+
+use gpui::{App, AssetSource, Result, SharedString};
+
+macro_rules! embed {
+    ($($path:literal),* $(,)?) => {
+        &[$(($path, include_bytes!(concat!("../assets/", $path)))),*]
+    };
+}
+
+const FILES: &[(&str, &[u8])] = embed![
+    "icons/moon.svg",
+    "icons/note-pencil.svg",
+    "icons/paper-plane-tilt.svg",
+    "icons/sun.svg",
+    "icons/tag-chevron.svg",
+    "icons/trash.svg",
+    "icons/tray.svg",
+    "icons/user-circle.svg",
+];
+
+const FONTS: &[&[u8]] = &[
+    include_bytes!("../assets/fonts/inter/Inter-Regular.ttf"),
+    include_bytes!("../assets/fonts/inter/Inter-Medium.ttf"),
+    include_bytes!("../assets/fonts/inter/Inter-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/raleway/Raleway-Medium.ttf"),
+    include_bytes!("../assets/fonts/raleway/Raleway-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/raleway/Raleway-Bold.ttf"),
+];
+
+pub(crate) struct Assets;
+
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        Ok(FILES
+            .iter()
+            .find(|(name, _)| *name == path)
+            .map(|(_, bytes)| Cow::Borrowed(*bytes)))
+    }
+
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        Ok(FILES
+            .iter()
+            .filter(|(name, _)| name.starts_with(path))
+            .map(|(name, _)| SharedString::from(*name))
+            .collect())
+    }
+}
+
+pub(crate) fn load_fonts(cx: &App) {
+    let fonts = FONTS.iter().map(|bytes| Cow::Borrowed(*bytes)).collect();
+    if let Err(error) = cx.text_system().add_fonts(fonts) {
+        tracing::error!(%error, "could not load the bundled fonts");
+    }
+}

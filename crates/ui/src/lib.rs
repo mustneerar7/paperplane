@@ -4,6 +4,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
 mod actions;
+mod assets;
 mod bridge;
 mod store;
 #[cfg(test)]
@@ -13,68 +14,85 @@ mod views;
 
 use gpui::{
     App, AppContext, Bounds, Menu, MenuItem, TaskExt as _, TitlebarOptions, WindowBounds,
-    WindowOptions, px, size,
+    WindowOptions, point, px, size,
 };
-use paperplane_core::Core;
+use paperplane_core::{Appearance, Core};
 
 use crate::actions::{Quit, SignIn};
+use crate::assets::Assets;
 use crate::store::AppStore;
 use crate::theme::Theme;
 use crate::views::RootView;
 
 pub fn init(cx: &mut App, core: Core) {
-    cx.set_global(Theme::light());
+    assets::load_fonts(cx);
+    let appearance = saved_appearance(&core).unwrap_or_else(|| Theme::system_appearance(cx));
+    cx.set_global(Theme::new(appearance));
     actions::init(cx);
     AppStore::init(core, cx);
 }
 
+// Blocks on one settings read so the first frame already has the right theme; loading it
+// later would flash the system theme first.
+fn saved_appearance(core: &Core) -> Option<Appearance> {
+    match futures::executor::block_on(core.preferences().appearance()) {
+        Ok(appearance) => appearance,
+        Err(error) => {
+            tracing::warn!(%error, "could not read the saved appearance; following the system");
+            None
+        }
+    }
+}
+
 /// Starts GPUI, opens the main window and blocks until the user quits.
 pub fn run(core: Core) {
-    gpui_platform::application().run(move |cx: &mut App| {
-        init(cx, core);
+    gpui_platform::application()
+        .with_assets(Assets)
+        .run(move |cx: &mut App| {
+            init(cx, core);
 
-        cx.set_menus([Menu {
-            name: "Paperplane".into(),
-            items: vec![
-                MenuItem::action("Sign In with Google…", SignIn),
-                MenuItem::separator(),
-                MenuItem::action("Quit Paperplane", Quit),
-            ],
-            disabled: false,
-        }]);
+            cx.set_menus([Menu {
+                name: "Paperplane".into(),
+                items: vec![
+                    MenuItem::action("Sign In with Google…", SignIn),
+                    MenuItem::separator(),
+                    MenuItem::action("Quit Paperplane", Quit),
+                ],
+                disabled: false,
+            }]);
 
-        // Closing the last window quits, as most single-window macOS apps do.
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
+            // Closing the last window quits, as most single-window macOS apps do.
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
 
-        // On macOS `run` never returns: AppKit ends the process right after GPUI's quit
-        // hooks. So core is shut down here, not after `run`. Releasing the store frees the
-        // last `Core` clone once GPUI drops the windows, and the runtime's drop then gives
-        // in-flight writes up to its timeout to finish.
-        cx.on_app_quit(|cx| {
-            AppStore::release(cx);
-            async {}
-        })
-        .detach();
+            // On macOS `run` never returns: AppKit ends the process right after GPUI's quit
+            // hooks. So core is shut down here, not after `run`. Releasing the store frees the
+            // last `Core` clone once GPUI drops the windows, and the runtime's drop then gives
+            // in-flight writes up to its timeout to finish.
+            cx.on_app_quit(|cx| {
+                AppStore::release(cx);
+                async {}
+            })
+            .detach();
 
-        let min_size = size(px(973.), px(600.));
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, min_size, cx))),
-            window_min_size: Some(min_size),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Paperplane".into()),
+            let min_size = size(px(973.), px(600.));
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, min_size, cx))),
+                window_min_size: Some(min_size),
+                titlebar: Some(TitlebarOptions {
+                    title: Some("Paperplane".into()),
+                    appears_transparent: true,
+                    traffic_light_position: Some(point(px(18.), px(18.))),
+                }),
                 ..Default::default()
-            }),
-            ..Default::default()
-        };
-        // RootView::new focuses the counter, so the arrow keys work straight away.
-        cx.open_window(options, |window, cx| cx.new(|cx| RootView::new(window, cx)))
-            .detach_and_log_err(cx);
+            };
+            cx.open_window(options, |window, cx| cx.new(|cx| RootView::new(window, cx)))
+                .detach_and_log_err(cx);
 
-        cx.activate(true);
-    });
+            cx.activate(true);
+        });
 }

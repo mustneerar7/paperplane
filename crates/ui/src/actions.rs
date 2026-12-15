@@ -8,10 +8,23 @@
 use gpui::{App, KeyBinding, actions};
 
 use crate::store::AppStore;
+use crate::theme::Theme;
 
 actions!(
     paperplane,
-    [Increment, Decrement, SignIn, CancelSignIn, Quit]
+    [
+        Increment,
+        Decrement,
+        SignIn,
+        CancelSignIn,
+        Quit,
+        ShowInbox,
+        ShowSent,
+        ShowImportant,
+        ShowDrafts,
+        ShowAccounts,
+        ToggleTheme,
+    ]
 );
 
 pub(crate) const COUNTER_CONTEXT: &str = "Counter";
@@ -24,9 +37,19 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("cmd--", Decrement, Some(COUNTER_CONTEXT)),
         // No context: fires whatever has focus.
         KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-1", ShowInbox, None),
+        KeyBinding::new("cmd-2", ShowSent, None),
+        KeyBinding::new("cmd-3", ShowImportant, None),
+        KeyBinding::new("cmd-4", ShowDrafts, None),
+        KeyBinding::new("cmd-5", ShowAccounts, None),
+        KeyBinding::new("cmd-shift-l", ToggleTheme, None),
     ]);
 
     cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &ToggleTheme, cx| {
+        let appearance = Theme::toggle(cx);
+        AppStore::global(cx).update(cx, |store, cx| store.save_appearance(appearance, cx));
+    });
     cx.on_action(|_: &SignIn, cx| {
         AppStore::global(cx).update(cx, |store, cx| store.start_login(None, cx));
     });

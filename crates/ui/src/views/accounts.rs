@@ -1,15 +1,16 @@
 //! The accounts view: signed-in accounts, and Gmail sign-in.
 
 use gpui::{
-    AnyElement, App, Context, Entity, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Window, div, px,
+    AnyElement, App, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled,
+    Subscription, Window, div, px,
 };
 use paperplane_core::{Account, AccountStatus};
 
 use crate::actions::{CancelSignIn, SignIn};
 use crate::store::{AppStore, Loadable, LoginState};
 use crate::theme::Theme;
-use crate::views::components::{avatar, button, card, card_row};
+use crate::views::components::{Button, ButtonVariant, avatar, card, card_row};
+use crate::views::layout::{h_flex, v_flex};
 
 pub(crate) const NOT_CONFIGURED: &str = "Gmail sign-in is not set up. Put google-client.toml \
     in Paperplane's config folder; the readme says how.";
@@ -61,19 +62,17 @@ impl AccountsView {
             avatar(account, px(40.)),
             title,
             subtitle.map(SharedString::from),
-            button(format!("sign-out-{}", id.get()), "Sign out", theme).on_click(cx.listener(
-                move |this, _, _, cx| {
+            Button::new(format!("sign-out-{}", id.get()))
+                .label("Sign out")
+                .on_click(cx.listener(move |this, _, _, cx| {
                     this.store.update(cx, |store, cx| store.sign_out(id, cx));
-                },
-            )),
+                })),
             theme,
         );
 
         // Signed out by Google: a strip along the bottom says so and offers the way back.
         let reauth = (account.status == AccountStatus::NeedsReauth).then(|| {
-            div()
-                .flex()
-                .items_center()
+            h_flex()
                 .gap_3()
                 .px_4()
                 .py_2()
@@ -88,17 +87,14 @@ impl AccountsView {
                         .child(NEEDS_REAUTH),
                 )
                 .child(
-                    button(
-                        format!("sign-in-again-{}", id.get()),
-                        "Sign in again",
-                        theme,
-                    )
-                    .flex_shrink_0()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let hint = Some(email.clone());
-                        this.store
-                            .update(cx, |store, cx| store.start_login(hint, cx));
-                    })),
+                    Button::new(format!("sign-in-again-{}", id.get()))
+                        .label("Sign in again")
+                        .variant(ButtonVariant::Primary)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let hint = Some(email.clone());
+                            this.store
+                                .update(cx, |store, cx| store.start_login(hint, cx));
+                        })),
                 )
         });
 
@@ -130,27 +126,30 @@ impl AccountsView {
         }
         let area = match store.login_state() {
             LoginState::Idle if !self.offers_sign_in(cx) => return None,
-            LoginState::Idle => button("sign-in", label, theme)
+            LoginState::Idle => Button::new("sign-in")
+                .label(label)
+                .variant(ButtonVariant::Primary)
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(SignIn), cx))
                 .into_any_element(),
-            LoginState::WaitingForBrowser => div()
-                .flex()
-                .items_center()
+            LoginState::WaitingForBrowser => h_flex()
                 .gap_2()
                 .child(label)
                 .child(
-                    button("cancel-sign-in", "Cancel", theme).on_click(|_, window, cx| {
-                        window.dispatch_action(Box::new(CancelSignIn), cx)
-                    }),
+                    Button::new("cancel-sign-in")
+                        .label("Cancel")
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(|_, window, cx| {
+                            window.dispatch_action(Box::new(CancelSignIn), cx)
+                        }),
                 )
                 .into_any_element(),
-            LoginState::Failed(_) => div()
-                .flex()
-                .items_center()
+            LoginState::Failed(_) => h_flex()
                 .gap_2()
                 .child(div().text_color(theme.attention).child(label))
                 .child(
-                    button("retry-sign-in", "Try again", theme)
+                    Button::new("retry-sign-in")
+                        .label("Try again")
+                        .variant(ButtonVariant::Primary)
                         .on_click(|_, window, cx| window.dispatch_action(Box::new(SignIn), cx)),
                 )
                 .into_any_element(),
@@ -171,10 +170,8 @@ impl Render for AccountsView {
             .map(|account| self.account_card(account, &theme, cx))
             .collect();
 
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
+        v_flex()
+            .items_start()
             .gap_3()
             .children(rows)
             .children(self.login_area(&theme, cx))

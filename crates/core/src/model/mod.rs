@@ -10,5 +10,5 @@ mod time;
 
 pub use account::{Account, AccountId, AccountStatus, Avatar, NewAccount, ProviderKind};
 pub use secret::Secret;
-pub use setting::SettingKey;
+pub use setting::{Appearance, SettingKey};
 pub use time::Timestamp;

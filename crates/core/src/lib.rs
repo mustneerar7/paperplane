@@ -22,15 +22,17 @@ pub mod test_support;
 pub use error::{AuthError, CoreError, CoreResult};
 pub use events::{CoreEvent, EventBus, EventReceiver, EventRecvError};
 pub use model::{
-    Account, AccountId, AccountStatus, Avatar, NewAccount, ProviderKind, Secret, SettingKey,
-    Timestamp,
+    Account, AccountId, AccountStatus, Appearance, Avatar, NewAccount, ProviderKind, Secret,
+    SettingKey, Timestamp,
 };
 pub use ports::{AccountRepository, SecretStore, SettingsRepository};
 pub use provider::{
     AccessGrant, AuthProvider, LoginOutcome, LoginSession, MailProvider, ProviderFuture,
 };
 pub use runtime::{CoreRuntime, CoreTask};
-pub use services::{AccountService, CounterService, LoginHandle, SignOutOutcome};
+pub use services::{
+    AccountService, CounterService, LoginHandle, PreferencesService, SignOutOutcome,
+};
 
 use crate::services::TokenCache;
 
@@ -57,6 +59,11 @@ impl Core {
     /// The counter service.
     pub fn counter(&self) -> CounterService<'_> {
         CounterService::new(&self.inner)
+    }
+
+    /// The preferences service.
+    pub fn preferences(&self) -> PreferencesService<'_> {
+        PreferencesService::new(&self.inner)
     }
 
     /// The account service.
