@@ -22,6 +22,7 @@ pub(crate) enum ButtonSize {
     Small,
     #[default]
     Medium,
+    Large,
 }
 
 struct Colors {
@@ -67,6 +68,7 @@ impl ButtonSize {
         match self {
             Self::Small => px(24.),
             Self::Medium => px(28.),
+            Self::Large => px(44.),
         }
     }
 
@@ -74,6 +76,7 @@ impl ButtonSize {
         match self {
             Self::Small => px(8.),
             Self::Medium => px(10.),
+            Self::Large => px(20.),
         }
     }
 
@@ -81,6 +84,7 @@ impl ButtonSize {
         match self {
             Self::Small => px(12.),
             Self::Medium => px(13.),
+            Self::Large => px(14.),
         }
     }
 
@@ -88,6 +92,7 @@ impl ButtonSize {
         match self {
             Self::Small => px(14.),
             Self::Medium => px(16.),
+            Self::Large => px(20.),
         }
     }
 }

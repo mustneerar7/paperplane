@@ -11,14 +11,14 @@ mod store;
 mod test_support;
 mod theme;
 mod views;
+mod window;
 
 use gpui::{
-    App, AppContext, Bounds, Menu, MenuItem, TaskExt as _, TitlebarOptions, WindowBounds,
-    WindowOptions, point, px, size,
+    App, AppContext, Bounds, Menu, MenuItem, TaskExt as _, WindowBounds, WindowOptions, px, size,
 };
 use paperplane_core::{Appearance, Core};
 
-use crate::actions::{Quit, SignIn};
+use crate::actions::{Compose, Quit, SignIn};
 use crate::assets::Assets;
 use crate::store::AppStore;
 use crate::theme::Theme;
@@ -54,6 +54,7 @@ pub fn run(core: Core) {
             cx.set_menus([Menu {
                 name: "Paperplane".into(),
                 items: vec![
+                    MenuItem::action("New Message", Compose),
                     MenuItem::action("Sign In with Google…", SignIn),
                     MenuItem::separator(),
                     MenuItem::action("Quit Paperplane", Quit),
@@ -83,11 +84,7 @@ pub fn run(core: Core) {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, min_size, cx))),
                 window_min_size: Some(min_size),
-                titlebar: Some(TitlebarOptions {
-                    title: Some("Paperplane".into()),
-                    appears_transparent: true,
-                    traffic_light_position: Some(point(px(18.), px(18.))),
-                }),
+                titlebar: Some(window::titlebar("Paperplane")),
                 ..Default::default()
             };
             cx.open_window(options, |window, cx| cx.new(|cx| RootView::new(window, cx)))

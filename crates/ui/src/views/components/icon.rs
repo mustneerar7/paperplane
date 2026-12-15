@@ -2,9 +2,12 @@ use gpui::{Hsla, Pixels, Styled, Svg, svg};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IconName {
+    Hash,
+    Minus,
     Moon,
     NotePencil,
     PaperPlaneTilt,
+    Plus,
     Sun,
     TagChevron,
     Trash,
@@ -14,10 +17,13 @@ pub(crate) enum IconName {
 
 impl IconName {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 11] = [
+        Self::Hash,
+        Self::Minus,
         Self::Moon,
         Self::NotePencil,
         Self::PaperPlaneTilt,
+        Self::Plus,
         Self::Sun,
         Self::TagChevron,
         Self::Trash,
@@ -27,9 +33,12 @@ impl IconName {
 
     pub(crate) fn path(self) -> &'static str {
         match self {
+            Self::Hash => "icons/hash.svg",
+            Self::Minus => "icons/minus.svg",
             Self::Moon => "icons/moon.svg",
             Self::NotePencil => "icons/note-pencil.svg",
             Self::PaperPlaneTilt => "icons/paper-plane-tilt.svg",
+            Self::Plus => "icons/plus.svg",
             Self::Sun => "icons/sun.svg",
             Self::TagChevron => "icons/tag-chevron.svg",
             Self::Trash => "icons/trash.svg",

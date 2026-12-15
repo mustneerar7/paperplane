@@ -9,6 +9,7 @@ use gpui::{App, KeyBinding, actions};
 
 use crate::store::AppStore;
 use crate::theme::Theme;
+use crate::views::ComposeView;
 
 actions!(
     paperplane,
@@ -24,6 +25,7 @@ actions!(
         ShowDrafts,
         ShowAccounts,
         ToggleTheme,
+        Compose,
     ]
 );
 
@@ -43,9 +45,11 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("cmd-4", ShowDrafts, None),
         KeyBinding::new("cmd-5", ShowAccounts, None),
         KeyBinding::new("cmd-shift-l", ToggleTheme, None),
+        KeyBinding::new("cmd-n", Compose, None),
     ]);
 
     cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Compose, cx| ComposeView::open(cx));
     cx.on_action(|_: &ToggleTheme, cx| {
         let appearance = Theme::toggle(cx);
         AppStore::global(cx).update(cx, |store, cx| store.save_appearance(appearance, cx));

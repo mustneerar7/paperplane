@@ -226,6 +226,24 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn compose_opens_a_new_window(cx: &mut TestAppContext) {
+        start(cx, memory_core());
+        let (_root, cx) = cx.add_window_view(RootView::new);
+        cx.run_until_parked();
+        let windows = |cx: &mut gpui::VisualTestContext| cx.update(|_, cx| cx.windows().len());
+        assert_eq!(windows(cx), 1);
+
+        let compose = cx.debug_bounds("compose").unwrap();
+        cx.simulate_click(compose.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(windows(cx), 2);
+
+        cx.simulate_keystrokes("cmd-n");
+        cx.run_until_parked();
+        assert_eq!(windows(cx), 3);
+    }
+
+    #[gpui::test]
     async fn a_store_error_shows_at_the_bottom(cx: &mut TestAppContext) {
         let store = start(cx, core_with(FailingSettings::writes()));
         let (root, cx) = cx.add_window_view(RootView::new);

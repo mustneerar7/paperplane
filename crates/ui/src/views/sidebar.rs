@@ -1,8 +1,8 @@
 use gpui::{IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
 
-use crate::actions::ToggleTheme;
+use crate::actions::{Compose, ToggleTheme};
 use crate::theme::Theme;
-use crate::views::components::{Button, ButtonVariant, IconName, nav_item};
+use crate::views::components::{Button, ButtonSize, ButtonVariant, IconName, nav_item};
 use crate::views::layout::{h_flex, v_flex};
 use crate::views::navigation::Page;
 
@@ -16,6 +16,16 @@ fn theme_toggle(theme: &Theme) -> Button {
         .icon(icon)
         .variant(ButtonVariant::Ghost)
         .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleTheme), cx))
+}
+
+fn compose_button() -> Button {
+    Button::new("compose")
+        .label("Compose")
+        .icon(IconName::NotePencil)
+        .variant(ButtonVariant::Primary)
+        .size(ButtonSize::Large)
+        .pill()
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(Compose), cx))
 }
 
 pub(crate) fn sidebar(current: Page, theme: &Theme) -> impl IntoElement {
@@ -36,6 +46,7 @@ pub(crate) fn sidebar(current: Page, theme: &Theme) -> impl IntoElement {
         .p_3()
         .pt(px(52.))
         .gap_0p5()
+        .child(h_flex().pb_4().child(compose_button()))
         .children(Page::MAILBOXES.map(item))
         .child(div().flex_1())
         .child(

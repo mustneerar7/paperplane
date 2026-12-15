@@ -2,6 +2,7 @@
 
 mod accounts;
 mod components;
+mod compose;
 mod counter;
 mod layout;
 mod navigation;
@@ -10,4 +11,5 @@ mod root;
 mod samples;
 mod sidebar;
 
+pub(crate) use compose::ComposeView;
 pub(crate) use root::RootView;

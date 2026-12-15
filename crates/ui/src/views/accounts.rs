@@ -9,7 +9,7 @@ use paperplane_core::{Account, AccountStatus};
 use crate::actions::{CancelSignIn, SignIn};
 use crate::store::{AppStore, Loadable, LoginState};
 use crate::theme::Theme;
-use crate::views::components::{Button, ButtonVariant, avatar, card, card_row};
+use crate::views::components::{Button, ButtonSize, ButtonVariant, avatar, card, card_row};
 use crate::views::layout::{h_flex, v_flex};
 
 pub(crate) const NOT_CONFIGURED: &str = "Gmail sign-in is not set up. Put google-client.toml \
@@ -59,7 +59,7 @@ impl AccountsView {
         let email = account.email.clone();
 
         let main = card_row(
-            avatar(account, px(40.)),
+            avatar(account, px(32.)),
             title,
             subtitle.map(SharedString::from),
             Button::new(format!("sign-out-{}", id.get()))
@@ -77,12 +77,12 @@ impl AccountsView {
                 .px_4()
                 .py_2()
                 .border_t_1()
-                .border_color(theme.surface)
+                .border_color(theme.border)
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.))
-                        .text_sm()
+                        .text_xs()
                         .text_color(theme.attention)
                         .child(NEEDS_REAUTH),
                 )
@@ -90,6 +90,7 @@ impl AccountsView {
                     Button::new(format!("sign-in-again-{}", id.get()))
                         .label("Sign in again")
                         .variant(ButtonVariant::Primary)
+                        .size(ButtonSize::Small)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let hint = Some(email.clone());
                             this.store

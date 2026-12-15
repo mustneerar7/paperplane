@@ -1,14 +1,14 @@
 //! The counter view: a card with the number between − and + buttons.
 
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, Styled, Subscription, Window, div, px,
+    App, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, Styled, Subscription, Window, div, px,
 };
 
 use crate::actions::{COUNTER_CONTEXT, Decrement, Increment};
 use crate::store::{AppStore, Loadable};
 use crate::theme::Theme;
-use crate::views::components::{Button, card, card_row, icon_circle};
+use crate::views::components::{Button, IconName, card, card_row, icon_tile};
 use crate::views::layout::h_flex;
 
 pub(crate) struct CounterView {
@@ -63,20 +63,21 @@ impl Render for CounterView {
         let value = self.value_label(cx);
 
         let controls = h_flex()
-            .gap_2()
-            .child(Button::new("decrement").label("−").on_click(
+            .gap_1()
+            .child(Button::new("decrement").icon(IconName::Minus).on_click(
                 cx.listener(|this, _, window, cx| this.on_decrement(&Decrement, window, cx)),
             ))
             .child(
                 div()
-                    .min_w(px(40.))
+                    .min_w(px(36.))
                     .max_w(px(160.))
                     .truncate()
                     .text_center()
-                    .text_xl()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
                     .child(value),
             )
-            .child(Button::new("increment").label("+").on_click(
+            .child(Button::new("increment").icon(IconName::Plus).on_click(
                 cx.listener(|this, _, window, cx| this.on_increment(&Increment, window, cx)),
             ));
 
@@ -86,7 +87,7 @@ impl Render for CounterView {
             .on_action(cx.listener(Self::on_increment))
             .on_action(cx.listener(Self::on_decrement))
             .child(card_row(
-                icon_circle("#", px(40.), &theme),
+                icon_tile(IconName::Hash, &theme),
                 "Counter",
                 Some("Press ↑ or ↓ to change it".into()),
                 controls,
