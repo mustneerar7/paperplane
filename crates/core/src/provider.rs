@@ -1,22 +1,96 @@
 //! The traits each mail provider implements, so new providers fit without core changes.
 //!
-//! Gmail implements both in its own crate, and core only sees the traits. In M0 they are
-//! empty placeholders; their methods arrive with the types they need.
-//!
-//! The methods will use native `async fn` with `Send` bounds spelled out where `dyn` is
-//! needed. If object safety gets in the way, providers are stored in an enum keyed by
-//! `ProviderKind` instead. `Core` will get a registry mapping `ProviderKind` to each one.
+//! Gmail implements them in its own crate, and core only sees the traits. Methods return
+//! boxed futures, so providers can be held as `Arc<dyn AuthProvider>` in core's registry.
+
+use std::fmt;
+use std::future::Future;
+use std::pin::Pin;
+use std::time::Instant;
+
+use crate::error::CoreResult;
+use crate::model::{NewAccount, ProviderKind, Secret};
+
+/// What provider methods return: a `Send` future that owns everything it needs.
+pub type ProviderFuture<T> = Pin<Box<dyn Future<Output = CoreResult<T>> + Send + 'static>>;
 
 /// Signs a user in to a provider and keeps their access fresh.
 ///
-/// Methods arriving in M1:
-/// - `kind()` names the provider.
-/// - `begin_login()` returns the URL to open and a pending `LoginSession`.
-/// - `LoginSession::finish()` waits for the redirect, exchanges the code and returns a
-///   `LoginOutcome` with the email, display name, scopes and refresh token.
-/// - `access_token(account, refresh_token)` returns a fresh access token.
-/// - `revoke(refresh_token)` signs out at the provider.
-pub trait AuthProvider: Send + Sync {}
+/// Providers only talk to the network. Core keeps the refresh tokens, caches access tokens
+/// and decides what a failure means for the account.
+pub trait AuthProvider: Send + Sync {
+    fn kind(&self) -> ProviderKind;
+
+    /// Gets ready for a login, such as opening a loopback listener, and returns the URL to
+    /// open plus the rest of the login. `login_hint` names the account when a known one
+    /// signs in again.
+    fn begin_login(&self, login_hint: Option<String>) -> ProviderFuture<LoginSession>;
+
+    /// Swaps a refresh token for a fresh access token. Fails with `AuthError::Expired` when
+    /// the provider no longer accepts the refresh token.
+    fn refresh_access_token(&self, refresh_token: Secret) -> ProviderFuture<AccessGrant>;
+
+    /// Revokes the grant behind a refresh token at the provider. A token the provider
+    /// already forgot counts as revoked.
+    fn revoke(&self, refresh_token: Secret) -> ProviderFuture<()>;
+}
+
+/// A fresh access token from [`AuthProvider::refresh_access_token`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessGrant {
+    pub access_token: Secret,
+    /// When to stop using the access token, with any safety margin already taken off.
+    pub expires_at: Instant,
+    /// A replacement refresh token, if the provider rotated it.
+    pub refresh_token: Option<Secret>,
+}
+
+/// A login waiting on the user: the URL to open in the browser, and the work that finishes
+/// once they are done there. Dropping it cancels the login.
+pub struct LoginSession {
+    url: String,
+    outcome: ProviderFuture<LoginOutcome>,
+}
+
+impl LoginSession {
+    pub fn new(
+        url: impl Into<String>,
+        outcome: impl Future<Output = CoreResult<LoginOutcome>> + Send + 'static,
+    ) -> Self {
+        Self {
+            url: url.into(),
+            outcome: Box::pin(outcome),
+        }
+    }
+
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// Waits for the user to finish in the browser, then completes the login.
+    pub async fn finish(self) -> CoreResult<LoginOutcome> {
+        self.outcome.await
+    }
+
+    pub(crate) fn into_parts(self) -> (String, ProviderFuture<LoginOutcome>) {
+        (self.url, self.outcome)
+    }
+}
+
+impl fmt::Debug for LoginSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LoginSession")
+            .field("url", &self.url)
+            .finish_non_exhaustive()
+    }
+}
+
+/// A finished login: the account to store, and its refresh token for the secret store.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoginOutcome {
+    pub account: NewAccount,
+    pub refresh_token: Secret,
+}
 
 /// Reads mail from a provider.
 ///

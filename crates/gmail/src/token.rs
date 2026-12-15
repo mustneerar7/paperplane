@@ -1,4 +1,5 @@
-//! Swapping the authorization code for tokens. Refreshing them comes in step 09.
+//! Google's token endpoints: swapping the authorization code for tokens, refreshing the
+//! access token, and revoking the grant at sign-out.
 //!
 //! Token values never reach a log: error logs carry Google's error code and description,
 //! or where a response failed to parse, but never a request or response body.
@@ -12,9 +13,13 @@ use oauth2::{
     AccessToken, AuthorizationCode, HttpClientError, PkceCodeVerifier, RedirectUrl, RefreshToken,
     RequestTokenError, TokenResponse,
 };
-use paperplane_core::{AuthError, CoreError, CoreResult};
+use paperplane_core::{AccessGrant, AuthError, CoreError, CoreResult, Secret};
+use reqwest::StatusCode;
 
 use crate::auth::GoogleAuth;
+use crate::profile::ErrorBody;
+
+pub(crate) const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
 
 /// The one scope Paperplane cannot work without. Users can untick it on the consent screen.
 pub(crate) const GMAIL_READONLY: &str = "https://www.googleapis.com/auth/gmail.readonly";
@@ -73,6 +78,76 @@ impl GoogleAuth {
     }
 }
 
+impl GoogleAuth {
+    /// Swaps the refresh token for a fresh access token. `invalid_grant`, meaning the user
+    /// revoked access or the grant expired, becomes `AuthError::Expired`.
+    pub(crate) async fn refresh(&self, refresh_token: &Secret) -> CoreResult<AccessGrant> {
+        let refresh_token = RefreshToken::new(refresh_token.expose().to_owned());
+        let response = self
+            .oauth()
+            .exchange_refresh_token(&refresh_token)
+            .request_async(self.http())
+            .await
+            .map_err(token_error)?;
+        let lifetime = lifetime(&response);
+        tracing::debug!(
+            lifetime_secs = lifetime.as_secs(),
+            "refreshed the access token"
+        );
+        Ok(AccessGrant {
+            access_token: Secret::new(response.access_token().secret().as_str()),
+            expires_at: Instant::now() + lifetime,
+            refresh_token: response
+                .refresh_token()
+                .map(|token| Secret::new(token.secret().as_str())),
+        })
+    }
+
+    /// Revokes the grant behind the refresh token. A token Google no longer knows counts
+    /// as revoked.
+    pub(crate) async fn revoke_grant(&self, refresh_token: &Secret) -> CoreResult<()> {
+        let response = self
+            .http()
+            .post(&self.endpoints().revoke)
+            .form(&[("token", refresh_token.expose())])
+            .send()
+            .await
+            .map_err(|e| {
+                let detail = error_chain(&e);
+                tracing::warn!(error = %detail, "could not reach Google to revoke the grant");
+                CoreError::Network(detail)
+            })?;
+
+        let status = response.status();
+        if status.is_success() {
+            tracing::info!("revoked the grant at Google");
+            return Ok(());
+        }
+        let body = response.json::<ErrorBody>().await.ok();
+        if status == StatusCode::BAD_REQUEST
+            && body.as_ref().and_then(ErrorBody::oauth_code) == Some("invalid_token")
+        {
+            tracing::info!("Google had already revoked the grant");
+            return Ok(());
+        }
+        let message = body.map(ErrorBody::message);
+        tracing::warn!(%status, message, "Google refused to revoke the grant");
+        Err(if status.is_client_error() {
+            AuthError::Rejected.into()
+        } else {
+            CoreError::Network(format!("Google answered the revoke request with {status}"))
+        })
+    }
+}
+
+/// The access token's lifetime from now, less the safety margin.
+fn lifetime(response: &BasicTokenResponse) -> Duration {
+    response
+        .expires_in()
+        .unwrap_or_default()
+        .saturating_sub(EXPIRY_MARGIN)
+}
+
 fn token_set(response: &BasicTokenResponse, received_at: Instant) -> CoreResult<TokenSet> {
     let Some(refresh_token) = response.refresh_token() else {
         tracing::warn!("Google's token response had no refresh token");
@@ -89,10 +164,7 @@ fn token_set(response: &BasicTokenResponse, received_at: Instant) -> CoreResult<
         return Err(AuthError::MissingScope.into());
     }
 
-    let lifetime = response
-        .expires_in()
-        .unwrap_or_default()
-        .saturating_sub(EXPIRY_MARGIN);
+    let lifetime = lifetime(response);
     tracing::info!(
         scopes = scopes.len(),
         lifetime_secs = lifetime.as_secs(),
@@ -258,10 +330,10 @@ mod tests {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         drop(listener);
-        let auth = GoogleAuth::with_token_url(
+        let auth = GoogleAuth::with_endpoints(
             test_util::config(),
             reqwest::Client::new(),
-            &format!("http://127.0.0.1:{port}/token"),
+            crate::auth::Endpoints::at(&format!("http://127.0.0.1:{port}")),
         );
         let error = exchange(&auth).await.unwrap_err();
         assert!(matches!(error, CoreError::Network(_)), "{error:?}");
@@ -288,5 +360,99 @@ mod tests {
         let debug = format!("{tokens:?}");
         assert!(!debug.contains("ya29.access"), "{debug}");
         assert!(!debug.contains("1//refresh"), "{debug}");
+    }
+
+    async fn refresh_against(
+        status: u16,
+        body: &str,
+    ) -> (CoreResult<AccessGrant>, wiremock::MockServer) {
+        let server = test_util::token_server(status, body).await;
+        let result = test_util::auth_for(&server)
+            .refresh(&Secret::new("1//stored"))
+            .await;
+        (result, server)
+    }
+
+    #[tokio::test]
+    async fn a_refresh_gives_a_fresh_access_token() {
+        let body = r#"{"access_token":"ya29.fresh","expires_in":3599,"token_type":"Bearer",
+            "scope":"https://www.googleapis.com/auth/gmail.readonly"}"#;
+        let before = Instant::now();
+        let (result, server) = refresh_against(200, body).await;
+        let grant = result.unwrap();
+
+        assert_eq!(grant.access_token, Secret::new("ya29.fresh"));
+        assert_eq!(grant.refresh_token, None);
+        assert!(grant.expires_at >= before + Duration::from_secs(3539));
+
+        let requests = server.received_requests().await.unwrap();
+        let form: std::collections::HashMap<String, String> =
+            form_urlencoded::parse(&requests[0].body)
+                .into_owned()
+                .collect();
+        assert_eq!(form["grant_type"], "refresh_token");
+        assert_eq!(form["refresh_token"], "1//stored");
+        assert_eq!(form["client_id"], CLIENT_ID);
+        assert_eq!(form["client_secret"], CLIENT_SECRET);
+    }
+
+    #[tokio::test]
+    async fn a_rotated_refresh_token_is_handed_back() {
+        let body = r#"{"access_token":"ya29.fresh","expires_in":3599,"token_type":"Bearer",
+            "refresh_token":"1//rotated"}"#;
+        let (result, _) = refresh_against(200, body).await;
+        assert_eq!(
+            result.unwrap().refresh_token,
+            Some(Secret::new("1//rotated"))
+        );
+    }
+
+    #[tokio::test]
+    async fn a_revoked_grant_refreshes_as_expired() {
+        let body =
+            r#"{"error":"invalid_grant","error_description":"Token has been expired or revoked."}"#;
+        let (result, _) = refresh_against(400, body).await;
+        assert_eq!(result, Err(CoreError::Auth(AuthError::Expired)));
+    }
+
+    async fn revoke_against(status: u16, body: &str) -> (CoreResult<()>, wiremock::MockServer) {
+        let server = wiremock::MockServer::start().await;
+        test_util::mount(&server, "POST", "/revoke", status, body).await;
+        let result = test_util::auth_for(&server)
+            .revoke_grant(&Secret::new("1//stored"))
+            .await;
+        (result, server)
+    }
+
+    #[tokio::test]
+    async fn a_revoke_sends_the_refresh_token() {
+        let (result, server) = revoke_against(200, "{}").await;
+        assert_eq!(result, Ok(()));
+        let requests = server.received_requests().await.unwrap();
+        let form: std::collections::HashMap<String, String> =
+            form_urlencoded::parse(&requests[0].body)
+                .into_owned()
+                .collect();
+        assert_eq!(form["token"], "1//stored");
+    }
+
+    #[tokio::test]
+    async fn an_already_revoked_token_counts_as_revoked() {
+        let body = r#"{"error":"invalid_token","error_description":"Token expired or revoked"}"#;
+        let (result, _) = revoke_against(400, body).await;
+        assert_eq!(result, Ok(()));
+    }
+
+    #[tokio::test]
+    async fn another_refusal_to_revoke_is_rejected() {
+        let body = r#"{"error":"invalid_request","error_description":"Bad Request"}"#;
+        let (result, _) = revoke_against(400, body).await;
+        assert_eq!(result, Err(CoreError::Auth(AuthError::Rejected)));
+    }
+
+    #[tokio::test]
+    async fn a_revoke_server_error_is_a_network_error() {
+        let (result, _) = revoke_against(503, "unavailable").await;
+        assert!(matches!(result, Err(CoreError::Network(_))), "{result:?}");
     }
 }

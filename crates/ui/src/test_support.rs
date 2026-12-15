@@ -1,11 +1,15 @@
 //! Shared setup for the UI tests.
 
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use gpui::{Entity, TestAppContext};
-use paperplane_core::test_support::InMemorySettings;
+use paperplane_core::test_support::{
+    FakeAuthProvider, InMemoryAccounts, InMemorySecretStore, InMemorySettings,
+};
 use paperplane_core::{
-    Core, CoreBuilder, CoreError, CoreResult, CoreRuntime, SettingKey, SettingsRepository,
+    Account, AccountId, AccountStatus, Core, CoreBuilder, CoreError, CoreResult, CoreRuntime,
+    LoginOutcome, NewAccount, ProviderKind, Secret, SettingKey, SettingsRepository, Timestamp,
 };
 
 use crate::store::AppStore;
@@ -17,8 +21,63 @@ pub(crate) fn memory_core() -> Core {
 pub(crate) fn core_with(settings: impl SettingsRepository + 'static) -> Core {
     CoreBuilder::new(CoreRuntime::new().unwrap())
         .settings(Arc::new(settings))
+        .accounts(Arc::new(InMemoryAccounts::new()))
+        .secrets(Arc::new(InMemorySecretStore::new()))
         .build()
         .unwrap()
+}
+
+/// A core with Gmail sign-in, answered by the returned fake.
+pub(crate) fn core_with_provider() -> (Core, Arc<FakeAuthProvider>) {
+    let provider = Arc::new(FakeAuthProvider::new());
+    let core = CoreBuilder::new(CoreRuntime::new().unwrap())
+        .settings(Arc::new(InMemorySettings::new()))
+        .accounts(Arc::new(InMemoryAccounts::new()))
+        .secrets(Arc::new(InMemorySecretStore::new()))
+        .auth_provider(provider.clone())
+        .build()
+        .unwrap();
+    (core, provider)
+}
+
+/// A stored Gmail account, for tests that need one without signing in.
+pub(crate) fn account(email: &str) -> Account {
+    Account {
+        id: AccountId::new(1),
+        provider: ProviderKind::Gmail,
+        email: email.to_owned(),
+        display_name: None,
+        avatar: None,
+        scopes: vec![],
+        status: AccountStatus::Active,
+        created_at: Timestamp::from_millis(0),
+    }
+}
+
+/// What a finished Gmail sign-in for `email` hands back.
+pub(crate) fn login_outcome(email: &str) -> LoginOutcome {
+    LoginOutcome {
+        account: NewAccount {
+            provider: ProviderKind::Gmail,
+            email: email.to_owned(),
+            display_name: Some("Ada Lovelace".to_owned()),
+            avatar: None,
+            scopes: vec!["https://www.googleapis.com/auth/gmail.readonly".to_owned()],
+            status: AccountStatus::Active,
+        },
+        refresh_token: Secret::new("refresh-token"),
+    }
+}
+
+/// Waits until the app has opened `url`. The URL is opened only after core's answer comes
+/// back from its threads, so this polls instead of parking once.
+pub(crate) async fn wait_for_url(cx: &mut TestAppContext, url: &str) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while cx.opened_url().as_deref() != Some(url) {
+        assert!(Instant::now() < deadline, "the app never opened {url}");
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Runs `paperplane_ui::init` around `core` and returns the store.

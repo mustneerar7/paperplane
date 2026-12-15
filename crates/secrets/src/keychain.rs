@@ -19,8 +19,8 @@ impl KeychainSecretStore {
         Self::with_service(SERVICE)
     }
 
-    /// Lets the manual test keep its entries apart from the app's.
-    fn with_service(service: &str) -> Self {
+    /// Files entries under another service, so manual tests keep apart from the app's.
+    pub fn with_service(service: &str) -> Self {
         Self {
             service: service.to_owned(),
         }

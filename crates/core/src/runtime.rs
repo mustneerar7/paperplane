@@ -13,6 +13,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use futures::channel::oneshot;
+use futures::future::{self, Either};
 use tokio::runtime::{Builder, Handle, Runtime};
 
 use crate::error::{CoreError, CoreResult};
@@ -40,16 +41,18 @@ impl CoreRuntime {
         })
     }
 
+    /// Runs `fut` on the runtime. Dropping the returned task stops `fut` at its next
+    /// `await`, so work that must not stop halfway belongs in [`Self::spawn_blocking`].
     pub fn spawn<F, T>(&self, fut: F) -> CoreTask<T>
     where
         F: Future<Output = CoreResult<T>> + Send + 'static,
         T: Send + 'static,
     {
-        let (tx, rx) = oneshot::channel();
-        self.handle.spawn(async move {
-            let _ = tx.send(fut.await);
-        });
-        CoreTask { rx }
+        spawn_on(&self.handle, fut)
+    }
+
+    pub(crate) fn handle(&self) -> &Handle {
+        &self.handle
     }
 
     /// Runs a blocking closure, such as a Diesel call, on the runtime's blocking pool.
@@ -83,10 +86,50 @@ impl Drop for CoreRuntime {
     }
 }
 
+/// [`CoreRuntime::spawn`] for code that holds only a runtime handle, such as a task that
+/// starts another task.
+pub(crate) fn spawn_on<F, T>(handle: &Handle, fut: F) -> CoreTask<T>
+where
+    F: Future<Output = CoreResult<T>> + Send + 'static,
+    T: Send + 'static,
+{
+    let (mut tx, rx) = oneshot::channel();
+    handle.spawn(async move {
+        let result = {
+            let fut = std::pin::pin!(fut);
+            match future::select(fut, tx.cancellation()).await {
+                Either::Left((result, _)) => Some(result),
+                Either::Right(_) => None,
+            }
+        };
+        match result {
+            Some(result) => {
+                let _ = tx.send(result);
+            }
+            None => tracing::debug!("core task dropped by its caller, so it was stopped"),
+        }
+    });
+    CoreTask { rx }
+}
+
+/// Runs a blocking closure, such as a port call, from async code on core's runtime.
+/// A panic in `f` becomes [`CoreError::Cancelled`], as it does for spawned tasks.
+pub(crate) async fn blocking<F, T>(f: F) -> CoreResult<T>
+where
+    F: FnOnce() -> CoreResult<T> + Send + 'static,
+    T: Send + 'static,
+{
+    tokio::task::spawn_blocking(f).await.unwrap_or_else(|e| {
+        tracing::error!(error = %e, "blocking core work did not finish");
+        Err(CoreError::Cancelled)
+    })
+}
+
 /// The result of work spawned on [`CoreRuntime`], awaitable on any executor.
 ///
 /// Resolves to [`CoreError::Cancelled`] if the work was dropped before it finished,
-/// for example because the runtime shut down.
+/// for example because the runtime shut down. Dropping a task from `spawn` stops its work;
+/// dropping one from `spawn_blocking` only discards the result.
 #[derive(Debug)]
 #[must_use = "the result is lost unless the task is awaited"]
 pub struct CoreTask<T> {
@@ -148,6 +191,27 @@ mod tests {
         let rt = CoreRuntime::new().unwrap();
         let task = rt.spawn_blocking::<_, ()>(|| panic!("expected test panic"));
         assert_eq!(block_on(task), Err(CoreError::Cancelled));
+    }
+
+    #[test]
+    fn dropping_a_spawned_task_stops_its_work() {
+        struct SignalOnDrop(mpsc::Sender<()>);
+        impl Drop for SignalOnDrop {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+            }
+        }
+
+        let rt = CoreRuntime::new().unwrap();
+        let (dropped_tx, dropped_rx) = mpsc::channel();
+        let task = rt.spawn(async move {
+            let _guard = SignalOnDrop(dropped_tx);
+            std::future::pending::<CoreResult<()>>().await
+        });
+        drop(task);
+        dropped_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("the work was not stopped");
     }
 
     #[test]

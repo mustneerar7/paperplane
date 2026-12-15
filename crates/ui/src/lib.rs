@@ -17,13 +17,13 @@ use gpui::{
 };
 use paperplane_core::Core;
 
-use crate::actions::Quit;
+use crate::actions::{Quit, SignIn};
 use crate::store::AppStore;
 use crate::theme::Theme;
 use crate::views::RootView;
 
 pub fn init(cx: &mut App, core: Core) {
-    cx.set_global(Theme::dark());
+    cx.set_global(Theme::light());
     actions::init(cx);
     AppStore::init(core, cx);
 }
@@ -35,7 +35,11 @@ pub fn run(core: Core) {
 
         cx.set_menus([Menu {
             name: "Paperplane".into(),
-            items: vec![MenuItem::action("Quit Paperplane", Quit)],
+            items: vec![
+                MenuItem::action("Sign In with Google…", SignIn),
+                MenuItem::separator(),
+                MenuItem::action("Quit Paperplane", Quit),
+            ],
             disabled: false,
         }]);
 
@@ -57,12 +61,10 @@ pub fn run(core: Core) {
         })
         .detach();
 
+        let min_size = size(px(973.), px(600.));
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(800.), px(600.)),
-                cx,
-            ))),
+            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, min_size, cx))),
+            window_min_size: Some(min_size),
             titlebar: Some(TitlebarOptions {
                 title: Some("Paperplane".into()),
                 ..Default::default()

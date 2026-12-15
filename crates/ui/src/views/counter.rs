@@ -1,14 +1,14 @@
-//! The counter view: the number, and − and + buttons.
+//! The counter view: a card with the number between − and + buttons.
 
 use gpui::{
-    App, Context, Div, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Subscription, Window, div, px,
+    App, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement, ParentElement,
+    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
 };
 
 use crate::actions::{COUNTER_CONTEXT, Decrement, Increment};
 use crate::store::{AppStore, Loadable};
 use crate::theme::Theme;
+use crate::views::components::{button, card, card_row, icon_circle};
 
 pub(crate) struct CounterView {
     store: Entity<AppStore>,
@@ -61,41 +61,39 @@ impl Render for CounterView {
         let theme = *Theme::get(cx);
         let value = self.value_label(cx);
 
-        div()
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(button("decrement", "−", &theme).on_click(
+                cx.listener(|this, _, window, cx| this.on_decrement(&Decrement, window, cx)),
+            ))
+            .child(
+                div()
+                    .min_w(px(40.))
+                    .max_w(px(160.))
+                    .truncate()
+                    .text_center()
+                    .text_xl()
+                    .child(value),
+            )
+            .child(button("increment", "+", &theme).on_click(
+                cx.listener(|this, _, window, cx| this.on_increment(&Increment, window, cx)),
+            ));
+
+        card(&theme)
             .key_context(COUNTER_CONTEXT)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_increment))
             .on_action(cx.listener(Self::on_decrement))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap_3()
-            .child(div().text_3xl().child(value))
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(button("decrement", "−", &theme).on_click(
-                        cx.listener(|this, _, window, cx| {
-                            this.on_decrement(&Decrement, window, cx)
-                        }),
-                    ))
-                    .child(button("increment", "+", &theme).on_click(cx.listener(
-                        |this, _, window, cx| this.on_increment(&Increment, window, cx),
-                    ))),
-            )
+            .child(card_row(
+                icon_circle("#", px(40.), &theme),
+                "Counter",
+                Some("Press ↑ or ↓ to change it".into()),
+                controls,
+                &theme,
+            ))
     }
-}
-
-fn button(id: &'static str, label: &'static str, theme: &Theme) -> Stateful<Div> {
-    div()
-        .id(id)
-        .debug_selector(|| id.to_owned())
-        .px_3()
-        .py_1()
-        .rounded(px(4.))
-        .bg(theme.surface)
-        .child(label)
 }
 
 #[cfg(test)]

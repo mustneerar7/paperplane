@@ -7,7 +7,12 @@
 
 use gpui::{App, KeyBinding, actions};
 
-actions!(paperplane, [Increment, Decrement, Quit]);
+use crate::store::AppStore;
+
+actions!(
+    paperplane,
+    [Increment, Decrement, SignIn, CancelSignIn, Quit]
+);
 
 pub(crate) const COUNTER_CONTEXT: &str = "Counter";
 
@@ -22,4 +27,10 @@ pub(crate) fn init(cx: &mut App) {
     ]);
 
     cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &SignIn, cx| {
+        AppStore::global(cx).update(cx, |store, cx| store.start_login(None, cx));
+    });
+    cx.on_action(|_: &CancelSignIn, cx| {
+        AppStore::global(cx).update(cx, |store, cx| store.cancel_login(cx));
+    });
 }

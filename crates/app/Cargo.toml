@@ -16,6 +16,7 @@ path = "src/main.rs"
 paperplane-core.workspace = true
 paperplane-db.workspace = true
 paperplane-gmail.workspace = true
+paperplane-secrets.workspace = true
 paperplane-ui.workspace = true
 anyhow.workspace = true
 directories.workspace = true
@@ -24,6 +25,7 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 
 [dev-dependencies]
+futures.workspace = true
 tempfile.workspace = true
 
 [lints]

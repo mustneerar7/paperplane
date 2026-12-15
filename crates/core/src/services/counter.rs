@@ -80,7 +80,7 @@ mod tests {
     use futures::executor::block_on;
     use futures::future::join_all;
 
-    use crate::test_support::InMemorySettings;
+    use crate::test_support::{InMemoryAccounts, InMemorySecretStore, InMemorySettings};
     use crate::{Core, CoreBuilder, CoreRuntime};
 
     use super::*;
@@ -89,6 +89,8 @@ mod tests {
         let settings = Arc::new(InMemorySettings::new());
         let core = CoreBuilder::new(CoreRuntime::new().unwrap())
             .settings(settings.clone())
+            .accounts(Arc::new(InMemoryAccounts::new()))
+            .secrets(Arc::new(InMemorySecretStore::new()))
             .build()
             .unwrap();
         (core, settings)

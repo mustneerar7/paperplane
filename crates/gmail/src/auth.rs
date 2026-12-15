@@ -1,5 +1,6 @@
-//! Google sign-in: the auth URL (step 03), the code exchange (step 05) and token refresh
-//! (step 09) all hang off [`GoogleAuth`].
+//! Google sign-in: the auth URL (step 03), the code exchange (step 05), the profile
+//! (step 07) and token refresh (step 09) all hang off [`GoogleAuth`], which is core's
+//! `AuthProvider` for Gmail.
 
 use std::borrow::Cow;
 use std::time::Duration;
@@ -10,11 +11,15 @@ use oauth2::{
     AuthType, AuthUrl, ClientId, ClientSecret, CsrfToken, EndpointNotSet, EndpointSet,
     PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope, TokenUrl,
 };
-use paperplane_core::CoreResult;
+use paperplane_core::{
+    AccessGrant, AccountStatus, AuthProvider, CoreResult, LoginOutcome, LoginSession, NewAccount,
+    ProviderFuture, ProviderKind, Secret,
+};
 
 use crate::config::GoogleClientConfig;
 use crate::loopback::Loopback;
-use crate::token::{GMAIL_READONLY, TokenSet};
+use crate::profile::{GMAIL_PROFILE_URL, USERINFO_URL};
+use crate::token::{GMAIL_READONLY, REVOKE_URL};
 
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
@@ -24,26 +29,55 @@ const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 const SCOPES: [&str; 4] = ["openid", "email", "profile", GMAIL_READONLY];
 
-// Auth and token endpoints set; device, introspection and revocation not.
 type OAuthClient =
     BasicClient<EndpointSet, EndpointNotSet, EndpointNotSet, EndpointNotSet, EndpointSet>;
+
+#[derive(Debug, Clone)]
+pub(crate) struct Endpoints {
+    pub(crate) token: String,
+    pub(crate) userinfo: String,
+    pub(crate) gmail_profile: String,
+    pub(crate) revoke: String,
+}
+
+impl Endpoints {
+    fn google() -> Self {
+        Self {
+            token: TOKEN_URL.to_owned(),
+            userinfo: USERINFO_URL.to_owned(),
+            gmail_profile: GMAIL_PROFILE_URL.to_owned(),
+            revoke: REVOKE_URL.to_owned(),
+        }
+    }
+
+    /// Every endpoint under `base`, at the same paths a fake server mounts them.
+    #[cfg(test)]
+    pub(crate) fn at(base: &str) -> Self {
+        Self {
+            token: format!("{base}/token"),
+            userinfo: format!("{base}/userinfo"),
+            gmail_profile: format!("{base}/gmail/v1/users/me/profile"),
+            revoke: format!("{base}/revoke"),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct GoogleAuth {
     oauth: OAuthClient,
     http: reqwest::Client,
+    endpoints: Endpoints,
 }
 
 impl GoogleAuth {
     pub fn new(config: GoogleClientConfig, http: reqwest::Client) -> Self {
-        Self::with_token_url(config, http, TOKEN_URL)
+        Self::with_endpoints(config, http, Endpoints::google())
     }
 
-    /// Lets tests point token calls at a fake server.
-    pub(crate) fn with_token_url(
+    pub(crate) fn with_endpoints(
         config: GoogleClientConfig,
         http: reqwest::Client,
-        token_url: &str,
+        endpoints: Endpoints,
     ) -> Self {
         // The redirect URL is left unset here: each login picks its own loopback port.
         let oauth = BasicClient::new(ClientId::new(config.client_id().to_owned()))
@@ -51,8 +85,12 @@ impl GoogleAuth {
             // Credentials in the form body, as Google's own examples send them.
             .set_auth_type(AuthType::RequestBody)
             .set_auth_uri(AuthUrl::new(AUTH_URL.to_owned()).expect("AUTH_URL is a valid URL"))
-            .set_token_uri(TokenUrl::new(token_url.to_owned()).expect("the token URL is valid"));
-        Self { oauth, http }
+            .set_token_uri(TokenUrl::new(endpoints.token.clone()).expect("the token URL is valid"));
+        Self {
+            oauth,
+            http,
+            endpoints,
+        }
     }
 
     pub fn client_id(&self) -> &str {
@@ -68,10 +106,14 @@ impl GoogleAuth {
         &self.http
     }
 
+    pub(crate) fn endpoints(&self) -> &Endpoints {
+        &self.endpoints
+    }
+
     /// Opens a loopback listener and returns the consent URL to open in the browser, plus
     /// the login waiting on it. `login_hint` pre-selects the account when signing a known
     /// one in again.
-    pub async fn begin_login(&self, login_hint: Option<&str>) -> CoreResult<(Url, PendingLogin)> {
+    pub async fn start_login(&self, login_hint: Option<&str>) -> CoreResult<(Url, PendingLogin)> {
         let loopback = Loopback::bind().await?;
         // 127.0.0.1, not localhost, as Google recommends for loopback redirects.
         let redirect = RedirectUrl::new(format!("http://127.0.0.1:{}", loopback.port()))
@@ -105,6 +147,30 @@ impl GoogleAuth {
     }
 }
 
+impl AuthProvider for GoogleAuth {
+    fn kind(&self) -> ProviderKind {
+        ProviderKind::Gmail
+    }
+
+    fn begin_login(&self, login_hint: Option<String>) -> ProviderFuture<LoginSession> {
+        let auth = self.clone();
+        Box::pin(async move {
+            let (url, pending) = auth.start_login(login_hint.as_deref()).await?;
+            Ok(LoginSession::new(url.to_string(), pending.finish()))
+        })
+    }
+
+    fn refresh_access_token(&self, refresh_token: Secret) -> ProviderFuture<AccessGrant> {
+        let auth = self.clone();
+        Box::pin(async move { auth.refresh(&refresh_token).await })
+    }
+
+    fn revoke(&self, refresh_token: Secret) -> ProviderFuture<()> {
+        let auth = self.clone();
+        Box::pin(async move { auth.revoke_grant(&refresh_token).await })
+    }
+}
+
 /// A login waiting for Google's redirect. It lives in memory only, for one login, and
 /// dropping it cancels the login and frees the port.
 #[derive(Debug)]
@@ -118,18 +184,38 @@ pub struct PendingLogin {
 }
 
 impl PendingLogin {
-    /// Waits up to five minutes for the browser to come back with the code, then swaps the
-    /// code for tokens.
-    pub async fn finish(self) -> CoreResult<TokenSet> {
-        let code = self
-            .loopback
-            .wait_for_code(&self.state, LOGIN_TIMEOUT)
-            .await?;
-        // Free the port before the token call.
-        drop(self.loopback);
-        self.auth
-            .exchange_code(code, self.verifier, &self.redirect)
-            .await
+    /// Waits up to five minutes for the browser to come back with the code, swaps the code
+    /// for tokens, and checks who signed in.
+    pub async fn finish(self) -> CoreResult<LoginOutcome> {
+        let Self {
+            auth,
+            loopback,
+            state,
+            verifier,
+            redirect,
+        } = self;
+        let code = loopback.wait_for_code(&state, LOGIN_TIMEOUT).await?;
+        // Free the port before the network calls.
+        drop(loopback);
+
+        let tokens = auth.exchange_code(code, verifier, &redirect).await?;
+        let profile = auth.fetch_profile(tokens.access_token()).await?;
+        let avatar = match profile.picture() {
+            Some(url) => auth.fetch_avatar(url).await,
+            None => None,
+        };
+        // The access token is dropped here; token refresh (step 09) gets fresh ones.
+        Ok(LoginOutcome {
+            account: NewAccount {
+                provider: ProviderKind::Gmail,
+                email: profile.email().to_owned(),
+                display_name: profile.display_name().map(str::to_owned),
+                avatar,
+                scopes: tokens.scopes().to_vec(),
+                status: AccountStatus::Active,
+            },
+            refresh_token: Secret::new(tokens.refresh_token().secret().as_str()),
+        })
     }
 }
 
@@ -138,7 +224,7 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
-    use crate::test_util::{self, CLIENT_ID, GOOD_TOKEN_RESPONSE};
+    use crate::test_util::{self, CLIENT_ID};
 
     fn auth() -> GoogleAuth {
         GoogleAuth::new(test_util::config(), reqwest::Client::new())
@@ -150,7 +236,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_url_points_at_google_consent() {
-        let (url, _) = auth().begin_login(None).await.unwrap();
+        let (url, _) = auth().start_login(None).await.unwrap();
         assert_eq!(url.scheme(), "https");
         assert_eq!(url.host_str(), Some("accounts.google.com"));
         assert_eq!(url.path(), "/o/oauth2/v2/auth");
@@ -158,7 +244,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_url_carries_every_parameter() {
-        let (url, pending) = auth().begin_login(None).await.unwrap();
+        let (url, pending) = auth().start_login(None).await.unwrap();
         let q = query(&url);
 
         assert_eq!(q["client_id"], CLIENT_ID);
@@ -183,7 +269,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_challenge_is_the_s256_hash_of_the_kept_verifier() {
-        let (url, pending) = auth().begin_login(None).await.unwrap();
+        let (url, pending) = auth().start_login(None).await.unwrap();
         let q = query(&url);
         let expected = PkceCodeChallenge::from_code_verifier_sha256(&pending.verifier);
         assert_eq!(q["code_challenge_method"], "S256");
@@ -194,28 +280,28 @@ mod tests {
 
     #[tokio::test]
     async fn the_pending_login_keeps_the_same_redirect() {
-        let (url, pending) = auth().begin_login(None).await.unwrap();
+        let (url, pending) = auth().start_login(None).await.unwrap();
         assert_eq!(query(&url)["redirect_uri"], pending.redirect.as_str());
     }
 
     #[tokio::test]
     async fn a_login_hint_is_passed_through() {
-        let (url, _) = auth().begin_login(Some("ada@example.com")).await.unwrap();
+        let (url, _) = auth().start_login(Some("ada@example.com")).await.unwrap();
         assert_eq!(query(&url)["login_hint"], "ada@example.com");
     }
 
     #[tokio::test]
     async fn each_login_gets_a_fresh_state_and_verifier() {
         let auth = auth();
-        let (_, first) = auth.begin_login(None).await.unwrap();
-        let (_, second) = auth.begin_login(None).await.unwrap();
+        let (_, first) = auth.start_login(None).await.unwrap();
+        let (_, second) = auth.start_login(None).await.unwrap();
         assert_ne!(first.state.secret(), second.state.secret());
         assert_ne!(first.verifier.secret(), second.verifier.secret());
     }
 
     #[tokio::test]
     async fn debug_hides_the_login_secrets() {
-        let (_, pending) = auth().begin_login(None).await.unwrap();
+        let (_, pending) = auth().start_login(None).await.unwrap();
         let debug = format!("{pending:?} {:?}", auth());
         assert!(
             !debug.contains(pending.verifier.secret().as_str()),
@@ -225,19 +311,14 @@ mod tests {
         assert!(!debug.contains("s3cret"), "{debug}");
     }
 
-    #[tokio::test]
-    async fn a_login_runs_from_consent_url_to_tokens() {
+    /// Plays the browser: sends Google's redirect for `url` to the loopback listener.
+    fn redirect_browser(url: &Url) -> tokio::task::JoinHandle<()> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        let server = test_util::token_server(200, GOOD_TOKEN_RESPONSE).await;
-        let (url, pending) = test_util::auth_for(&server)
-            .begin_login(None)
-            .await
-            .unwrap();
-        let q = query(&url);
+        let q = query(url);
         let redirect = Url::parse(&q["redirect_uri"]).unwrap();
         let target = format!("/?state={}&code=4%2Fabc&scope=email", q["state"]);
-        let browser = tokio::spawn(async move {
+        tokio::spawn(async move {
             let mut stream = tokio::net::TcpStream::connect((
                 redirect.host_str().unwrap(),
                 redirect.port().unwrap(),
@@ -248,27 +329,73 @@ mod tests {
             stream.write_all(request.as_bytes()).await.unwrap();
             let mut response = String::new();
             stream.read_to_string(&mut response).await.unwrap();
-        });
+        })
+    }
 
-        let tokens = pending.finish().await.unwrap();
-        assert_eq!(tokens.refresh_token().secret(), "1//refresh");
+    #[tokio::test]
+    async fn a_login_runs_from_consent_url_to_a_checked_account() {
+        let server = test_util::google_server().await;
+        let (url, pending) = test_util::auth_for(&server)
+            .start_login(None)
+            .await
+            .unwrap();
+        let browser = redirect_browser(&url);
+
+        let outcome = pending.finish().await.unwrap();
         browser.await.unwrap();
+
+        assert_eq!(outcome.account.provider, ProviderKind::Gmail);
+        assert_eq!(outcome.account.email, "ada@example.com");
+        assert_eq!(
+            outcome.account.display_name.as_deref(),
+            Some("Ada Lovelace")
+        );
+        assert_eq!(outcome.account.status, AccountStatus::Active);
+        assert_eq!(
+            outcome.account.avatar.as_ref().map(|a| a.bytes()),
+            Some(test_util::AVATAR_PNG)
+        );
+        assert!(outcome.account.scopes.iter().any(|s| s == GMAIL_READONLY));
+        assert_eq!(outcome.refresh_token.expose(), "1//refresh");
 
         // The token request repeats the consent URL's redirect and sends the code it got.
         let requests = server.received_requests().await.unwrap();
-        let form: HashMap<String, String> = oauth2::url::form_urlencoded::parse(&requests[0].body)
-            .into_owned()
-            .collect();
-        assert_eq!(form["redirect_uri"], q["redirect_uri"]);
+        let token_request = requests.iter().find(|r| r.url.path() == "/token").unwrap();
+        let form: HashMap<String, String> =
+            oauth2::url::form_urlencoded::parse(&token_request.body)
+                .into_owned()
+                .collect();
+        assert_eq!(form["redirect_uri"], query(&url)["redirect_uri"]);
         assert_eq!(form["code"], "4/abc");
     }
 
-    /// Run by hand to check a real sign-in through to Google's tokens:
+    #[tokio::test]
+    async fn as_an_auth_provider_it_is_gmail_and_hands_out_the_consent_url() {
+        let server = test_util::google_server().await;
+        let provider: std::sync::Arc<dyn AuthProvider> =
+            std::sync::Arc::new(test_util::auth_for(&server));
+        assert_eq!(provider.kind(), ProviderKind::Gmail);
+
+        let session = provider
+            .begin_login(Some("ada@example.com".to_owned()))
+            .await
+            .unwrap();
+        let url = Url::parse(session.url()).unwrap();
+        assert_eq!(url.host_str(), Some("accounts.google.com"));
+        assert_eq!(query(&url)["login_hint"], "ada@example.com");
+
+        let browser = redirect_browser(&url);
+        let outcome = session.finish().await.unwrap();
+        browser.await.unwrap();
+        assert_eq!(outcome.account.email, "ada@example.com");
+    }
+
+    /// Run by hand to check a real sign-in through to the checked account:
     /// `PAPERPLANE_GOOGLE_CLIENT=<path to google-client.toml> cargo test -p paperplane-gmail
     /// -- --ignored --nocapture manual`
     #[tokio::test]
     #[ignore = "opens a browser for a real Google sign-in"]
-    async fn manual_google_sign_in_returns_tokens() {
+    async fn manual_google_sign_in_returns_the_account() {
         let _ = tracing_subscriber::fmt()
             .with_env_filter("paperplane_gmail=debug")
             .with_test_writer()
@@ -276,20 +403,13 @@ mod tests {
         let path = std::env::var("PAPERPLANE_GOOGLE_CLIENT").unwrap();
         let config = GoogleClientConfig::load(path.as_ref()).unwrap().unwrap();
         let auth = GoogleAuth::new(config, reqwest::Client::new());
-        let (url, pending) = auth.begin_login(None).await.unwrap();
+        let (url, pending) = auth.start_login(None).await.unwrap();
         eprintln!("If no browser opens, visit:\n{url}");
         let _ = std::process::Command::new("open")
             .arg(url.as_str())
             .status();
-        let tokens = pending.finish().await.unwrap();
-        // Never print a token itself.
-        let lifetime = tokens
-            .expires_at()
-            .saturating_duration_since(std::time::Instant::now());
-        eprintln!(
-            "Received tokens. Scopes: {:?}. Access token good for {}s.",
-            tokens.scopes(),
-            lifetime.as_secs()
-        );
+        let outcome = pending.finish().await.unwrap();
+        // Only the email: never a token, nor more of the account than needed.
+        eprintln!("Signed in as {}.", outcome.account.email);
     }
 }

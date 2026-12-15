@@ -4,6 +4,7 @@
 //! so the UI and storage layers plug in through the ports defined here.
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
@@ -21,12 +22,17 @@ pub mod test_support;
 pub use error::{AuthError, CoreError, CoreResult};
 pub use events::{CoreEvent, EventBus, EventReceiver, EventRecvError};
 pub use model::{
-    Account, AccountId, AccountStatus, NewAccount, ProviderKind, Secret, SettingKey, Timestamp,
+    Account, AccountId, AccountStatus, Avatar, NewAccount, ProviderKind, Secret, SettingKey,
+    Timestamp,
 };
 pub use ports::{AccountRepository, SecretStore, SettingsRepository};
-pub use provider::{AuthProvider, MailProvider};
+pub use provider::{
+    AccessGrant, AuthProvider, LoginOutcome, LoginSession, MailProvider, ProviderFuture,
+};
 pub use runtime::{CoreRuntime, CoreTask};
-pub use services::CounterService;
+pub use services::{AccountService, CounterService, LoginHandle, SignOutOutcome};
+
+use crate::services::TokenCache;
 
 /// The single cloneable handle to core that the UI and app hold.
 #[derive(Clone)]
@@ -39,14 +45,23 @@ pub(crate) struct Inner {
     pub(crate) runtime: CoreRuntime,
     pub(crate) bus: EventBus,
     pub(crate) settings: Arc<dyn SettingsRepository>,
-    /// Serialises counter changes across concurrent calls.
+    pub(crate) accounts: Arc<dyn AccountRepository>,
+    pub(crate) secrets: Arc<dyn SecretStore>,
+    pub(crate) providers: Arc<HashMap<ProviderKind, Arc<dyn AuthProvider>>>,
+    pub(crate) tokens: Arc<TokenCache>,
     pub(crate) counter_lock: Arc<Mutex<()>>,
+    pub(crate) login_lock: Arc<Mutex<()>>,
 }
 
 impl Core {
     /// The counter service.
     pub fn counter(&self) -> CounterService<'_> {
         CounterService::new(&self.inner)
+    }
+
+    /// The account service.
+    pub fn accounts(&self) -> AccountService<'_> {
+        AccountService::new(&self.inner)
     }
 
     /// A new subscription to core events.
@@ -72,6 +87,9 @@ impl fmt::Debug for Inner {
 pub struct CoreBuilder {
     runtime: CoreRuntime,
     settings: Option<Arc<dyn SettingsRepository>>,
+    accounts: Option<Arc<dyn AccountRepository>>,
+    secrets: Option<Arc<dyn SecretStore>>,
+    providers: HashMap<ProviderKind, Arc<dyn AuthProvider>>,
 }
 
 impl CoreBuilder {
@@ -80,6 +98,9 @@ impl CoreBuilder {
         Self {
             runtime,
             settings: None,
+            accounts: None,
+            secrets: None,
+            providers: HashMap::new(),
         }
     }
 
@@ -88,18 +109,42 @@ impl CoreBuilder {
         self.settings = Some(settings);
         self
     }
+    pub fn accounts(mut self, accounts: Arc<dyn AccountRepository>) -> Self {
+        self.accounts = Some(accounts);
+        self
+    }
+    pub fn secrets(mut self, secrets: Arc<dyn SecretStore>) -> Self {
+        self.secrets = Some(secrets);
+        self
+    }
+
+    /// Adds a sign-in provider under its own kind, replacing any earlier one of that kind.
+    /// Providers are optional: one that is missing makes its logins fail as not configured.
+    pub fn auth_provider(mut self, provider: Arc<dyn AuthProvider>) -> Self {
+        self.providers.insert(provider.kind(), provider);
+        self
+    }
 
     /// Builds the [`Core`], failing if a required port was not set.
     pub fn build(self) -> Result<Core, CoreBuildError> {
         let settings = self
             .settings
             .ok_or(CoreBuildError::MissingPort("settings"))?;
+        let accounts = self
+            .accounts
+            .ok_or(CoreBuildError::MissingPort("accounts"))?;
+        let secrets = self.secrets.ok_or(CoreBuildError::MissingPort("secrets"))?;
         Ok(Core {
             inner: Arc::new(Inner {
                 runtime: self.runtime,
                 bus: EventBus::new(),
                 settings,
+                accounts,
+                secrets,
+                providers: Arc::new(self.providers),
+                tokens: Arc::new(TokenCache::default()),
                 counter_lock: Arc::new(Mutex::new(())),
+                login_lock: Arc::new(Mutex::new(())),
             }),
         })
     }
@@ -109,6 +154,9 @@ impl fmt::Debug for CoreBuilder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CoreBuilder")
             .field("settings", &self.settings.is_some())
+            .field("accounts", &self.accounts.is_some())
+            .field("secrets", &self.secrets.is_some())
+            .field("providers", &self.providers.keys().collect::<Vec<_>>())
             .finish_non_exhaustive()
     }
 }
@@ -124,7 +172,7 @@ pub enum CoreBuildError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::InMemorySettings;
+    use crate::test_support::{InMemoryAccounts, InMemorySecretStore, InMemorySettings};
 
     #[test]
     fn build_without_settings_port_fails() {
@@ -133,9 +181,29 @@ mod tests {
     }
 
     #[test]
-    fn build_with_settings_port_succeeds() {
+    fn build_without_accounts_port_fails() {
         let result = CoreBuilder::new(CoreRuntime::new().unwrap())
             .settings(Arc::new(InMemorySettings::new()))
+            .secrets(Arc::new(InMemorySecretStore::new()))
+            .build();
+        assert_eq!(result.err(), Some(CoreBuildError::MissingPort("accounts")));
+    }
+
+    #[test]
+    fn build_without_secrets_port_fails() {
+        let result = CoreBuilder::new(CoreRuntime::new().unwrap())
+            .settings(Arc::new(InMemorySettings::new()))
+            .accounts(Arc::new(InMemoryAccounts::new()))
+            .build();
+        assert_eq!(result.err(), Some(CoreBuildError::MissingPort("secrets")));
+    }
+
+    #[test]
+    fn build_with_every_port_succeeds_without_providers() {
+        let result = CoreBuilder::new(CoreRuntime::new().unwrap())
+            .settings(Arc::new(InMemorySettings::new()))
+            .accounts(Arc::new(InMemoryAccounts::new()))
+            .secrets(Arc::new(InMemorySecretStore::new()))
             .build();
         assert!(result.is_ok());
     }

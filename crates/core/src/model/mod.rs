@@ -8,7 +8,7 @@ mod secret;
 mod setting;
 mod time;
 
-pub use account::{Account, AccountId, AccountStatus, NewAccount, ProviderKind};
+pub use account::{Account, AccountId, AccountStatus, Avatar, NewAccount, ProviderKind};
 pub use secret::Secret;
 pub use setting::SettingKey;
 pub use time::Timestamp;

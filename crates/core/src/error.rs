@@ -6,6 +6,8 @@
 
 use thiserror::Error;
 
+use crate::model::ProviderKind;
+
 pub type CoreResult<T> = Result<T, CoreError>;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -24,6 +26,9 @@ pub enum CoreError {
 
     #[error("not found: {0}")]
     NotFound(&'static str),
+
+    #[error("{0:?} sign-in is not set up")]
+    ProviderNotConfigured(ProviderKind),
 
     #[error("cancelled")]
     Cancelled,
@@ -51,6 +56,9 @@ pub enum AuthError {
 
     #[error("sign-in request rejected")]
     Rejected,
+
+    #[error("account cannot be used")]
+    UnsupportedAccount,
 }
 
 impl CoreError {
@@ -61,6 +69,7 @@ impl CoreError {
             Self::Auth(e) => e.user_message(),
             Self::Network(_) => "Paperplane could not reach the server.",
             Self::NotFound(_) => "The item you asked for no longer exists.",
+            Self::ProviderNotConfigured(_) => "Sign-in for this mail provider is not set up yet.",
             Self::Cancelled => "The operation was cancelled.",
         }
     }
@@ -72,10 +81,13 @@ impl AuthError {
             Self::Denied => "Sign-in was cancelled.",
             Self::StateMismatch => "Sign-in could not be verified, so please try again.",
             Self::NoRefreshToken => "Sign-in did not complete, so please try again.",
-            Self::MissingScope => "Paperplane needs permission to read your mail.",
+            Self::MissingScope => {
+                "Paperplane needs permission to read your mail. Sign in again and tick the Gmail box."
+            }
             Self::Expired => "Your sign-in has expired, so please sign in again.",
             Self::TimedOut => "Sign-in took too long, so please try again.",
             Self::Rejected => "The mail provider rejected Paperplane's sign-in request.",
+            Self::UnsupportedAccount => "This account can't be used with Paperplane.",
         }
     }
 }

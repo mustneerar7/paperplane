@@ -41,5 +41,13 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
 
-      - name: Test
-        run: cargo test --workspace
+      - name: Build tests
+        run: cargo test --workspace --no-run
+
+      # Tests may reach localhost only, so none can talk to Google or anything else online.
+      - name: Test, offline
+        run: |
+          sandbox-exec -p '(version 1)(allow default)(deny network-outbound)
+            (allow network-outbound (remote ip "localhost:*"))
+            (allow network-outbound (remote unix-socket))' \
+            cargo test --workspace --offline

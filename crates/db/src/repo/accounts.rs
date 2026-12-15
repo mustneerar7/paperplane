@@ -1,13 +1,19 @@
 use diesel::prelude::*;
+use diesel::sql_types::{Binary, Nullable};
+use diesel::upsert::excluded;
 use paperplane_core::{
-    Account, AccountId, AccountRepository, AccountStatus, CoreError, CoreResult, NewAccount,
-    ProviderKind, Timestamp,
+    Account, AccountId, AccountRepository, AccountStatus, Avatar, CoreError, CoreResult,
+    NewAccount, ProviderKind, Timestamp,
 };
 
 use crate::error::DbError;
 use crate::models::{AccountRow, NewAccountRow};
 use crate::pool::DbPool;
 use crate::schema::accounts;
+
+define_sql_function! {
+    fn coalesce(first: Nullable<Binary>, second: Nullable<Binary>) -> Nullable<Binary>;
+}
 
 pub(crate) struct DieselAccounts {
     pool: DbPool,
@@ -30,8 +36,10 @@ impl DieselAccounts {
             status: status_to_str(account.status),
             created_at: now,
             updated_at: now,
+            avatar: account.avatar.as_ref().map(Avatar::bytes),
         };
-        // Signing in again keeps the id and created_at, and refreshes everything else.
+        // Signing in again keeps the id and created_at, and refreshes everything else. A
+        // picture that could not be downloaded this time keeps the one from before.
         let stored = conn.immediate_transaction(|conn| {
             diesel::insert_into(accounts::table)
                 .values(&row)
@@ -41,6 +49,7 @@ impl DieselAccounts {
                     accounts::display_name.eq(row.display_name),
                     accounts::scopes.eq(row.scopes),
                     accounts::status.eq(row.status),
+                    accounts::avatar.eq(coalesce(excluded(accounts::avatar), accounts::avatar)),
                     accounts::updated_at.eq(now),
                 ))
                 .returning(AccountRow::as_returning())
@@ -125,6 +134,7 @@ fn row_to_account(row: AccountRow) -> Result<Account, DbError> {
         provider: provider_from_str(&row.provider)?,
         email: row.email,
         display_name: row.display_name,
+        avatar: row.avatar.map(Avatar::new),
         scopes: row.scopes.split_whitespace().map(str::to_owned).collect(),
         status: status_from_str(&row.status)?,
         created_at: Timestamp::from_millis(row.created_at),
@@ -166,7 +176,7 @@ fn status_from_str(value: &str) -> Result<AccountStatus, DbError> {
 #[cfg(test)]
 mod tests {
     use diesel::connection::SimpleConnection;
-    use paperplane_core::{AccountId, AccountStatus, CoreError, NewAccount, ProviderKind};
+    use paperplane_core::{AccountId, AccountStatus, Avatar, CoreError, NewAccount, ProviderKind};
 
     use crate::Database;
 
@@ -175,6 +185,7 @@ mod tests {
             provider: ProviderKind::Gmail,
             email: email.to_owned(),
             display_name: Some(name.to_owned()),
+            avatar: None,
             scopes: scopes.iter().map(|s| (*s).to_owned()).collect(),
             status: AccountStatus::Active,
         }
@@ -217,6 +228,26 @@ mod tests {
         assert_eq!(again.scopes, ["one", "two"]);
         assert_eq!(again.status, AccountStatus::Active);
         assert_eq!(accounts.list().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_avatar_is_stored_and_replaced_on_sign_in() {
+        let db = Database::open_in_memory().unwrap();
+        let accounts = db.accounts();
+        let mut account = new_account("a@example.com", "Ann", &[]);
+        account.avatar = Some(Avatar::new(vec![1, 2, 3]));
+        let stored = accounts.insert(&account).unwrap();
+        assert_eq!(stored.avatar, account.avatar);
+        assert_eq!(
+            accounts.get(stored.id).unwrap().unwrap().avatar,
+            account.avatar
+        );
+
+        account.avatar = Some(Avatar::new(vec![4, 5]));
+        assert_eq!(accounts.insert(&account).unwrap().avatar, account.avatar);
+
+        let kept = account.avatar.take();
+        assert_eq!(accounts.insert(&account).unwrap().avatar, kept);
     }
 
     #[test]

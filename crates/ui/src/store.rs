@@ -3,9 +3,16 @@
 //! Rule: only `apply_*` methods change fields, so every state change is easy to find.
 
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task};
-use paperplane_core::{Core, CoreEvent};
+use paperplane_core::{
+    Account, AccountId, AccountStatus, Core, CoreError, CoreEvent, CoreResult, ProviderKind,
+    SignOutOutcome,
+};
 
 use crate::bridge;
+
+/// Shown after a sign-out that could not reach Google to revoke access.
+pub(crate) const OFFLINE_SIGN_OUT: &str = "Signed out of Paperplane, but Google could not be \
+    reached. To remove its access too, visit myaccount.google.com/permissions.";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Loadable<T> {
@@ -14,14 +21,29 @@ pub(crate) enum Loadable<T> {
     Failed(String),
 }
 
+/// Where a sign-in is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum LoginState {
+    Idle,
+    /// The consent page is open in the browser.
+    WaitingForBrowser,
+    Failed(String),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum StoreEvent {
     Error(String),
+    /// Something the user should know that is not a failure.
+    Notice(String),
 }
 
 pub(crate) struct AppStore {
     core: Core,
     counter: Loadable<i64>,
+    accounts: Loadable<Vec<Account>>,
+    login: LoginState,
+    /// The running sign-in. Dropping it cancels the sign-in, down to core's loopback.
+    login_task: Option<Task<()>>,
     _events: Task<()>,
 }
 
@@ -65,6 +87,9 @@ impl AppStore {
         let store = Self {
             core,
             counter: Loadable::Loading,
+            accounts: Loadable::Loading,
+            login: LoginState::Idle,
+            login_task: None,
             _events: events,
         };
         store.reload(cx);
@@ -81,10 +106,35 @@ impl AppStore {
                 Err(e) => store.apply_counter_failed(e.user_message().to_owned(), cx),
             },
         );
+        self.reload_accounts(cx);
+    }
+
+    fn reload_accounts(&self, cx: &mut Context<Self>) {
+        bridge::run_core_with(
+            cx,
+            self.core.accounts().list(),
+            |store, result, cx| match result {
+                Ok(accounts) => store.apply_accounts(accounts, cx),
+                Err(e) => store.apply_accounts_failed(e.user_message().to_owned(), cx),
+            },
+        );
     }
 
     pub(crate) fn counter_state(&self) -> &Loadable<i64> {
         &self.counter
+    }
+
+    pub(crate) fn accounts_state(&self) -> &Loadable<Vec<Account>> {
+        &self.accounts
+    }
+
+    pub(crate) fn login_state(&self) -> &LoginState {
+        &self.login
+    }
+
+    /// Whether Gmail sign-in is set up, so the view can offer it or say how to set it up.
+    pub(crate) fn gmail_configured(&self) -> bool {
+        self.core.accounts().is_configured(ProviderKind::Gmail)
     }
 
     #[cfg(test)]
@@ -105,10 +155,103 @@ impl AppStore {
         bridge::run_core(cx, self.core.counter().decrement(), Self::apply_counter);
     }
 
+    /// Starts a Gmail sign-in, unless one is running. `login_hint` is the email of an
+    /// account that needs signing in again.
+    pub(crate) fn start_login(&mut self, login_hint: Option<String>, cx: &mut Context<Self>) {
+        if self.login_task.is_some() {
+            return;
+        }
+        let begin = self
+            .core
+            .accounts()
+            .begin_login(ProviderKind::Gmail, login_hint);
+        self.login = LoginState::WaitingForBrowser;
+        cx.notify();
+
+        self.login_task = Some(cx.spawn(async move |store, cx| {
+            let result = match begin.await {
+                Ok(login) => {
+                    if store.update(cx, |_, cx| cx.open_url(&login.url)).is_err() {
+                        return;
+                    }
+                    login.task.await
+                }
+                Err(e) => Err(e),
+            };
+            let _ = store.update(cx, |store, cx| store.apply_login_finished(result, cx));
+        }));
+    }
+
+    pub(crate) fn cancel_login(&mut self, cx: &mut Context<Self>) {
+        if self.login_task.take().is_some() {
+            tracing::info!("sign-in cancelled");
+        }
+        self.login = LoginState::Idle;
+        cx.notify();
+    }
+
+    pub(crate) fn sign_out(&mut self, id: AccountId, cx: &mut Context<Self>) {
+        // The account leaves the list through `AccountsChanged`, like any other change.
+        bridge::run_core(
+            cx,
+            self.core.accounts().sign_out(id),
+            |store, outcome: SignOutOutcome, cx| {
+                if !outcome.revoked {
+                    store.apply_notice(OFFLINE_SIGN_OUT.to_owned(), cx);
+                }
+            },
+        );
+    }
+
     pub(crate) fn apply_core_event(&mut self, event: CoreEvent, cx: &mut Context<Self>) {
         match event {
             CoreEvent::CounterChanged(value) => self.apply_counter(value, cx),
+            CoreEvent::AccountsChanged => self.reload_accounts(cx),
+            CoreEvent::AccountStatusChanged(id, status) => {
+                self.apply_account_status(id, status, cx);
+            }
         }
+    }
+
+    pub(crate) fn apply_accounts(&mut self, accounts: Vec<Account>, cx: &mut Context<Self>) {
+        self.accounts = Loadable::Ready(accounts);
+        cx.notify();
+    }
+
+    pub(crate) fn apply_accounts_failed(&mut self, message: String, cx: &mut Context<Self>) {
+        self.accounts = Loadable::Failed(message.clone());
+        cx.notify();
+        self.apply_error(message, cx);
+    }
+
+    pub(crate) fn apply_account_status(
+        &mut self,
+        id: AccountId,
+        status: AccountStatus,
+        cx: &mut Context<Self>,
+    ) {
+        if let Loadable::Ready(accounts) = &mut self.accounts
+            && let Some(account) = accounts.iter_mut().find(|a| a.id == id)
+        {
+            account.status = status;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn apply_login_finished(
+        &mut self,
+        result: CoreResult<Account>,
+        cx: &mut Context<Self>,
+    ) {
+        // Runs inside the login task, which has nothing left to do, so dropping it is safe.
+        self.login_task = None;
+        self.login = match result {
+            // The new account arrives through `AccountsChanged`.
+            Ok(_) => LoginState::Idle,
+            Err(CoreError::Cancelled) => LoginState::Idle,
+            Err(e) => LoginState::Failed(e.user_message().to_owned()),
+        };
+        cx.notify();
     }
 
     pub(crate) fn apply_counter(&mut self, value: i64, cx: &mut Context<Self>) {
@@ -126,6 +269,10 @@ impl AppStore {
         tracing::warn!(%message, "core call failed");
         cx.emit(StoreEvent::Error(message));
     }
+
+    pub(crate) fn apply_notice(&mut self, message: String, cx: &mut Context<Self>) {
+        cx.emit(StoreEvent::Notice(message));
+    }
 }
 
 #[cfg(test)]
@@ -134,8 +281,50 @@ mod tests {
     use gpui::TestAppContext;
     use paperplane_core::CoreError;
 
+    use paperplane_core::test_support::FakeAuthProvider;
+
     use super::*;
-    use crate::test_support::{FailingSettings, core_with, memory_core, start, wait_for_counter};
+    use crate::test_support::{
+        FailingSettings, core_with, core_with_provider, login_outcome, memory_core, start,
+        wait_for_counter, wait_for_url,
+    };
+
+    fn account_count(store: &AppStore) -> Option<usize> {
+        match store.accounts_state() {
+            Loadable::Ready(accounts) => Some(accounts.len()),
+            _ => None,
+        }
+    }
+
+    async fn wait_for_accounts(cx: &mut TestAppContext, store: &Entity<AppStore>, n: usize) {
+        cx.condition(store, |store, _| account_count(store) == Some(n))
+            .await;
+    }
+
+    /// Signs in `email` through the fake provider and waits for the account to be listed.
+    async fn sign_in(
+        cx: &mut TestAppContext,
+        store: &Entity<AppStore>,
+        provider: &FakeAuthProvider,
+        email: &str,
+    ) -> Account {
+        let finish = provider.expect_login();
+        store.update(cx, |store, cx| store.start_login(None, cx));
+        wait_for_url(cx, FakeAuthProvider::LOGIN_URL).await;
+        finish.send(Ok(login_outcome(email))).ok().unwrap();
+        cx.condition(store, |store, _| store.login_state() == &LoginState::Idle)
+            .await;
+        cx.condition(store, |store, _| {
+            matches!(store.accounts_state(), Loadable::Ready(a) if a.iter().any(|a| a.email == email))
+        })
+        .await;
+        store.read_with(cx, |store, _| match store.accounts_state() {
+            Loadable::Ready(accounts) => {
+                accounts.iter().find(|a| a.email == email).unwrap().clone()
+            }
+            _ => unreachable!(),
+        })
+    }
 
     #[gpui::test]
     async fn loads_the_counter_on_start(cx: &mut TestAppContext) {
@@ -189,5 +378,175 @@ mod tests {
             matches!(store.counter_state(), Loadable::Failed(_))
         })
         .await;
+    }
+
+    #[gpui::test]
+    async fn a_sign_in_opens_the_browser_and_lists_the_account(cx: &mut TestAppContext) {
+        let (core, provider) = core_with_provider();
+        let store = start(cx, core);
+        wait_for_accounts(cx, &store, 0).await;
+        store.read_with(cx, |store, _| {
+            assert!(store.gmail_configured());
+            assert_eq!(store.login_state(), &LoginState::Idle);
+        });
+
+        let finish = provider.expect_login();
+        store.update(cx, |store, cx| store.start_login(None, cx));
+        store.read_with(cx, |store, _| {
+            assert_eq!(store.login_state(), &LoginState::WaitingForBrowser);
+        });
+        wait_for_url(cx, FakeAuthProvider::LOGIN_URL).await;
+
+        finish
+            .send(Ok(login_outcome("ada@example.com")))
+            .ok()
+            .unwrap();
+        wait_for_accounts(cx, &store, 1).await;
+        cx.condition(&store, |store, _| store.login_state() == &LoginState::Idle)
+            .await;
+        assert_eq!(provider.login_hints(), vec![None]);
+    }
+
+    #[gpui::test]
+    async fn a_second_sign_in_is_ignored_while_one_runs(cx: &mut TestAppContext) {
+        let (core, provider) = core_with_provider();
+        let store = start(cx, core);
+        let _finish = provider.expect_login();
+        store.update(cx, |store, cx| {
+            store.start_login(None, cx);
+            store.start_login(Some("other@example.com".to_owned()), cx);
+        });
+        wait_for_url(cx, FakeAuthProvider::LOGIN_URL).await;
+        assert_eq!(provider.login_hints(), vec![None]);
+    }
+
+    #[gpui::test]
+    async fn cancelling_a_sign_in_stops_it_in_core(cx: &mut TestAppContext) {
+        let (core, provider) = core_with_provider();
+        let store = start(cx, core);
+        wait_for_accounts(cx, &store, 0).await;
+        let finish = provider.expect_login();
+        store.update(cx, |store, cx| store.start_login(None, cx));
+        wait_for_url(cx, FakeAuthProvider::LOGIN_URL).await;
+
+        store.update(cx, |store, cx| store.cancel_login(cx));
+        store.read_with(cx, |store, _| {
+            assert_eq!(store.login_state(), &LoginState::Idle);
+        });
+        // GPUI frees the dropped task's future on its next run, and core then drops the
+        // provider's login.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !finish.is_canceled() {
+            assert!(std::time::Instant::now() < deadline, "core kept the login");
+            cx.run_until_parked();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        cx.run_until_parked();
+        store.read_with(cx, |store, _| assert_eq!(account_count(store), Some(0)));
+    }
+
+    #[gpui::test]
+    async fn a_failed_sign_in_shows_why(cx: &mut TestAppContext) {
+        let (core, provider) = core_with_provider();
+        let store = start(cx, core);
+        let finish = provider.expect_login();
+        store.update(cx, |store, cx| store.start_login(None, cx));
+        wait_for_url(cx, FakeAuthProvider::LOGIN_URL).await;
+
+        let error = CoreError::Auth(paperplane_core::AuthError::Denied);
+        let message = error.user_message().to_owned();
+        finish.send(Err(error)).ok().unwrap();
+        cx.condition(&store, move |store, _| {
+            store.login_state() == &LoginState::Failed(message.clone())
+        })
+        .await;
+
+        // Trying again works.
+        let account = sign_in(cx, &store, &provider, "ada@example.com").await;
+        assert_eq!(account.status, AccountStatus::Active);
+    }
+
+    #[gpui::test]
+    async fn without_a_provider_sign_in_is_not_configured(cx: &mut TestAppContext) {
+        let store = start(cx, memory_core());
+        store.read_with(cx, |store, _| assert!(!store.gmail_configured()));
+
+        store.update(cx, |store, cx| store.start_login(None, cx));
+        let message = CoreError::ProviderNotConfigured(ProviderKind::Gmail)
+            .user_message()
+            .to_owned();
+        cx.condition(&store, move |store, _| {
+            store.login_state() == &LoginState::Failed(message.clone())
+        })
+        .await;
+    }
+
+    #[gpui::test]
+    async fn signing_out_removes_the_account(cx: &mut TestAppContext) {
+        let (core, provider) = core_with_provider();
+        let store = start(cx, core);
+        let account = sign_in(cx, &store, &provider, "ada@example.com").await;
+
+        let mut events = cx.events::<StoreEvent, _>(&store);
+        store.update(cx, |store, cx| store.sign_out(account.id, cx));
+        wait_for_accounts(cx, &store, 0).await;
+        assert_eq!(provider.revoked().len(), 1);
+        cx.run_until_parked();
+        assert!(futures::FutureExt::now_or_never(events.next()).is_none());
+    }
+
+    #[gpui::test]
+    async fn signing_out_offline_says_google_was_not_told(cx: &mut TestAppContext) {
+        let (core, provider) = core_with_provider();
+        let store = start(cx, core);
+        let account = sign_in(cx, &store, &provider, "ada@example.com").await;
+        provider.expect_revoke(Err(CoreError::Network("offline".to_owned())));
+
+        let mut events = cx.events::<StoreEvent, _>(&store);
+        store.update(cx, |store, cx| store.sign_out(account.id, cx));
+        let event = events.next().await;
+        assert_eq!(event, Some(StoreEvent::Notice(OFFLINE_SIGN_OUT.to_owned())));
+        wait_for_accounts(cx, &store, 0).await;
+    }
+
+    #[gpui::test]
+    async fn a_status_change_updates_the_account_in_place(cx: &mut TestAppContext) {
+        let (core, provider) = core_with_provider();
+        let store = start(cx, core.clone());
+        let account = sign_in(cx, &store, &provider, "ada@example.com").await;
+
+        // A refresh that Google rejects marks the account, as sync will find out.
+        provider.expect_refresh(Err(CoreError::Auth(paperplane_core::AuthError::Expired)));
+        assert!(core.accounts().access_token(account.id).await.is_err());
+        cx.condition(&store, |store, _| {
+            matches!(store.accounts_state(), Loadable::Ready(a)
+                if a.len() == 1 && a[0].status == AccountStatus::NeedsReauth)
+        })
+        .await;
+    }
+
+    #[gpui::test]
+    async fn signing_in_again_passes_the_email_as_a_hint(cx: &mut TestAppContext) {
+        let (core, provider) = core_with_provider();
+        let store = start(cx, core);
+        sign_in(cx, &store, &provider, "ada@example.com").await;
+
+        let _finish = provider.expect_login();
+        store.update(cx, |store, cx| {
+            store.start_login(Some("ada@example.com".to_owned()), cx);
+        });
+        cx.condition(&store, |store, _| {
+            store.login_state() == &LoginState::WaitingForBrowser
+        })
+        .await;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while provider.login_hints().len() < 2 {
+            assert!(std::time::Instant::now() < deadline, "no second login");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(
+            provider.login_hints()[1].as_deref(),
+            Some("ada@example.com")
+        );
     }
 }

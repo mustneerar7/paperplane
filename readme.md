@@ -20,6 +20,20 @@ cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings
 The first build compiles GPUI and SQLite and takes a while: a cold `cargo build` took
 about 1 minute 45 seconds (334 crates) on an Apple M1 with 8 cores. Later builds take seconds.
 
+## Tests
+
+- `cargo test --workspace` never goes online: Google is a local fake (wiremock), and the
+  Keychain is an in-memory store. CI runs the tests with the network blocked except for
+  localhost, so a test that reaches the internet fails.
+- Checks against the real services are ignored by default. Run them by hand:
+  - `cargo test -p paperplane -- --ignored --nocapture manual`: a whole Gmail sign-in
+    through core, saving to a throwaway database and a test Keychain entry it deletes again.
+  - `PAPERPLANE_GOOGLE_CLIENT=<path to google-client.toml> cargo test -p paperplane-gmail
+    -- --ignored --nocapture manual`: the sign-in alone, up to the checked account.
+  - `cargo test -p paperplane-secrets -- --ignored`: a Keychain round trip.
+
+  The sign-in tests open your browser and print only the email that signed in.
+
 ## Running
 
 - Data, including `paperplane.db`, lives in `~/Library/Application Support/dev.paperplane.Paperplane`.
@@ -29,6 +43,28 @@ about 1 minute 45 seconds (334 crates) on an Apple M1 with 8 cores. Later builds
 - `RUST_LOG=debug cargo run -p paperplane` shows more; the default is `info` for Paperplane
   and `warn` for everything else.
 - When launched from a terminal, the window may open behind it: click Paperplane in the Dock.
+
+## Gmail sign-in
+
+Paperplane signs in to Gmail with your own Google OAuth client:
+
+1. In the Google Cloud console, enable the Gmail API and create an OAuth client of type
+   **Desktop app**.
+2. While the app is in Testing, add each Google account that will sign in as a test user
+   (Google Auth Platform → Audience).
+3. Put the client's id and secret in `google-client.toml` in the config folder
+   (`~/Library/Application Support/dev.paperplane.Paperplane`, or `$PAPERPLANE_HOME/config`):
+
+   ```toml
+   client_id = "….apps.googleusercontent.com"
+   client_secret = "…"
+   ```
+
+   The file is a secret: keep it out of git (`.gitignore` already lists it).
+4. Start Paperplane and choose **Sign in with Google**. On Google's consent page, tick the
+   box that lets Paperplane read your Gmail, or sign-in fails.
+
+Refresh tokens are kept in the macOS Keychain, under `dev.paperplane.Paperplane`.
 
 ## Spec
 

@@ -5,13 +5,16 @@
 
 use tokio::sync::broadcast;
 
+use crate::model::{AccountId, AccountStatus};
+
 /// How many events a slow subscriber may fall behind before it gets [`EventRecvError::Lagged`].
 const CAPACITY: usize = 256;
 
-/// Something in core changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CoreEvent {
     CounterChanged(i64),
+    AccountsChanged,
+    AccountStatusChanged(AccountId, AccountStatus),
 }
 
 /// Broadcasts [`CoreEvent`]s to any number of subscribers.

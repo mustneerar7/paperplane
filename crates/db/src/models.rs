@@ -35,6 +35,7 @@ pub(crate) struct AccountRow {
     pub(crate) scopes: String,
     pub(crate) status: String,
     pub(crate) created_at: i64,
+    pub(crate) avatar: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Insertable)]
@@ -47,4 +48,5 @@ pub(crate) struct NewAccountRow<'a> {
     pub(crate) status: &'a str,
     pub(crate) created_at: i64,
     pub(crate) updated_at: i64,
+    pub(crate) avatar: Option<&'a [u8]>,
 }

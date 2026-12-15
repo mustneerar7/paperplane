@@ -7,8 +7,6 @@ license.workspace = true
 publish = false
 
 # The Gmail provider: Google sign-in now, the Gmail API in M2.
-# Each step adds its own dependencies as it starts using them: serde_json arrives with the
-# userinfo call (step 07).
 [dependencies]
 paperplane-core.workspace = true
 oauth2.workspace = true
@@ -21,6 +19,8 @@ toml.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# reqwest reads Google's JSON itself; tests use this only to parse sample bodies.
+serde_json.workspace = true
 tempfile.workspace = true
 # Shows the crate's logs, such as the granted scopes, in the manual sign-in test.
 tracing-subscriber.workspace = true

@@ -1,16 +1,18 @@
-//! Paperplane binary: wires core, db and ui together.
+//! Paperplane binary: wires core, db, gmail, secrets and ui together.
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
 mod logging;
 mod paths;
 
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
 use paperplane_core::{Core, CoreBuilder, CoreRuntime};
 use paperplane_db::Database;
 use paperplane_gmail::{GoogleAuth, GoogleClientConfig};
+use paperplane_secrets::KeychainSecretStore;
 
 use crate::paths::AppPaths;
 
@@ -42,10 +44,9 @@ fn run(started: Instant) -> Result<()> {
         "starting Paperplane"
     );
 
-    let core = build_core(&paths)?;
     let http = http_client()?;
-    // Registered with core's provider registry once it exists (06-gmail-auth step 08).
-    let _gmail = gmail_auth(&paths, http);
+    let gmail = gmail_auth(&paths, http);
+    let core = build_core(&paths, gmail)?;
     tracing::info!(
         elapsed_ms = started.elapsed().as_millis(),
         "core ready, opening the window"
@@ -61,15 +62,19 @@ fn run(started: Instant) -> Result<()> {
 
 // `db` is dropped on return, leaving core with the only handle to the pool, so SQLite
 // closes cleanly when core stops at quit.
-fn build_core(paths: &AppPaths) -> Result<Core> {
+fn build_core(paths: &AppPaths, gmail: Option<GoogleAuth>) -> Result<Core> {
     let db_file = paths.db_file();
     let db = Database::open(&db_file)
         .with_context(|| format!("could not open the database at {}", db_file.display()))?;
     let runtime = CoreRuntime::new().context("could not start core's async runtime")?;
-    CoreBuilder::new(runtime)
+    let mut builder = CoreBuilder::new(runtime)
         .settings(db.settings())
-        .build()
-        .context("could not build core")
+        .accounts(db.accounts())
+        .secrets(Arc::new(KeychainSecretStore::new()));
+    if let Some(gmail) = gmail {
+        builder = builder.auth_provider(Arc::new(gmail));
+    }
+    builder.build().context("could not build core")
 }
 
 fn http_client() -> Result<reqwest::Client> {
@@ -103,5 +108,58 @@ fn gmail_auth(paths: &AppPaths, http: reqwest::Client) -> Option<GoogleAuth> {
             tracing::warn!("{error:#}, so Gmail sign-in is off");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::executor::block_on;
+    use paperplane_core::{CoreEvent, ProviderKind, SecretStore};
+
+    use super::*;
+
+    /// Run by hand to check a whole real sign-in through core: Google, the account row in
+    /// a throwaway database, and the refresh token in the real Keychain under a test
+    /// service, which the test deletes again. Reads the app's own `google-client.toml`.
+    /// `cargo test -p paperplane -- --ignored --nocapture manual`
+    #[test]
+    #[ignore = "opens a browser for a real Google sign-in and writes to the Keychain"]
+    fn manual_gmail_sign_in_saves_the_account_and_its_token() {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter("paperplane=debug,paperplane_core=debug,paperplane_gmail=debug")
+            .with_test_writer()
+            .try_init();
+        let paths = AppPaths::resolve().unwrap();
+        let gmail = gmail_auth(&paths, http_client().unwrap()).expect("no google-client.toml");
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("test.db")).unwrap();
+        let secrets = Arc::new(KeychainSecretStore::with_service(
+            "dev.paperplane.Paperplane.tests",
+        ));
+        let core = CoreBuilder::new(CoreRuntime::new().unwrap())
+            .settings(db.settings())
+            .accounts(db.accounts())
+            .secrets(secrets.clone())
+            .auth_provider(Arc::new(gmail))
+            .build()
+            .unwrap();
+        let mut events = core.events();
+
+        let login = block_on(core.accounts().begin_login(ProviderKind::Gmail, None)).unwrap();
+        eprintln!("If no browser opens, visit:\n{}", login.url);
+        let _ = std::process::Command::new("open").arg(&login.url).status();
+        let account = block_on(login.task).unwrap();
+
+        let stored = secrets.get(account.id).unwrap();
+        // Clean up before asserting, so a failure leaves nothing in the Keychain.
+        secrets.delete(account.id).unwrap();
+        assert!(stored.is_some(), "no refresh token in the Keychain");
+        assert_eq!(
+            block_on(core.accounts().list()).unwrap(),
+            vec![account.clone()]
+        );
+        assert_eq!(block_on(events.recv()), Ok(CoreEvent::AccountsChanged));
+        // Only the email: never a token, nor more of the account than needed.
+        eprintln!("Signed in as {}.", account.email);
     }
 }

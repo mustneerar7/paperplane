@@ -1,3 +1,6 @@
+use std::fmt;
+use std::sync::Arc;
+
 use super::Timestamp;
 
 /// The database id of a signed-in account.
@@ -29,6 +32,27 @@ pub enum AccountStatus {
     Disabled,
 }
 
+/// A profile picture, in whatever image format the provider served.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Avatar(Arc<[u8]>);
+
+impl Avatar {
+    pub fn new(bytes: impl Into<Arc<[u8]>>) -> Self {
+        Self(bytes.into())
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+// Image bytes would flood any log line that prints an account.
+impl fmt::Debug for Avatar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Avatar({} bytes)", self.0.len())
+    }
+}
+
 /// A stored account. Its tokens live in the secret store, never here.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Account {
@@ -36,6 +60,7 @@ pub struct Account {
     pub provider: ProviderKind,
     pub email: String,
     pub display_name: Option<String>,
+    pub avatar: Option<Avatar>,
     pub scopes: Vec<String>,
     pub status: AccountStatus,
     pub created_at: Timestamp,
@@ -47,6 +72,7 @@ pub struct NewAccount {
     pub provider: ProviderKind,
     pub email: String,
     pub display_name: Option<String>,
+    pub avatar: Option<Avatar>,
     pub scopes: Vec<String>,
     pub status: AccountStatus,
 }

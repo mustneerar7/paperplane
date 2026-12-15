@@ -10,6 +10,7 @@ diesel::table! {
         status -> Text,
         created_at -> BigInt,
         updated_at -> BigInt,
+        avatar -> Nullable<Binary>,
     }
 }
 

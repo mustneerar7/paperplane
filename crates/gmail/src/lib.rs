@@ -5,6 +5,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
 mod auth;
+mod avatar;
 mod config;
 mod loopback;
 mod profile;

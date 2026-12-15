@@ -1,4 +1,4 @@
-//! The window root view: the heading, the counter, and the latest error.
+//! The window root view: the heading, the counter, the accounts, and the latest message.
 
 use gpui::{
     AppContext, Context, Entity, Focusable, IntoElement, ParentElement, Render, SharedString,
@@ -7,29 +7,32 @@ use gpui::{
 
 use crate::store::{AppStore, StoreEvent};
 use crate::theme::Theme;
+use crate::views::accounts::AccountsView;
 use crate::views::counter::CounterView;
 
 pub(crate) struct RootView {
     counter: Entity<CounterView>,
-    last_error: Option<SharedString>,
+    accounts: Entity<AccountsView>,
+    /// The latest error or notice from the store.
+    last_message: Option<SharedString>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl RootView {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = AppStore::global(cx);
-        let errors = cx.subscribe(&store, |this, _, event: &StoreEvent, cx| match event {
-            StoreEvent::Error(message) => {
-                this.last_error = Some(message.clone().into());
-                cx.notify();
-            }
+        let messages = cx.subscribe(&store, |this, _, event: &StoreEvent, cx| {
+            let (StoreEvent::Error(message) | StoreEvent::Notice(message)) = event;
+            this.last_message = Some(message.clone().into());
+            cx.notify();
         });
         let counter = cx.new(CounterView::new);
         counter.read(cx).focus_handle(cx).focus(window, cx);
         Self {
             counter,
-            last_error: None,
-            _subscriptions: vec![errors],
+            accounts: cx.new(AccountsView::new),
+            last_message: None,
+            _subscriptions: vec![messages],
         }
     }
 }
@@ -48,7 +51,8 @@ impl Render for RootView {
             .text_color(theme.text)
             .child(div().text_2xl().child("A paperplane has flown"))
             .child(self.counter.clone())
-            .children(self.last_error.clone().map(|message| {
+            .child(self.accounts.clone())
+            .children(self.last_message.clone().map(|message| {
                 div()
                     .absolute()
                     .bottom_4()
@@ -91,7 +95,7 @@ mod tests {
         wait_for_counter(cx, &store, 0).await;
 
         cx.dispatch_action(Increment);
-        cx.condition(&root, |root, _| root.last_error.is_some())
+        cx.condition(&root, |root, _| root.last_message.is_some())
             .await;
     }
 }
