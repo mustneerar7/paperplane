@@ -3,6 +3,7 @@
 pub enum SettingKey {
     Counter,
     Appearance,
+    ShowsPreviews,
 }
 
 impl SettingKey {
@@ -12,6 +13,7 @@ impl SettingKey {
         match self {
             Self::Counter => "counter",
             Self::Appearance => "appearance",
+            Self::ShowsPreviews => "shows_previews",
         }
     }
 }

@@ -58,6 +58,7 @@ pub(crate) struct AppStore {
     counter: Loadable<i64>,
     accounts: Loadable<Vec<Account>>,
     mail: MailState,
+    shows_previews: bool,
     sync: HashMap<AccountId, SyncStatus>,
     active_window: Option<WindowId>,
     login: LoginState,
@@ -67,6 +68,14 @@ pub(crate) struct AppStore {
 }
 
 impl EventEmitter<StoreEvent> for AppStore {}
+
+// Blocks on one settings read, or the list would jump once the answer came.
+fn saved_shows_previews(core: &Core) -> bool {
+    futures::executor::block_on(core.preferences().shows_previews()).unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not read whether to show previews; showing them");
+        true
+    })
+}
 
 /// The app-wide handle to the store. It wraps the entity, not the struct, so views can
 /// `observe` and `subscribe` to it; `observe_global` would fire on any write and could not
@@ -104,11 +113,13 @@ impl AppStore {
         // Subscribe before the first load, so no change can slip in between.
         let events = bridge::pump_events(cx, core.events());
         core.sync().start();
+        let shows_previews = saved_shows_previews(&core);
         let mut store = Self {
             core,
             counter: Loadable::Loading,
             accounts: Loadable::Loading,
             mail: MailState::new(None),
+            shows_previews,
             sync: HashMap::new(),
             active_window: None,
             login: LoginState::Idle,
@@ -251,6 +262,20 @@ impl AppStore {
             tracing::info!("sign-in cancelled");
         }
         self.login = LoginState::Idle;
+        cx.notify();
+    }
+
+    pub(crate) fn shows_previews(&self) -> bool {
+        self.shows_previews
+    }
+
+    pub(crate) fn set_shows_previews(&mut self, shows: bool, cx: &mut Context<Self>) {
+        self.shows_previews = shows;
+        bridge::run_core(
+            cx,
+            self.core.preferences().set_shows_previews(shows),
+            |_, (), _| {},
+        );
         cx.notify();
     }
 

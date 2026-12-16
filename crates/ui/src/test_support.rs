@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{Entity, TestAppContext};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use paperplane_core::test_support::{
     FakeAuthProvider, FakeMailProvider, InMemoryAccounts, InMemoryMail, InMemorySecretStore,
     InMemorySettings, InMemorySyncState,
@@ -197,6 +197,14 @@ pub(crate) async fn wait_for_threads(
         |store, _| matches!(store.threads_state(), Loadable::Ready(t) if t.len() == threads),
     )
     .await;
+}
+
+/// Clicks the middle of the element with this debug selector.
+pub(crate) fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    cx.run_until_parked();
+    let target = cx.debug_bounds(selector).expect(selector);
+    cx.simulate_click(target.center(), Modifiers::none());
+    cx.run_until_parked();
 }
 
 /// Settings that fail every write, and optionally every read.

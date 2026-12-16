@@ -10,8 +10,9 @@ use crate::actions::ShowAccounts;
 use crate::dates;
 use crate::store::{AppStore, Loadable};
 use crate::theme::Theme;
-use crate::views::components::{Button, ButtonVariant, IconName, icon};
+use crate::views::components::{Button, ButtonVariant, Dropdown, IconName, icon};
 use crate::views::layout::{h_flex, page_layout, v_flex};
+use crate::views::list_options::list_options;
 use crate::views::navigation::label_look;
 use crate::views::sync_warning::SyncWarning;
 use crate::views::thread::{ThreadView, subject_label};
@@ -23,6 +24,7 @@ const LOAD_AHEAD: usize = 30;
 pub(crate) struct MailPage {
     store: Entity<AppStore>,
     warning: Entity<SyncWarning>,
+    options: Entity<Dropdown>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -33,6 +35,7 @@ impl MailPage {
         Self {
             store,
             warning: cx.new(|cx| SyncWarning::new(window, cx)),
+            options: cx.new(|cx| list_options(window, cx)),
             _subscriptions: vec![observe],
         }
     }
@@ -85,12 +88,13 @@ impl Render for MailPage {
                 Loadable::Loading => div().flex_1().into_any_element(),
             }
         };
-        page_layout(
-            name,
-            Some(self.warning.clone().into()),
-            v_flex().child(content),
-            &theme,
-        )
+        let trailing = h_flex()
+            .flex_none()
+            .gap_1()
+            .child(self.warning.clone())
+            .children((!signed_out).then(|| self.options.clone()))
+            .into_any_element();
+        page_layout(name, Some(trailing), v_flex().child(content), &theme)
     }
 }
 
@@ -116,14 +120,15 @@ fn thread_list(id: String, store: Entity<AppStore>, count: usize) -> AnyElement 
                 cx.defer(move |cx| store.update(cx, |store, cx| store.load_more(cx)));
             }
             let theme = *Theme::get(cx);
-            let Loadable::Ready(threads) = store.read(cx).threads_state() else {
+            let store = store.read(cx);
+            let Loadable::Ready(threads) = store.threads_state() else {
                 return vec![];
             };
             let now = ZonedDateTime::now();
             let visible = threads.get(range).unwrap_or_default();
             visible
                 .iter()
-                .map(|thread| thread_row(thread, &now, &theme))
+                .map(|thread| thread_row(thread, store.shows_previews(), &now, &theme))
                 .collect()
         },
     )
@@ -138,6 +143,7 @@ fn thread_list(id: String, store: Entity<AppStore>, count: usize) -> AnyElement 
 
 fn thread_row(
     thread: &ThreadSummary,
+    with_preview: bool,
     now: &ZonedDateTime,
     theme: &Theme,
 ) -> impl IntoElement + use<> {
@@ -149,6 +155,14 @@ fn thread_row(
     } else {
         (gpui::transparent_black(), FontWeight::NORMAL)
     };
+    let preview = with_preview.then(|| {
+        div()
+            .debug_selector(|| format!("preview-{}", id.get()))
+            .truncate()
+            .text_xs()
+            .text_color(theme.text_muted)
+            .child(thread.snippet.clone())
+    });
     let first_line = h_flex()
         .gap_4()
         .child(
@@ -171,7 +185,7 @@ fn thread_row(
         .id(selector.clone())
         .debug_selector(|| selector)
         .w_full()
-        .h(px(60.))
+        .h(px(if with_preview { 60. } else { 40. }))
         .px_3()
         .gap_3()
         .rounded(px(8.))
@@ -185,13 +199,7 @@ fn thread_row(
                 .min_w_0()
                 .gap_0p5()
                 .child(first_line)
-                .child(
-                    div()
-                        .truncate()
-                        .text_xs()
-                        .text_color(theme.text_muted)
-                        .child(thread.snippet.clone()),
-                ),
+                .children(preview),
         )
 }
 

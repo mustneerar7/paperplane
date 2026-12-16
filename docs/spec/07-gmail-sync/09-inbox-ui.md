@@ -29,6 +29,7 @@
 ### 3. Views
 - The sidebar shows the labels with their unread counts, system labels first.
 - `MailPage` lists the threads with their dates, and uses GPUI's `uniform_list` so thousands of rows scroll smoothly.
+- A three-dot menu in the app bar hides or shows the preview text under each subject, and the choice is saved.
 - `ThreadView` is the message window, and shows plain text only.
 
 ### 4. Paging

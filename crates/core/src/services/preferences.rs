@@ -35,6 +35,22 @@ impl<'a> PreferencesService<'a> {
             .runtime
             .spawn_blocking(move || settings.set(SettingKey::Appearance, appearance.as_str()))
     }
+
+    /// Whether mail lists show the start of each message; they do until the user hides it.
+    pub fn shows_previews(&self) -> CoreTask<bool> {
+        let settings = self.inner.settings.clone();
+        self.inner.runtime.spawn_blocking(move || {
+            let raw = settings.get(SettingKey::ShowsPreviews)?;
+            CoreResult::Ok(raw.as_deref() != Some("false"))
+        })
+    }
+
+    pub fn set_shows_previews(&self, shows: bool) -> CoreTask<()> {
+        let settings = self.inner.settings.clone();
+        self.inner
+            .runtime
+            .spawn_blocking(move || settings.set(SettingKey::ShowsPreviews, &shows.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -89,5 +105,15 @@ mod tests {
         let (core, settings) = core();
         settings.set(SettingKey::Appearance, "sepia").unwrap();
         assert_eq!(block_on(core.preferences().appearance()), Ok(None));
+    }
+
+    #[test]
+    fn previews_show_until_they_are_hidden() {
+        let (core, _) = core();
+        assert_eq!(block_on(core.preferences().shows_previews()), Ok(true));
+        for shows in [false, true] {
+            block_on(core.preferences().set_shows_previews(shows)).unwrap();
+            assert_eq!(block_on(core.preferences().shows_previews()), Ok(shows));
+        }
     }
 }

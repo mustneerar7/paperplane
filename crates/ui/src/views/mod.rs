@@ -5,6 +5,7 @@ mod components;
 mod compose;
 mod counter;
 mod layout;
+mod list_options;
 mod navigation;
 mod pages;
 mod root;

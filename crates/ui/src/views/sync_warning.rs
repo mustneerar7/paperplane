@@ -2,199 +2,123 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, Entity, FocusHandle, FontWeight, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, Render, Styled, Subscription, Window, deferred, div, px,
+    AnyElement, AppContext, Context, Entity, FontWeight, IntoElement, ParentElement, Render,
+    Styled, Subscription, Window, div, px,
 };
 use paperplane_core::Account;
 
 use crate::actions::{Refresh, ShowAccounts};
 use crate::store::{AppStore, SyncProblem};
 use crate::theme::Theme;
-use crate::views::components::{Button, ButtonSize, ButtonVariant, IconName};
+use crate::views::components::{Button, ButtonSize, ButtonVariant, Dropdown, IconName};
 use crate::views::layout::{h_flex, v_flex};
 
 pub(crate) struct SyncWarning {
     store: Entity<AppStore>,
-    open: bool,
-    focus_handle: FocusHandle,
-    /// What had focus when the menu opened, which gets it back.
-    focused_before: Option<FocusHandle>,
+    dropdown: Entity<Dropdown>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl SyncWarning {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = AppStore::global(cx);
-        let focus_handle = cx.focus_handle();
+        let dropdown = cx.new(|cx| {
+            let icon = IconName::Warning;
+            Dropdown::new("sync-warning", icon, px(300.), problems, window, cx)
+                .variant(ButtonVariant::Attention)
+        });
         let observe = cx.observe_in(&store, window, |this, store, window, cx| {
             // Or the menu would open by itself the next time something goes wrong.
             if store.read(cx).sync_problems().is_empty() {
-                this.close(window, cx);
+                this.dropdown.update(cx, |menu, cx| menu.close(window, cx));
             }
             cx.notify();
         });
-        let blur = cx.on_blur(&focus_handle, window, Self::close);
         Self {
             store,
-            open: false,
-            focus_handle,
-            focused_before: None,
-            _subscriptions: vec![observe, blur],
-        }
-    }
-
-    fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open = true;
-        self.focused_before = window.focused(cx);
-        self.focus_handle.focus(window, cx);
-        cx.notify();
-    }
-
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.open {
-            return;
-        }
-        self.open = false;
-        let before = self.focused_before.take();
-        if let Some(before) = before.filter(|_| self.focus_handle.is_focused(window)) {
-            before.focus(window, cx);
-        }
-        cx.notify();
-    }
-
-    fn menu(
-        &self,
-        problems: &[(Account, SyncProblem)],
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let several_accounts = self.store.read(cx).has_several_accounts();
-        let entries: Vec<_> = problems
-            .iter()
-            .enumerate()
-            .map(|(i, (account, problem))| {
-                v_flex()
-                    .gap_1()
-                    .p_4()
-                    .when(i > 0, |this| this.border_t_1().border_color(theme.divider))
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(problem.title()),
-                    )
-                    .when(several_accounts, |this| {
-                        this.child(div().truncate().text_xs().child(account.email.clone()))
-                    })
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.text_muted)
-                            .child(problem.message().to_owned()),
-                    )
-                    .child(
-                        h_flex()
-                            .pt_2()
-                            .child(self.remedy(account, problem, theme, cx)),
-                    )
-            })
-            .collect();
-        v_flex()
-            .absolute()
-            // Just below the app bar.
-            .top(px(44.))
-            .right_0()
-            .w(px(300.))
-            .track_focus(&self.focus_handle)
-            .debug_selector(|| "sync-warning-menu".to_owned())
-            // The menu lies over the mail list.
-            .occlude()
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close(window, cx)))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    this.close(window, cx);
-                }
-            }))
-            .rounded(px(10.))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.background)
-            .shadow_lg()
-            .children(entries)
-    }
-
-    fn remedy(
-        &self,
-        account: &Account,
-        problem: &SyncProblem,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let id = account.id.get();
-        match problem {
-            SyncProblem::SignedOut => Button::new(format!("fix-sign-in-{id}"))
-                .label("Go to Accounts")
-                .size(ButtonSize::Small)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.close(window, cx);
-                    window.dispatch_action(Box::new(ShowAccounts), cx);
-                }))
-                .into_any_element(),
-            SyncProblem::Failed { retrying: true, .. } => h_flex()
-                .h(px(24.))
-                .text_xs()
-                .text_color(theme.text_muted)
-                .child("Trying again…")
-                .into_any_element(),
-            SyncProblem::Failed { .. } => Button::new(format!("retry-sync-{id}"))
-                .label("Try again")
-                .size(ButtonSize::Small)
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx))
-                .into_any_element(),
+            dropdown,
+            _subscriptions: vec![observe],
         }
     }
 }
 
 impl Render for SyncWarning {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = *Theme::get(cx);
-        let problems = self.store.read(cx).sync_problems();
-        let warning = (!problems.is_empty()).then(|| {
-            let button = Button::new("sync-warning")
-                .icon(IconName::Warning)
-                .variant(ButtonVariant::Attention)
-                // A click while the menu is open lands outside it, which closes it.
-                .when(!self.open, |this| {
-                    this.on_click(cx.listener(|this, _, window, cx| this.open(window, cx)))
-                });
-            div()
-                .relative()
-                // Pressing the button must not drag the window.
-                .occlude()
-                .child(button)
-                .when(self.open, |this| {
-                    this.child(deferred(self.menu(&problems, &theme, cx)))
-                })
-        });
-        div().flex_none().children(warning)
+        let wrong = !self.store.read(cx).sync_problems().is_empty();
+        div()
+            .flex_none()
+            .children(wrong.then(|| self.dropdown.clone()))
+    }
+}
+
+fn problems(cx: &mut Context<Dropdown>) -> AnyElement {
+    let theme = *Theme::get(cx);
+    let store = AppStore::global(cx);
+    let store = store.read(cx);
+    let (problems, several_accounts) = (store.sync_problems(), store.has_several_accounts());
+    let entries = problems.iter().enumerate().map(|(i, (account, problem))| {
+        v_flex()
+            .gap_1()
+            .p_4()
+            .when(i > 0, |this| this.border_t_1().border_color(theme.divider))
+            .child(
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(problem.title()),
+            )
+            .when(several_accounts, |this| {
+                this.child(div().truncate().text_xs().child(account.email.clone()))
+            })
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child(problem.message().to_owned()),
+            )
+            .child(h_flex().pt_2().child(remedy(account, problem, &theme, cx)))
+    });
+    v_flex().children(entries).into_any_element()
+}
+
+fn remedy(
+    account: &Account,
+    problem: &SyncProblem,
+    theme: &Theme,
+    cx: &mut Context<Dropdown>,
+) -> AnyElement {
+    let id = account.id.get();
+    match problem {
+        SyncProblem::SignedOut => Button::new(format!("fix-sign-in-{id}"))
+            .label("Go to Accounts")
+            .size(ButtonSize::Small)
+            .on_click(cx.listener(|menu, _, window, cx| {
+                menu.close(window, cx);
+                window.dispatch_action(Box::new(ShowAccounts), cx);
+            }))
+            .into_any_element(),
+        SyncProblem::Failed { retrying: true, .. } => h_flex()
+            .h(px(24.))
+            .text_xs()
+            .text_color(theme.text_muted)
+            .child("Trying again…")
+            .into_any_element(),
+        SyncProblem::Failed { .. } => Button::new(format!("retry-sync-{id}"))
+            .label("Try again")
+            .size(ButtonSize::Small)
+            .on_click(|_, window, cx| window.dispatch_action(Box::new(Refresh), cx))
+            .into_any_element(),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use gpui::{TestAppContext, VisualTestContext};
     use paperplane_core::AccountStatus;
 
     use super::*;
-    use crate::test_support::{core_with_mail, inbox_message, start, wait_for_threads};
+    use crate::test_support::{click, core_with_mail, inbox_message, start, wait_for_threads};
     use crate::views::RootView;
-
-    fn click(cx: &mut VisualTestContext, selector: &'static str) {
-        cx.run_until_parked();
-        let target = cx.debug_bounds(selector).expect(selector);
-        cx.simulate_click(target.center(), Modifiers::none());
-        cx.run_until_parked();
-    }
 
     fn shows(cx: &mut VisualTestContext, selector: &'static str) -> bool {
         cx.run_until_parked();
