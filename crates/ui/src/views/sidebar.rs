@@ -100,8 +100,10 @@ pub(crate) fn sidebar(account_menu: Entity<Dropdown>, cx: &App) -> impl IntoElem
             h_flex()
                 .flex_none()
                 .pt_2()
-                .gap_1()
-                .child(div().flex_1().min_w_0().child(account_menu))
+                .justify_between()
+                // Lines the picture up with the labels' icons.
+                .pl(px(3.))
+                .child(account_menu)
                 .child(theme_toggle(&theme)),
         )
 }

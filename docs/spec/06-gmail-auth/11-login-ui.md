@@ -29,7 +29,7 @@
 
 ### 4. View
 - With no accounts, the window shows only a welcome page with "Sign in with Google".
-- The bottom of the sidebar shows the current account's picture and name.
+- The bottom of the sidebar shows the current account's picture.
 - Clicking it opens a menu with each account's picture, name, email and Sign out.
 - `WaitingForBrowser` shows "Continue in your browser…" and a Cancel button.
 - `Failed` shows the message and a Try again button.

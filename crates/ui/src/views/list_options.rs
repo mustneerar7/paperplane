@@ -57,7 +57,9 @@ mod tests {
     use futures::executor::block_on;
     use gpui::TestAppContext;
 
-    use crate::test_support::{click, core_with_mail, inbox_message, start, wait_for_threads};
+    use crate::test_support::{
+        click, core_with_mail, finish_animations, inbox_message, start, wait_for_threads,
+    };
     use crate::views::RootView;
 
     #[gpui::test]
@@ -74,6 +76,7 @@ mod tests {
         for shown in [false, true] {
             click(cx, "list-options");
             click(cx, "toggle-previews");
+            finish_animations(cx);
             assert!(cx.debug_bounds("list-options-menu").is_none());
             assert_eq!(cx.debug_bounds("preview-1").is_some(), shown);
             let height = cx.debug_bounds("thread-1").unwrap().size.height;

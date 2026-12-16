@@ -196,6 +196,13 @@ pub(crate) fn click(cx: &mut VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
 }
 
+pub(crate) fn finish_animations(cx: &mut VisualTestContext) {
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+}
+
 /// Settings that fail every write, and optionally every read.
 pub(crate) struct FailingSettings {
     inner: InMemorySettings,

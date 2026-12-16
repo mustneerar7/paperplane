@@ -28,24 +28,18 @@ fn current_account(cx: &mut Context<Dropdown>) -> AnyElement {
     let theme = *Theme::get(cx);
     let store = AppStore::global(cx);
     let store = store.read(cx);
-    let row = h_flex().h(px(32.));
-    let (picture, name) = match (store.accounts_state(), store.selected_account()) {
-        // Not yet known: "Sign in" would flash and go away.
-        (Loadable::Loading, _) => return row.into_any_element(),
-        (_, Some(account)) => (avatar(account, px(20.)), account_lines(account).0),
-        (_, None) => (
-            icon(IconName::UserCircle, px(20.), theme.text).into_any_element(),
-            "Sign in".to_owned(),
-        ),
+    let button = h_flex().size(px(32.)).justify_center();
+    let picture = match (store.accounts_state(), store.selected_account()) {
+        // Not yet known: the icon would flash and go away.
+        (Loadable::Loading, _) => return button.into_any_element(),
+        (_, Some(account)) => avatar(account, px(24.)),
+        (_, None) => icon(IconName::UserCircle, px(24.), theme.text).into_any_element(),
     };
-    row.gap_2()
-        .px_2p5()
+    button
         .rounded(px(6.))
-        .text_sm()
         .debug_selector(|| "accounts".to_owned())
         .hover(move |style| style.bg(theme.surface))
         .child(picture)
-        .child(div().flex_1().min_w_0().truncate().child(name))
         .into_any_element()
 }
 
