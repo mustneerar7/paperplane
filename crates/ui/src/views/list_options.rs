@@ -7,13 +7,18 @@ use gpui::{
 
 use crate::store::AppStore;
 use crate::theme::Theme;
-use crate::views::components::{Dropdown, IconName, icon};
+use crate::views::components::{Button, ButtonVariant, Dropdown, IconName, icon};
 use crate::views::layout::h_flex;
 
 pub(crate) fn list_options(window: &mut Window, cx: &mut Context<Dropdown>) -> Dropdown {
     Dropdown::new(
         "list-options",
-        IconName::DotsThree,
+        |_| {
+            Button::new("list-options")
+                .icon(IconName::DotsThree)
+                .variant(ButtonVariant::Ghost)
+                .into_any_element()
+        },
         px(200.),
         options,
         window,

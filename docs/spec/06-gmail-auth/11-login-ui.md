@@ -28,12 +28,12 @@
 - On `AccountStatusChanged`, update that one account in place.
 
 ### 4. View
-- Add `AccountsView`, which observes the store like `CounterView` does.
-- `Idle` with no accounts shows the sign-in button.
+- With no accounts, the window shows only a welcome page with "Sign in with Google".
+- The bottom of the sidebar shows the current account's picture and name.
+- Clicking it opens a menu with each account's picture, name, email and Sign out.
 - `WaitingForBrowser` shows "Continue in your browser…" and a Cancel button.
 - `Failed` shows the message and a Try again button.
-- Each account shows its email, a status dot and Sign out.
-- `NeedsReauth` shows a "Sign in again" button.
+- `NeedsReauth` shows a "Sign in again" button, in the menu and in the app bar's warning.
 
 ### 5. No config
 - If core reports `ProviderNotConfigured`, show where to put `google-client.toml`.

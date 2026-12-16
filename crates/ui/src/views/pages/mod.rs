@@ -1,5 +1,5 @@
-mod accounts;
 mod mail;
+mod welcome;
 
-pub(crate) use accounts::AccountsPage;
 pub(crate) use mail::MailPage;
+pub(crate) use welcome::welcome_page;

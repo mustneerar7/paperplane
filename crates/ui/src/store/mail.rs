@@ -57,7 +57,7 @@ impl SyncProblem {
 
     pub(crate) fn message(&self) -> &str {
         match self {
-            Self::SignedOut => "Google signed this account out. Sign in again under Accounts.",
+            Self::SignedOut => "Google signed this account out. Sign in again to get new mail.",
             Self::Failed { message, .. } => message,
         }
     }

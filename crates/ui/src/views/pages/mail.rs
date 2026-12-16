@@ -6,11 +6,10 @@ use gpui::{
 use jiff::ZonedDateTime;
 use paperplane_core::ThreadSummary;
 
-use crate::actions::ShowAccounts;
 use crate::dates;
 use crate::store::{AppStore, Loadable};
 use crate::theme::Theme;
-use crate::views::components::{Button, ButtonVariant, Dropdown, IconName, icon};
+use crate::views::components::{Dropdown, IconName, icon};
 use crate::views::layout::{h_flex, page_layout, v_flex};
 use crate::views::list_options::list_options;
 use crate::views::navigation::label_look;
@@ -48,51 +47,37 @@ impl Render for MailPage {
         let look = store.selected_label().map(label_look);
         let (name, icon) = look.map_or(("Inbox".into(), IconName::Tray), |l| (l.name, l.icon));
 
-        let signed_out = matches!(store.accounts_state(), Loadable::Ready(a) if a.is_empty());
-        let content = if signed_out {
-            placeholder(icon, "Sign in to see your mail here", &theme)
-                .child(
-                    Button::new("go-to-accounts")
-                        .label("Go to Accounts")
-                        .variant(ButtonVariant::Primary)
-                        .on_click(|_, window, cx| {
-                            window.dispatch_action(Box::new(ShowAccounts), cx);
-                        }),
+        let content = match store.threads_state() {
+            Loadable::Ready(threads) if !threads.is_empty() => {
+                // An id for each label gives each its own scroll position.
+                let label = store.selected_label().map_or(0, |l| l.id.get());
+                thread_list(
+                    format!("threads-{label}"),
+                    self.store.clone(),
+                    threads.len(),
                 )
-                .into_any_element()
-        } else {
-            match store.threads_state() {
-                Loadable::Ready(threads) if !threads.is_empty() => {
-                    // An id for each label gives each its own scroll position.
-                    let label = store.selected_label().map_or(0, |l| l.id.get());
-                    thread_list(
-                        format!("threads-{label}"),
-                        self.store.clone(),
-                        threads.len(),
-                    )
-                }
-                Loadable::Ready(_) => {
-                    let text = if let Some(problem) = store.sync_problem() {
-                        problem.message().to_owned()
-                    } else if store.is_syncing() {
-                        "Getting your mail…".into()
-                    } else {
-                        format!("Nothing in {name}")
-                    };
-                    placeholder(icon, text, &theme).into_any_element()
-                }
-                Loadable::Failed(message) => {
-                    placeholder(icon, message.clone(), &theme).into_any_element()
-                }
-                // Loading takes a moment, so a message would only flash.
-                Loadable::Loading => div().flex_1().into_any_element(),
             }
+            Loadable::Ready(_) => {
+                let text = if let Some(problem) = store.sync_problem() {
+                    problem.message().to_owned()
+                } else if store.is_syncing() {
+                    "Getting your mail…".into()
+                } else {
+                    format!("Nothing in {name}")
+                };
+                placeholder(icon, text, &theme).into_any_element()
+            }
+            Loadable::Failed(message) => {
+                placeholder(icon, message.clone(), &theme).into_any_element()
+            }
+            // Loading takes a moment, so a message would only flash.
+            Loadable::Loading => div().flex_1().into_any_element(),
         };
         let trailing = h_flex()
             .flex_none()
             .gap_1()
             .child(self.warning.clone())
-            .children((!signed_out).then(|| self.options.clone()))
+            .child(self.options.clone())
             .into_any_element();
         page_layout(name, Some(trailing), v_flex().child(content), &theme)
     }

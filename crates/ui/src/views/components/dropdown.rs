@@ -1,22 +1,22 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Pixels, Render, SharedString, Styled, Subscription, Window, deferred, div, px,
+    Pixels, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
+    deferred, div, px,
 };
 
 use crate::theme::Theme;
-use crate::views::components::{Button, ButtonVariant, IconName};
 use crate::views::layout::v_flex;
 
-type Content = Box<dyn Fn(&mut Context<Dropdown>) -> AnyElement>;
+type Part = Box<dyn Fn(&mut Context<Dropdown>) -> AnyElement>;
 
-/// An icon button for the app bar, with a menu that drops from it.
+/// Something to click, with a menu that opens next to it: below, unless told otherwise.
 pub(crate) struct Dropdown {
     id: SharedString,
-    icon: IconName,
-    variant: ButtonVariant,
+    trigger: Part,
     width: Pixels,
-    content: Content,
+    content: Part,
+    above: bool,
     open: bool,
     focus_handle: FocusHandle,
     /// What had focus when the menu opened, which gets it back.
@@ -27,7 +27,7 @@ pub(crate) struct Dropdown {
 impl Dropdown {
     pub(crate) fn new(
         id: impl Into<SharedString>,
-        icon: IconName,
+        trigger: impl Fn(&mut Context<Self>) -> AnyElement + 'static,
         width: Pixels,
         content: impl Fn(&mut Context<Self>) -> AnyElement + 'static,
         window: &mut Window,
@@ -37,10 +37,10 @@ impl Dropdown {
         let blur = cx.on_blur(&focus_handle, window, Self::close);
         Self {
             id: id.into(),
-            icon,
-            variant: ButtonVariant::Ghost,
+            trigger: Box::new(trigger),
             width,
             content: Box::new(content),
+            above: false,
             open: false,
             focus_handle,
             focused_before: None,
@@ -48,8 +48,9 @@ impl Dropdown {
         }
     }
 
-    pub(crate) fn variant(mut self, variant: ButtonVariant) -> Self {
-        self.variant = variant;
+    /// For the bottom left of the window: the menu opens upwards, towards the right.
+    pub(crate) fn above(mut self) -> Self {
+        self.above = true;
         self
     }
 
@@ -76,9 +77,14 @@ impl Dropdown {
         let selector = format!("{}-menu", self.id);
         v_flex()
             .absolute()
-            // Just below the app bar.
-            .top(px(44.))
-            .right_0()
+            .map(|this| {
+                if self.above {
+                    this.bottom(px(40.)).left_0()
+                } else {
+                    // Just below the app bar.
+                    this.top(px(44.)).right_0()
+                }
+            })
             .w(self.width)
             .track_focus(&self.focus_handle)
             .debug_selector(|| selector)
@@ -102,9 +108,9 @@ impl Dropdown {
 impl Render for Dropdown {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *Theme::get(cx);
-        let button = Button::new(self.id.clone())
-            .icon(self.icon)
-            .variant(self.variant)
+        let trigger = div()
+            .id(self.id.clone())
+            .child((self.trigger)(cx))
             // A click while the menu is open lands outside it, which closes it.
             .when(!self.open, |this| {
                 this.on_click(cx.listener(|this, _, window, cx| this.open(window, cx)))
@@ -112,9 +118,9 @@ impl Render for Dropdown {
         div()
             .relative()
             .flex_none()
-            // Pressing the button must not drag the window.
+            // Pressing it in the app bar must not drag the window.
             .occlude()
-            .child(button)
+            .child(trigger)
             .when(self.open, |this| {
                 this.child(deferred(self.menu(&theme, cx)))
             })

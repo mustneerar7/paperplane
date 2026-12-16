@@ -7,11 +7,12 @@ use gpui::{
 };
 use paperplane_core::Account;
 
-use crate::actions::{Refresh, ShowAccounts};
+use crate::actions::Refresh;
 use crate::store::{AppStore, SyncProblem};
 use crate::theme::Theme;
 use crate::views::components::{Button, ButtonSize, ButtonVariant, Dropdown, IconName};
 use crate::views::layout::{h_flex, v_flex};
+use crate::views::sign_in::sign_in;
 
 pub(crate) struct SyncWarning {
     store: Entity<AppStore>,
@@ -23,9 +24,13 @@ impl SyncWarning {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = AppStore::global(cx);
         let dropdown = cx.new(|cx| {
-            let icon = IconName::Warning;
-            Dropdown::new("sync-warning", icon, px(300.), problems, window, cx)
-                .variant(ButtonVariant::Attention)
+            let button = |_: &mut Context<Dropdown>| {
+                Button::new("sync-warning")
+                    .icon(IconName::Warning)
+                    .variant(ButtonVariant::Attention)
+                    .into_any_element()
+            };
+            Dropdown::new("sync-warning", button, px(300.), problems, window, cx)
         });
         let observe = cx.observe_in(&store, window, |this, store, window, cx| {
             // Or the menu would open by itself the next time something goes wrong.
@@ -89,13 +94,8 @@ fn remedy(
 ) -> AnyElement {
     let id = account.id.get();
     match problem {
-        SyncProblem::SignedOut => Button::new(format!("fix-sign-in-{id}"))
-            .label("Go to Accounts")
-            .size(ButtonSize::Small)
-            .on_click(cx.listener(|menu, _, window, cx| {
-                menu.close(window, cx);
-                window.dispatch_action(Box::new(ShowAccounts), cx);
-            }))
+        SyncProblem::SignedOut => sign_in(&format!("fix-sign-in-{id}"), Some(&account.email), cx)
+            .items_start()
             .into_any_element(),
         SyncProblem::Failed { retrying: true, .. } => h_flex()
             .h(px(24.))
@@ -117,6 +117,7 @@ mod tests {
     use paperplane_core::AccountStatus;
 
     use super::*;
+    use crate::store::LoginState;
     use crate::test_support::{click, core_with_mail, inbox_message, start, wait_for_threads};
     use crate::views::RootView;
 
@@ -151,7 +152,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn the_menu_closes_and_leads_to_accounts(cx: &mut TestAppContext) {
+    async fn the_menu_closes_and_offers_to_sign_in_again(cx: &mut TestAppContext) {
         let (core, _provider) = core_with_mail(&["ada@example.com"], vec![]);
         let store = start(cx, core);
         let (_root, cx) = cx.add_window_view(RootView::new);
@@ -176,10 +177,8 @@ mod tests {
 
         click(cx, "sync-warning");
         click(cx, "fix-sign-in-1");
-        assert!(shows(cx, "increment"), "the accounts page is showing");
-        // Focus went with the page, so shortcuts still work.
-        cx.simulate_keystrokes("cmd-1");
-        assert!(shows(cx, "sync-warning"));
-        assert!(!shows(cx, "sync-warning-menu"));
+        store.read_with(cx, |store, _| {
+            assert_ne!(store.login_state(), &LoginState::Idle, "a sign-in started");
+        });
     }
 }

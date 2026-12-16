@@ -55,7 +55,6 @@ pub(crate) enum StoreEvent {
 
 pub(crate) struct AppStore {
     core: Core,
-    counter: Loadable<i64>,
     accounts: Loadable<Vec<Account>>,
     mail: MailState,
     shows_previews: bool,
@@ -116,7 +115,6 @@ impl AppStore {
         let shows_previews = saved_shows_previews(&core);
         let mut store = Self {
             core,
-            counter: Loadable::Loading,
             accounts: Loadable::Loading,
             mail: MailState::new(None),
             shows_previews,
@@ -132,15 +130,6 @@ impl AppStore {
 
     /// Fetches every piece of state the store holds; used at start and after a lag.
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
-        bridge::run_core_with(
-            cx,
-            self.core.counter().get(),
-            |store, result, cx| match result {
-                Ok(value) => store.apply_counter(value, cx),
-                Err(e) => store.apply_counter_failed(e.user_message().to_owned(), cx),
-            },
-        )
-        .detach();
         self.reload_accounts(cx);
         self.reload_mail(cx);
         cx.emit(StoreEvent::MailChanged);
@@ -156,10 +145,6 @@ impl AppStore {
             },
         )
         .detach();
-    }
-
-    pub(crate) fn counter_state(&self) -> &Loadable<i64> {
-        &self.counter
     }
 
     pub(crate) fn accounts_state(&self) -> &Loadable<Vec<Account>> {
@@ -194,23 +179,7 @@ impl AppStore {
         self.core.accounts().is_configured(ProviderKind::Gmail)
     }
 
-    #[cfg(test)]
-    pub(crate) fn counter(&self) -> Option<i64> {
-        match self.counter {
-            Loadable::Ready(value) => Some(value),
-            Loadable::Loading | Loadable::Failed(_) => None,
-        }
-    }
-
     // Commands send the request and leave state alone until core answers.
-
-    pub(crate) fn increment(&mut self, cx: &mut Context<Self>) {
-        bridge::run_core(cx, self.core.counter().increment(), Self::apply_counter);
-    }
-
-    pub(crate) fn decrement(&mut self, cx: &mut Context<Self>) {
-        bridge::run_core(cx, self.core.counter().decrement(), Self::apply_counter);
-    }
 
     /// Checks every account that is signed in for new mail.
     pub(crate) fn refresh(&self) {
@@ -302,7 +271,6 @@ impl AppStore {
 
     pub(crate) fn apply_core_event(&mut self, event: CoreEvent, cx: &mut Context<Self>) {
         match event {
-            CoreEvent::CounterChanged(value) => self.apply_counter(value, cx),
             CoreEvent::AccountsChanged => self.reload_accounts(cx),
             CoreEvent::AccountStatusChanged(id, status) => {
                 self.apply_account_status(id, status, cx);
@@ -314,7 +282,7 @@ impl AppStore {
                 cx.emit(StoreEvent::MailChanged);
             }
             CoreEvent::SyncStarted(id) => self.apply_sync(id, cx, |status| status.running = true),
-            CoreEvent::SyncProgress { .. } => {}
+            CoreEvent::SyncProgress { .. } | CoreEvent::CounterChanged(_) => {}
             CoreEvent::SyncFinished(id) => {
                 self.apply_sync(id, cx, |status| *status = SyncStatus::default());
             }
@@ -379,17 +347,6 @@ impl AppStore {
         cx.notify();
     }
 
-    pub(crate) fn apply_counter(&mut self, value: i64, cx: &mut Context<Self>) {
-        self.counter = Loadable::Ready(value);
-        cx.notify();
-    }
-
-    pub(crate) fn apply_counter_failed(&mut self, message: String, cx: &mut Context<Self>) {
-        self.counter = Loadable::Failed(message.clone());
-        cx.notify();
-        self.apply_error(message, cx);
-    }
-
     pub(crate) fn apply_error(&mut self, message: String, cx: &mut Context<Self>) {
         tracing::warn!(%message, "core call failed");
         cx.emit(StoreEvent::Error(message));
@@ -410,7 +367,7 @@ mod tests {
     use super::*;
     use crate::test_support::{
         FailingSettings, access_grant, core_with, core_with_provider, login_outcome, memory_core,
-        start, wait_for_counter, wait_for_url,
+        start, wait_for_url,
     };
 
     fn account_count(store: &AppStore) -> Option<usize> {
@@ -453,57 +410,31 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn loads_the_counter_on_start(cx: &mut TestAppContext) {
-        let store = start(cx, memory_core());
-        store.read_with(cx, |store, _| {
-            assert_eq!(store.counter_state(), &Loadable::Loading);
-        });
-        wait_for_counter(cx, &store, 0).await;
-    }
-
-    #[gpui::test]
-    async fn increment_applies_only_once_core_answers(cx: &mut TestAppContext) {
-        let store = start(cx, memory_core());
-        wait_for_counter(cx, &store, 0).await;
-
-        store.update(cx, |store, cx| store.increment(cx));
-        store.read_with(cx, |store, _| assert_eq!(store.counter(), Some(0)));
-        wait_for_counter(cx, &store, 1).await;
-    }
-
-    #[gpui::test]
     async fn changes_made_outside_the_ui_reach_the_store(cx: &mut TestAppContext) {
-        let core = memory_core();
+        let (core, provider) = core_with_provider();
         let store = start(cx, core.clone());
-        wait_for_counter(cx, &store, 0).await;
+        let account = sign_in(cx, &store, &provider, "ada@example.com").await;
 
-        // Straight to core, as sync will do: only the event pump can tell the store.
-        assert_eq!(core.counter().increment().await.unwrap(), 1);
-        wait_for_counter(cx, &store, 1).await;
+        // Straight to core: only the event pump can tell the store.
+        core.accounts().sign_out(account.id).await.unwrap();
+        wait_for_accounts(cx, &store, 0).await;
     }
 
     #[gpui::test]
-    async fn a_failed_write_reports_an_error_and_keeps_the_value(cx: &mut TestAppContext) {
+    async fn a_failed_write_reports_an_error(cx: &mut TestAppContext) {
         let store = start(cx, core_with(FailingSettings::writes()));
-        wait_for_counter(cx, &store, 0).await;
-
         let mut events = cx.events::<StoreEvent, _>(&store);
-        store.update(cx, |store, cx| store.increment(cx));
+        store.update(cx, |store, cx| store.set_shows_previews(false, cx));
         let Some(StoreEvent::Error(message)) = events.next().await else {
             panic!("the store was dropped before reporting the error");
         };
-
         assert_eq!(message, CoreError::Storage(String::new()).user_message());
-        store.read_with(cx, |store, _| assert_eq!(store.counter(), Some(0)));
     }
 
     #[gpui::test]
-    async fn a_failed_first_load_is_shown_as_failed(cx: &mut TestAppContext) {
+    async fn settings_that_cannot_be_read_fall_back_to_the_defaults(cx: &mut TestAppContext) {
         let store = start(cx, core_with(FailingSettings::reads_and_writes()));
-        cx.condition(&store, |store, _| {
-            matches!(store.counter_state(), Loadable::Failed(_))
-        })
-        .await;
+        store.read_with(cx, |store, _| assert!(store.shows_previews()));
     }
 
     #[gpui::test]

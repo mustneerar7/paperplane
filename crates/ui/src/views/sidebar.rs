@@ -1,16 +1,17 @@
 use gpui::{
-    Context, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, div, px,
 };
 use paperplane_core::Account;
 
-use crate::actions::{Compose, ShowAccounts, ToggleTheme};
+use crate::actions::{Compose, ToggleTheme};
 use crate::store::{AppStore, Loadable};
 use crate::theme::Theme;
-use crate::views::RootView;
-use crate::views::components::{Button, ButtonSize, ButtonVariant, IconName, avatar, nav_item};
+use crate::views::components::{
+    Button, ButtonSize, ButtonVariant, Dropdown, IconName, avatar, nav_item,
+};
 use crate::views::layout::{h_flex, v_flex};
-use crate::views::navigation::{Page, label_look};
+use crate::views::navigation::label_look;
 use crate::window::{TITLE_BAR_HEIGHT, moves_window};
 
 fn theme_toggle(theme: &Theme) -> Button {
@@ -35,12 +36,11 @@ fn compose_button() -> Button {
         .on_click(|_, window, cx| window.dispatch_action(Box::new(Compose), cx))
 }
 
-pub(crate) fn sidebar(current: Page, cx: &mut Context<RootView>) -> impl IntoElement + use<> {
+pub(crate) fn sidebar(account_menu: Entity<Dropdown>, cx: &App) -> impl IntoElement + use<> {
     let theme = *Theme::get(cx);
     let store = AppStore::global(cx);
     let store = store.read(cx);
-    let on_mail = current == Page::Mail;
-    let selected = store.selected_label().filter(|_| on_mail).map(|l| l.id);
+    let selected = store.selected_label().map(|l| l.id);
 
     let labels: Vec<_> = store
         .labels()
@@ -55,10 +55,9 @@ pub(crate) fn sidebar(current: Page, cx: &mut Context<RootView>) -> impl IntoEle
                 Some(id) == selected,
                 &theme,
             )
-            .on_click(cx.listener(move |root, _, window, cx| {
+            .on_click(move |_, _, cx| {
                 AppStore::global(cx).update(cx, |store, cx| store.select_label(id, cx));
-                root.show(Page::Mail, window, cx);
-            }))
+            })
         })
         .collect();
 
@@ -70,26 +69,12 @@ pub(crate) fn sidebar(current: Page, cx: &mut Context<RootView>) -> impl IntoEle
     let switcher = (!accounts.is_empty()).then(|| {
         let rows = accounts.iter().map(|account| {
             let id = account.id;
-            account_row(account, Some(id) == current_account, &theme).on_click(cx.listener(
-                move |root, _, window, cx| {
-                    AppStore::global(cx).update(cx, |store, cx| store.select_account(id, cx));
-                    root.show(Page::Mail, window, cx);
-                },
-            ))
+            account_row(account, Some(id) == current_account, &theme).on_click(move |_, _, cx| {
+                AppStore::global(cx).update(cx, |store, cx| store.select_account(id, cx));
+            })
         });
         v_flex().flex_none().gap_0p5().pb_4().children(rows)
     });
-
-    let accounts_item = nav_item(
-        "nav-accounts",
-        IconName::UserCircle,
-        "Accounts",
-        0,
-        current == Page::Accounts,
-        &theme,
-    )
-    .flex_1()
-    .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowAccounts), cx));
 
     v_flex()
         .w(px(220.))
@@ -116,7 +101,7 @@ pub(crate) fn sidebar(current: Page, cx: &mut Context<RootView>) -> impl IntoEle
                 .flex_none()
                 .pt_2()
                 .gap_1()
-                .child(accounts_item)
+                .child(div().flex_1().min_w_0().child(account_menu))
                 .child(theme_toggle(&theme)),
         )
 }

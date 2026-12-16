@@ -3,12 +3,6 @@ use paperplane_core::{Label, SystemLabel};
 
 use crate::views::components::IconName;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Page {
-    Mail,
-    Accounts,
-}
-
 /// How a label appears in the sidebar. Lower ranks come first.
 pub(crate) struct LabelLook {
     pub(crate) name: SharedString,

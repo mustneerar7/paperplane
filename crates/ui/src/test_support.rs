@@ -176,17 +176,6 @@ pub(crate) fn start(cx: &mut TestAppContext, core: Core) -> Entity<AppStore> {
     })
 }
 
-/// Waits until the store holds `value`. `run_until_parked` alone is not enough: it does not
-/// wait for answers that are still on core's threads.
-pub(crate) async fn wait_for_counter(
-    cx: &mut TestAppContext,
-    store: &Entity<AppStore>,
-    value: i64,
-) {
-    cx.condition(store, |store, _| store.counter() == Some(value))
-        .await;
-}
-
 pub(crate) async fn wait_for_threads(
     cx: &mut TestAppContext,
     store: &Entity<AppStore>,
