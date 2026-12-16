@@ -99,8 +99,10 @@ impl MailProvider for GmailApi {
     ) -> ProviderFuture<()> {
         let mailbox = self.mailbox(account, tokens);
         Box::pin(async move {
-            if action == ThreadAction::Trash {
-                return mailbox.trash_thread(&thread).await;
+            match action {
+                ThreadAction::Trash => return mailbox.trash_thread(&thread).await,
+                ThreadAction::Restore => return mailbox.restore_thread(&thread).await,
+                _ => {}
             }
             if let Some(label) = action.removes() {
                 mailbox.unlabel_thread(&thread, label.remote_id()).await?;
@@ -437,6 +439,11 @@ mod tests {
                 r#"{"removeLabelIds":["INBOX"]}"#,
             ),
             (ThreadAction::Trash, "threads/t1/trash", "{}"),
+            (
+                ThreadAction::Restore,
+                "threads/t1/modify",
+                r#"{"addLabelIds":["INBOX"],"removeLabelIds":["TRASH"]}"#,
+            ),
             (
                 ThreadAction::Star,
                 "messages/m2/modify",

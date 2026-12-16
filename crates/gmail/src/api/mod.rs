@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures::future::try_join_all;
-use paperplane_core::{AccessTokens, AccountId, AuthError, CoreError, CoreResult};
+use paperplane_core::{AccessTokens, AccountId, AuthError, CoreError, CoreResult, SystemLabel};
 use reqwest::{RequestBuilder, StatusCode, Url};
 use serde::Serialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -194,6 +194,16 @@ impl Mailbox {
     pub async fn trash_thread(&self, id: &str) -> CoreResult<()> {
         let body = LabelEdit::default();
         self.post(&["threads", id, "trash"], &body, "thread").await
+    }
+
+    // Gmail's own `untrash` does not promise to bring the thread back to the inbox, and in a
+    // second request that could fail with the thread in neither.
+    pub async fn restore_thread(&self, id: &str) -> CoreResult<()> {
+        let body = LabelEdit {
+            add_label_ids: vec![SystemLabel::Inbox.remote_id()],
+            remove_label_ids: vec![SystemLabel::Trash.remote_id()],
+        };
+        self.post(&["threads", id, "modify"], &body, "thread").await
     }
 
     pub async fn unlabel_thread(&self, id: &str, label: &str) -> CoreResult<()> {

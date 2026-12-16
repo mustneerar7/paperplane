@@ -62,6 +62,7 @@ pub(crate) fn core_with_mail(
         ("SENT", "SENT", LabelKind::System, 0),
         ("IMPORTANT", "IMPORTANT", LabelKind::System, 0),
         ("DRAFT", "DRAFT", LabelKind::System, 0),
+        ("TRASH", "TRASH", LabelKind::System, 0),
         ("CATEGORY_SOCIAL", "CATEGORY_SOCIAL", LabelKind::System, 0),
         ("Label_7", "Receipts", LabelKind::User, 2),
     ]

@@ -7,6 +7,7 @@ mod layout;
 mod list_options;
 mod navigation;
 mod pages;
+mod pull_to_refresh;
 mod root;
 mod sidebar;
 mod sign_in;

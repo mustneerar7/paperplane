@@ -21,6 +21,7 @@ pub(crate) struct Theme {
     pub(crate) accent: Hsla,
     pub(crate) on_accent: Hsla,
     pub(crate) attention: Hsla,
+    pub(crate) star: Hsla,
     pub(crate) danger: Hsla,
 }
 
@@ -41,6 +42,7 @@ impl Theme {
             accent: rgb(0xffffff).into(),
             on_accent: rgb(0x000000).into(),
             attention: rgb(0xe3a23b).into(),
+            star: rgb(0xfacc15).into(),
             danger: rgb(0xf97066).into(),
         }
     }
@@ -59,6 +61,7 @@ impl Theme {
             accent: rgb(0x000000).into(),
             on_accent: rgb(0xffffff).into(),
             attention: rgb(0xb7701c).into(),
+            star: rgb(0xeab308).into(),
             danger: rgb(0xd92d20).into(),
         }
     }

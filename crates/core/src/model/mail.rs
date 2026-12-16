@@ -116,6 +116,8 @@ impl SystemLabel {
 pub enum ThreadAction {
     Archive,
     Trash,
+    /// Out of the trash and into the inbox, wherever the thread was before.
+    Restore,
     Star,
     Unstar,
     MarkRead,
@@ -123,10 +125,11 @@ pub enum ThreadAction {
 }
 
 impl ThreadAction {
-    /// The label the newest message gets. For `Trash`, every message gets it.
+    /// The label the newest message gets. For `Trash` and `Restore`, every message gets it.
     pub fn adds(self) -> Option<SystemLabel> {
         match self {
             Self::Trash => Some(SystemLabel::Trash),
+            Self::Restore => Some(SystemLabel::Inbox),
             Self::Star => Some(SystemLabel::Starred),
             Self::MarkUnread => Some(SystemLabel::Unread),
             Self::Archive | Self::Unstar | Self::MarkRead => None,
@@ -137,6 +140,7 @@ impl ThreadAction {
     pub fn removes(self) -> Option<SystemLabel> {
         match self {
             Self::Archive | Self::Trash => Some(SystemLabel::Inbox),
+            Self::Restore => Some(SystemLabel::Trash),
             Self::Unstar => Some(SystemLabel::Starred),
             Self::MarkRead => Some(SystemLabel::Unread),
             Self::Star | Self::MarkUnread => None,
@@ -148,7 +152,7 @@ impl ThreadAction {
             labels.retain(|id| id != label.remote_id());
         }
         if let Some(label) = self.adds()
-            && (is_newest || self == Self::Trash)
+            && (is_newest || matches!(self, Self::Trash | Self::Restore))
             && !labels.iter().any(|id| id == label.remote_id())
         {
             labels.push(label.remote_id().to_owned());
@@ -319,6 +323,7 @@ mod tests {
         assert_eq!(relabel(ThreadAction::Unstar, &starred, false), ["INBOX"]);
         assert_eq!(relabel(ThreadAction::Archive, &starred, false), ["STARRED"]);
         assert_eq!(relabel(ThreadAction::Trash, &["INBOX"], false), ["TRASH"]);
+        assert_eq!(relabel(ThreadAction::Restore, &["TRASH"], false), ["INBOX"]);
     }
 
     #[test]

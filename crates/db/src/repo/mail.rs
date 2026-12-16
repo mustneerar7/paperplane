@@ -893,6 +893,9 @@ mod tests {
         mail.change_thread(id, ThreadAction::Trash).unwrap();
         assert!(listed("IMPORTANT").is_empty());
         assert_eq!(listed("TRASH"), ["subject3", "subject1"]);
+        mail.change_thread(id, ThreadAction::Restore).unwrap();
+        assert_eq!(listed("TRASH"), ["subject3"]);
+        assert_eq!(listed("INBOX"), ["subject1"]);
 
         assert_eq!(
             mail.change_thread(ThreadId::new(9), ThreadAction::Star),

@@ -29,8 +29,11 @@
 ### 3. Views
 - The sidebar shows the labels with their unread counts, system labels first.
 - `MailPage` lists the threads with their dates, and uses GPUI's `uniform_list` so thousands of rows scroll smoothly.
+- A dot at the start of a thread is yellow if it is starred, and otherwise marks it unread. Unread subjects are bold as well.
 - A three-dot menu in the app bar hides or shows the preview text under each subject, and the choice is saved. The text slides in and out, and the same rows stay in view.
 - Pointing at a thread slides in its actions from the right: delete, reply, archive (in the inbox), star, and read or unread. They stay away while the list scrolls.
+- In the trash, restore takes the place of delete, and always brings the thread back to the inbox.
+- Pulling the list down from its top with two fingers and letting go checks for new mail, as Cmd+R does. An arrow above the list spins until the check ends. A swipe that began further down only scrolls.
 - An action shows at once, and is taken back if Gmail refuses it. Storage changes only after Gmail did.
 - If the account was signed in for reading only, the app bar's warning offers to sign in again.
 - Reply opens the compose window, which is still empty.

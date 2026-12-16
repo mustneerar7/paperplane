@@ -239,7 +239,7 @@ impl AppStore {
                 ThreadAction::Unstar => thread.starred = false,
                 ThreadAction::MarkRead => thread.unread = false,
                 ThreadAction::MarkUnread => thread.unread = true,
-                ThreadAction::Archive => {}
+                ThreadAction::Archive | ThreadAction::Restore => {}
                 ThreadAction::Trash => return false,
             }
             !label.is_some_and(|label| action.leaves(label))
@@ -427,8 +427,11 @@ mod tests {
         let receipts = store.read_with(cx, |store, _| {
             assert_eq!(subjects(store), ["Hello"]);
             let names: Vec<_> = store.labels().iter().map(|l| l.name.as_str()).collect();
-            assert_eq!(names, ["INBOX", "IMPORTANT", "SENT", "DRAFT", "Receipts"]);
-            store.labels()[4].id
+            assert_eq!(
+                names,
+                ["INBOX", "IMPORTANT", "SENT", "DRAFT", "TRASH", "Receipts"]
+            );
+            store.labels()[5].id
         });
         store.update(cx, |store, cx| store.select_label(receipts, cx));
         wait_for_threads(cx, &store, 1).await;

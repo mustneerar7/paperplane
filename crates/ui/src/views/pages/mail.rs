@@ -18,6 +18,7 @@ use crate::views::compose::ComposeView;
 use crate::views::layout::{h_flex, page_layout, v_flex};
 use crate::views::list_options::list_options;
 use crate::views::navigation::label_look;
+use crate::views::pull_to_refresh::{PullToRefresh, pull_to_refresh};
 use crate::views::sync_warning::SyncWarning;
 use crate::views::thread::{ThreadView, subject_label};
 
@@ -43,24 +44,30 @@ pub(crate) struct MailPage {
     store: Entity<AppStore>,
     warning: Entity<SyncWarning>,
     options: Entity<Dropdown>,
+    refresh: Entity<PullToRefresh>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl MailPage {
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = AppStore::global(cx);
-        let observe = cx.observe(&store, |_, _, cx| cx.notify());
+        let refresh = cx.new(PullToRefresh::new);
+        let subscriptions = vec![
+            cx.observe(&store, |_, _, cx| cx.notify()),
+            cx.observe(&refresh, |_, _, cx| cx.notify()),
+        ];
         Self {
             store,
             warning: cx.new(|cx| SyncWarning::new(window, cx)),
             options: cx.new(|cx| list_options(window, cx)),
-            _subscriptions: vec![observe],
+            refresh,
+            _subscriptions: subscriptions,
         }
     }
 }
 
 impl Render for MailPage {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *Theme::get(cx);
         let store = self.store.read(cx);
         let look = store.selected_label().map(label_look);
@@ -73,6 +80,7 @@ impl Render for MailPage {
                 let list = ThreadList {
                     id: format!("threads-{label}").into(),
                     store: self.store.clone(),
+                    refresh: self.refresh.clone(),
                     label: store.selected_label().and_then(Label::system),
                     count: threads.len(),
                     previews: 1.,
@@ -93,7 +101,8 @@ impl Render for MailPage {
                 } else {
                     format!("Nothing in {name}")
                 };
-                placeholder(icon, text, &theme).into_any_element()
+                let page = placeholder(icon, text, &theme);
+                pull_to_refresh(&self.refresh, || true, page, window, cx).into_any_element()
             }
             Loadable::Failed(message) => {
                 placeholder(icon, message.clone(), &theme).into_any_element()
@@ -126,6 +135,7 @@ fn placeholder(name: IconName, text: impl Into<SharedString>, theme: &Theme) -> 
 struct ThreadList {
     id: SharedString,
     store: Entity<AppStore>,
+    refresh: Entity<PullToRefresh>,
     label: Option<SystemLabel>,
     count: usize,
     /// How much of each preview shows, from 0 to 1.
@@ -179,6 +189,7 @@ impl RenderOnce for ThreadList {
         let Self {
             id,
             store,
+            refresh,
             label,
             count,
             previews,
@@ -191,13 +202,16 @@ impl RenderOnce for ThreadList {
             hovered: None,
             scrolling: None,
         });
+        let pulling = refresh.read(cx).is_moving();
         let (handle, active) = list.update(cx, |list, _| {
             list.resize_rows(row_height);
-            let active = list.hovered.filter(|_| list.scrolling.is_none());
+            let still = list.scrolling.is_none() && !pulling;
+            let active = list.hovered.filter(|_| still);
             (list.handle.clone(), active)
         });
         let scrolled = list.clone();
-        uniform_list(id, count, move |range, _, cx: &mut App| {
+        let scroll = handle.0.borrow().base_handle.clone();
+        let list = uniform_list(id, count, move |range, _, cx: &mut App| {
             if range.end + LOAD_AHEAD >= count && store.read(cx).can_load_more() {
                 // The store cannot change while the list is being drawn.
                 let store = store.clone();
@@ -233,7 +247,9 @@ impl RenderOnce for ThreadList {
         // Lines the unread dots up with the title.
         .px_5()
         .py_2()
-        .debug_selector(|| "threads".to_owned())
+        .debug_selector(|| "threads".to_owned());
+        let at_top = move || scroll.offset().y >= px(0.);
+        pull_to_refresh(&refresh, at_top, list, window, cx)
     }
 }
 
@@ -262,6 +278,12 @@ impl RenderOnce for ThreadRow {
         let selector = format!("thread-{}", id.get());
         let actions = (actions > 0.).then(|| thread_actions(&thread, label, actions));
         let subject = subject_label(&thread.subject);
+        // An unread thread's subject is bold too, so a star can take over its dot.
+        let dot = if thread.starred {
+            Some(theme.star)
+        } else {
+            thread.unread.then_some(theme.text)
+        };
         let text = h_flex()
             .flex_1()
             .min_w_0()
@@ -271,7 +293,7 @@ impl RenderOnce for ThreadRow {
                     .flex_shrink_0()
                     .size(px(7.))
                     .rounded_full()
-                    .when(thread.unread, |dot| dot.bg(theme.text)),
+                    .when_some(dot, |this, color| this.bg(color)),
             )
             .child(
                 v_flex()
@@ -362,7 +384,16 @@ fn thread_actions(thread: &ThreadSummary, label: Option<SystemLabel>, shown: f32
         })
     };
 
-    let delete = button("delete", "Delete", IconName::Trash).variant(ButtonVariant::Destructive);
+    let delete_or_restore = if label == Some(SystemLabel::Trash) {
+        let restore = button("restore", "Restore to Inbox", IconName::TrayArrowDown);
+        change(restore, ThreadAction::Restore)
+    } else {
+        let delete = button("delete", "Delete", IconName::Trash);
+        change(
+            delete.variant(ButtonVariant::Destructive),
+            ThreadAction::Trash,
+        )
+    };
     let reply = button("reply", "Reply", IconName::ArrowBendUpLeft).on_click(|_, _, cx| {
         cx.stop_propagation();
         ComposeView::open(cx);
@@ -382,7 +413,7 @@ fn thread_actions(thread: &ThreadSummary, label: Option<SystemLabel>, shown: f32
         change(read, ThreadAction::MarkUnread)
     };
     let buttons: Vec<Button> = [
-        (label != Some(SystemLabel::Trash)).then(|| change(delete, ThreadAction::Trash)),
+        Some(delete_or_restore),
         Some(reply),
         (label == Some(SystemLabel::Inbox)).then(|| change(archive, ThreadAction::Archive)),
         Some(star),
@@ -605,6 +636,37 @@ mod tests {
             ThreadAction::Trash,
         ];
         assert_eq!(changes, expected.map(|action| ("t1".to_owned(), action)));
+    }
+
+    #[gpui::test]
+    async fn a_thread_in_the_trash_can_be_restored_to_the_inbox(cx: &mut TestAppContext) {
+        let (store, provider, cx) = inbox(cx, 2).await;
+        point_at(cx, "thread-1");
+        assert!(cx.debug_bounds("restore-1").is_none());
+        click(cx, "delete-1");
+        wait_for_threads(cx, &store, 1).await;
+        cx.condition(&store, |store, _| !store.is_changing()).await;
+
+        let show = |cx: &mut VisualTestContext, label| {
+            store.update(cx, |store, cx| {
+                let found = store.labels().iter().find(|l| l.system() == Some(label));
+                let id = found.unwrap().id;
+                store.select_label(id, cx);
+            });
+        };
+        show(cx, SystemLabel::Trash);
+        wait_for_threads(cx, &store, 1).await;
+        point_at(cx, "thread-1");
+        assert!(cx.debug_bounds("delete-1").is_none());
+        provider.take_calls();
+        click(cx, "restore-1");
+        wait_for_threads(cx, &store, 0).await;
+        cx.condition(&store, |store, _| !store.is_changing()).await;
+        let restore = MailCall::Change("t1".into(), "m1".into(), ThreadAction::Restore);
+        assert!(provider.take_calls().contains(&restore));
+
+        show(cx, SystemLabel::Inbox);
+        wait_for_threads(cx, &store, 2).await;
     }
 
     #[gpui::test]

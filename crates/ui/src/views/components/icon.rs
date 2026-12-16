@@ -4,6 +4,7 @@ use gpui::{Hsla, Pixels, Styled, Svg, svg};
 pub(crate) enum IconName {
     Archive,
     ArrowBendUpLeft,
+    ArrowClockwise,
     Check,
     DotsThree,
     EnvelopeOpen,
@@ -19,6 +20,7 @@ pub(crate) enum IconName {
     TagChevron,
     Trash,
     Tray,
+    TrayArrowDown,
     UserCircle,
     Warning,
     WarningOctagon,
@@ -26,9 +28,10 @@ pub(crate) enum IconName {
 
 impl IconName {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 20] = [
+    pub(crate) const ALL: [Self; 22] = [
         Self::Archive,
         Self::ArrowBendUpLeft,
+        Self::ArrowClockwise,
         Self::Check,
         Self::DotsThree,
         Self::EnvelopeOpen,
@@ -44,6 +47,7 @@ impl IconName {
         Self::TagChevron,
         Self::Trash,
         Self::Tray,
+        Self::TrayArrowDown,
         Self::UserCircle,
         Self::Warning,
         Self::WarningOctagon,
@@ -53,6 +57,7 @@ impl IconName {
         match self {
             Self::Archive => "icons/archive.svg",
             Self::ArrowBendUpLeft => "icons/arrow-bend-up-left.svg",
+            Self::ArrowClockwise => "icons/arrow-clockwise.svg",
             Self::Check => "icons/check.svg",
             Self::DotsThree => "icons/dots-three.svg",
             Self::EnvelopeOpen => "icons/envelope-open.svg",
@@ -68,6 +73,7 @@ impl IconName {
             Self::TagChevron => "icons/tag-chevron.svg",
             Self::Trash => "icons/trash.svg",
             Self::Tray => "icons/tray.svg",
+            Self::TrayArrowDown => "icons/tray-arrow-down.svg",
             Self::UserCircle => "icons/user-circle.svg",
             Self::Warning => "icons/warning.svg",
             Self::WarningOctagon => "icons/warning-octagon.svg",
