@@ -31,6 +31,7 @@
 - `MailPage` lists the threads with their dates, and uses GPUI's `uniform_list` so thousands of rows scroll smoothly.
 - A three-dot menu in the app bar hides or shows the preview text under each subject, and the choice is saved. The text slides in and out, and the same rows stay in view.
 - `ThreadView` is the message window. It draws HTML mail with the `html` module, and other mail as plain text.
+- The message window's title shrinks as the page scrolls until it sits beside the close buttons, and stays there. Let go in between, it settles at the nearer end.
 - Mail that brings its own colours gets a light page in dark mode, since senders pick them for one.
 
 ### 4. Paging

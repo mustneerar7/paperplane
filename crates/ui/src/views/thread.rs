@@ -5,8 +5,8 @@ use std::rc::Rc;
 
 use gpui::{
     App, AppContext, Bounds, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled, Subscription,
-    Task, TaskExt as _, Window, WindowBounds, WindowOptions, div, px, size,
+    ParentElement, Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, TaskExt as _, Window, WindowBounds, WindowOptions, div, px, size,
 };
 use paperplane_core::{CoreResult, MessageBody, MessageHeader, MessageId, Thread, ThreadId};
 
@@ -15,7 +15,7 @@ use crate::dates;
 use crate::html;
 use crate::store::{AppStore, Loadable, StoreEvent};
 use crate::theme::{BODY_FONT, Theme};
-use crate::views::components::heading;
+use crate::views::components::CollapsingTitle;
 use crate::views::layout::{h_flex, v_flex};
 use crate::window::{report_focus, titlebar};
 
@@ -28,7 +28,8 @@ enum Body {
 
 pub(crate) struct ThreadView {
     id: ThreadId,
-    subject: SharedString,
+    title: Entity<CollapsingTitle>,
+    scroll: ScrollHandle,
     store: Entity<AppStore>,
     thread: Loadable<Thread>,
     thread_task: Task<()>,
@@ -58,6 +59,7 @@ impl ThreadView {
             ))),
             window_min_size: Some(size(px(480.), px(360.))),
             titlebar: Some(titlebar(subject.clone())),
+            app_owns_titlebar_drag: true,
             ..Default::default()
         };
         cx.open_window(options, move |window, cx| {
@@ -79,9 +81,11 @@ impl ThreadView {
                 this.reload(cx);
             }
         });
+        let scroll = ScrollHandle::new();
         let mut this = Self {
             id,
-            subject,
+            title: cx.new(|_| CollapsingTitle::new(subject, scroll.clone())),
+            scroll,
             store,
             thread: Loadable::Loading,
             thread_task: Task::ready(()),
@@ -237,9 +241,20 @@ pub(crate) fn subject_label(subject: &str) -> SharedString {
 }
 
 impl Render for ThreadView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *Theme::get(cx);
-        let content = div().id("messages").flex_1().min_h_0().overflow_y_scroll();
+        let title_height = self.title.read(cx).full_height(window);
+        let title = self.title.clone();
+        let content = div()
+            .id("messages")
+            .debug_selector(|| "messages".to_owned())
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .on_scroll(move |event, window, cx| {
+                title.update(cx, |title, cx| title.on_scroll(event, window, cx));
+            })
+            .child(div().h(title_height));
         let content = match &self.thread {
             Loadable::Ready(thread) => {
                 content.children(thread.messages.iter().map(|m| self.message(m, &theme, cx)))
@@ -253,31 +268,33 @@ impl Render for ThreadView {
                     .child(message.clone()),
             ),
         };
-        v_flex()
+        div()
+            .relative()
             .size_full()
             .bg(theme.background)
             .text_color(theme.text)
             .font_family(BODY_FONT)
-            .child(
-                // The top padding clears the window's close buttons.
-                div()
-                    .px_8()
-                    .pt(px(52.))
-                    .pb_5()
-                    .child(heading(self.subject.clone()).line_clamp(2).text_ellipsis()),
-            )
             .child(content)
+            .child(self.title.clone())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle, point};
+    use std::time::Duration;
+
+    use gpui::{
+        Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext,
+        WindowHandle, point,
+    };
     use paperplane_core::{CoreError, MailChanges, Timestamp};
 
     use super::*;
-    use crate::test_support::{click, core_with_mail, inbox_message, start, wait_for_threads};
+    use crate::test_support::{
+        click, core_with_mail, finish_animations, inbox_message, start, wait_for_threads,
+    };
     use crate::views::RootView;
+    use crate::window::TITLE_BAR_HEIGHT;
 
     fn thread_windows(cx: &mut VisualTestContext) -> Vec<WindowHandle<ThreadView>> {
         let windows = cx.update(|_, cx| cx.windows());
@@ -336,7 +353,7 @@ mod tests {
         assert_eq!(windows.len(), 1);
 
         let view = windows[0].root(cx).unwrap();
-        view.read_with(cx, |view, _| assert_eq!(view.subject, "Hello"));
+        view.read_with(cx, |view, cx| assert_eq!(view.title.read(cx).text, "Hello"));
         let gone = CoreError::NotFound("message").user_message().to_owned();
         let mut expected = vec![plain("Dear Ada"), Loadable::Failed(gone)];
         wait_for_bodies(cx, &view, expected.clone()).await;
@@ -392,5 +409,115 @@ mod tests {
             cx.simulate_click(start + point(px(6.), px(6.)), Modifiers::none());
             assert_eq!(cx.opened_url().as_deref(), Some(url));
         }
+    }
+
+    async fn open_message(
+        cx: &mut TestAppContext,
+        subject: &str,
+        text: &str,
+    ) -> (VisualTestContext, Entity<ThreadView>) {
+        let messages = vec![inbox_message("m1", "t1", subject)];
+        let (core, provider) = core_with_mail(&["ada@example.com"], messages);
+        provider.set_body("m1", body(text));
+        let store = start(cx, core);
+        let (_root, cx) = cx.add_window_view(RootView::new);
+        wait_for_threads(cx, &store, 1).await;
+        click(cx, "thread-1");
+        let window = thread_windows(cx)[0];
+        let view = window.root(cx).unwrap();
+        wait_for_bodies(cx, &view, vec![plain(text)]).await;
+        let cx = VisualTestContext::from_window(window.into(), cx);
+        cx.run_until_parked();
+        (cx, view)
+    }
+
+    fn scroll(cx: &mut VisualTestContext, delta: ScrollDelta, touch_phase: TouchPhase) {
+        let position = cx.debug_bounds("messages").unwrap().center();
+        cx.simulate_event(ScrollEvent {
+            position,
+            delta,
+            touch_phase,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
+
+    fn swipe(cx: &mut VisualTestContext, up_by: f32, touch_phase: TouchPhase) {
+        let delta = ScrollDelta::Pixels(point(px(0.), px(-up_by)));
+        scroll(cx, delta, touch_phase);
+    }
+
+    /// Lets a scroll come to rest, and the title with it.
+    fn settle(cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(Duration::from_millis(150));
+        finish_animations(cx);
+    }
+
+    fn bar_height(cx: &mut VisualTestContext) -> Pixels {
+        cx.debug_bounds("title-bar").unwrap().size.height
+    }
+
+    #[gpui::test]
+    async fn the_title_shrinks_into_the_title_bar_and_stays_there(cx: &mut TestAppContext) {
+        let (mut cx, _view) = open_message(cx, "Hello", &"A line\n".repeat(100)).await;
+        let cx = &mut cx;
+        let (large, title) = (bar_height(cx), cx.debug_bounds("title").unwrap());
+
+        swipe(cx, 20., TouchPhase::Started);
+        assert_eq!(bar_height(cx), large - px(20.));
+        let smaller = cx.debug_bounds("title").unwrap();
+        assert!(smaller.size.height < title.size.height);
+        assert!(smaller.top() < title.top() && smaller.left() > title.left());
+
+        swipe(cx, 500., TouchPhase::Moved);
+        assert_eq!(bar_height(cx), TITLE_BAR_HEIGHT);
+        let small = cx.debug_bounds("title").unwrap();
+        assert!((small.center().y - TITLE_BAR_HEIGHT / 2.).abs() <= px(1.));
+        assert!(small.left() > px(78.), "it is clear of the close buttons");
+        swipe(cx, 100., TouchPhase::Ended);
+        settle(cx);
+        assert_eq!(cx.debug_bounds("title").unwrap(), small);
+
+        swipe(cx, -1000., TouchPhase::Moved);
+        assert_eq!(cx.debug_bounds("title").unwrap(), title);
+    }
+
+    #[gpui::test]
+    async fn a_title_let_go_in_between_settles(cx: &mut TestAppContext) {
+        let (mut cx, _view) = open_message(cx, "Hello", &"A line\n".repeat(100)).await;
+        let cx = &mut cx;
+        let large = bar_height(cx);
+
+        swipe(cx, 15., TouchPhase::Started);
+        settle(cx);
+        assert_eq!(bar_height(cx), large - px(15.), "a finger still holds it");
+        swipe(cx, 0., TouchPhase::Ended);
+        settle(cx);
+        assert_eq!(bar_height(cx), large);
+
+        swipe(cx, 40., TouchPhase::Started);
+        swipe(cx, 0., TouchPhase::Ended);
+        settle(cx);
+        assert_eq!(bar_height(cx), TITLE_BAR_HEIGHT);
+        swipe(cx, -1000., TouchPhase::Moved);
+
+        scroll(cx, ScrollDelta::Lines(point(0., -0.2)), TouchPhase::Moved);
+        settle(cx);
+        assert_eq!(bar_height(cx), TITLE_BAR_HEIGHT, "a wheel is never undone");
+    }
+
+    #[gpui::test]
+    async fn a_long_title_wraps_once_until_it_is_small(cx: &mut TestAppContext) {
+        let subject = "A long subject that goes on ".repeat(12);
+        let (mut cx, _view) = open_message(cx, subject.trim(), &"A line\n".repeat(100)).await;
+        let cx = &mut cx;
+        let title = cx.debug_bounds("title").unwrap();
+        assert!(title.size.height > px(50.));
+        assert!(title.bottom() < bar_height(cx));
+
+        swipe(cx, 500., TouchPhase::Moved);
+        let small = cx.debug_bounds("title").unwrap();
+        assert!(small.size.height < px(25.));
+        assert!(small.bottom() < TITLE_BAR_HEIGHT);
     }
 }

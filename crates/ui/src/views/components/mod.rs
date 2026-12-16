@@ -1,6 +1,7 @@
 mod app_bar;
 mod avatar;
 mod button;
+mod collapsing_title;
 mod dropdown;
 mod heading;
 mod icon;
@@ -9,6 +10,7 @@ mod nav_item;
 pub(crate) use app_bar::app_bar;
 pub(crate) use avatar::avatar;
 pub(crate) use button::{Button, ButtonSize, ButtonVariant};
+pub(crate) use collapsing_title::CollapsingTitle;
 pub(crate) use dropdown::Dropdown;
 pub(crate) use heading::heading;
 pub(crate) use icon::{IconName, icon};

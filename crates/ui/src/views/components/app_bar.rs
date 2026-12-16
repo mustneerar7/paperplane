@@ -19,6 +19,6 @@ pub(crate) fn app_bar(
         .gap_4()
         .border_b_1()
         .border_color(theme.divider)
-        .child(heading(title).flex_1().text_lg().min_w_0().truncate())
+        .child(heading(title).flex_1().min_w_0().truncate())
         .children(trailing)
 }
