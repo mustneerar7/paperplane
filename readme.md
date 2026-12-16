@@ -68,6 +68,19 @@ Paperplane signs in to Gmail with your own Google OAuth client:
 
 Refresh tokens are kept in the macOS Keychain, under `dev.paperplane.Paperplane`.
 
+### Stopping the Keychain prompts
+
+Without a signature, macOS takes every rebuild for a new app and asks for your password
+before it may read the Keychain. To stop that, run this once per Mac:
+
+```sh
+scripts/setup-dev-signing.sh
+```
+
+It puts a self-signed certificate, "Paperplane Development", in your login keychain, and
+`cargo run` then signs the app with it. The first start asks once more: choose **Always
+Allow**. A binary started without `cargo run` is not signed.
+
 ## Spec
 
 The plan lives in [docs/spec/README.md](docs/spec/README.md).
