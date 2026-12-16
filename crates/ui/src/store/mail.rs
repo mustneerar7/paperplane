@@ -41,11 +41,26 @@ impl MailState {
     }
 }
 
-/// What the footer says about the sync.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum SyncLine {
-    Info(String),
-    Problem(String),
+pub(crate) enum SyncProblem {
+    SignedOut,
+    Failed { message: String, retrying: bool },
+}
+
+impl SyncProblem {
+    pub(crate) fn title(&self) -> &'static str {
+        match self {
+            Self::SignedOut => "Signed out",
+            Self::Failed { .. } => "Can't get new mail",
+        }
+    }
+
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            Self::SignedOut => "Google signed this account out. Sign in again under Accounts.",
+            Self::Failed { message, .. } => message,
+        }
+    }
 }
 
 impl AppStore {
@@ -78,22 +93,40 @@ impl AppStore {
         status.is_some_and(|status| status.running)
     }
 
-    /// `None` until something is known about the selected account's sync.
-    pub(crate) fn sync_line(&self) -> Option<SyncLine> {
-        let account = self.selected_account()?;
+    /// What keeps the selected account's mail from arriving.
+    pub(crate) fn sync_problem(&self) -> Option<SyncProblem> {
+        self.problem_of(self.selected_account()?)
+    }
+
+    /// The accounts whose mail is not arriving, and why.
+    pub(crate) fn sync_problems(&self) -> Vec<(Account, SyncProblem)> {
+        let Loadable::Ready(accounts) = &self.accounts else {
+            return vec![];
+        };
+        let with_problem = |a: &Account| Some((a.clone(), self.problem_of(a)?));
+        accounts.iter().filter_map(with_problem).collect()
+    }
+
+    fn problem_of(&self, account: &Account) -> Option<SyncProblem> {
         if account.status == AccountStatus::NeedsReauth {
-            return Some(SyncLine::Problem(
-                "Google signed this account out. Sign in again under Accounts.".to_owned(),
-            ));
+            return Some(SyncProblem::SignedOut);
         }
         let status = self.sync.get(&account.id)?;
-        Some(match (&status.error, status.progress) {
-            (Some(error), _) => SyncLine::Problem(error.clone()),
-            (None, Some((done, total))) => SyncLine::Info(format!("Syncing {done} / {total}")),
-            // Later checks take a moment every minute, so showing them would only flicker.
-            (None, None) if !status.synced => SyncLine::Info("Syncing…".to_owned()),
-            (None, None) => SyncLine::Info("Up to date".to_owned()),
+        Some(SyncProblem::Failed {
+            message: status.error.clone()?,
+            retrying: status.running,
         })
+    }
+
+    pub(crate) fn has_several_accounts(&self) -> bool {
+        matches!(&self.accounts, Loadable::Ready(accounts) if accounts.len() > 1)
+    }
+
+    /// Whether the selected account's latest sync is over and worked.
+    #[cfg(test)]
+    pub(crate) fn is_synced(&self) -> bool {
+        let status = self.mail.account.and_then(|id| self.sync.get(&id));
+        status.is_some_and(|status| !status.running && status.error.is_none())
     }
 
     pub(crate) fn select_account(&mut self, id: AccountId, cx: &mut Context<Self>) {
@@ -264,11 +297,7 @@ mod tests {
     }
 
     async fn wait_for_sync(cx: &mut TestAppContext, store: &Entity<AppStore>) {
-        let done = Some(SyncLine::Info("Up to date".to_owned()));
-        cx.condition(store, move |store, _| {
-            store.sync_line() == done && !store.is_syncing()
-        })
-        .await;
+        cx.condition(store, |store, _| store.is_synced()).await;
     }
 
     #[gpui::test]
@@ -388,40 +417,40 @@ mod tests {
         .await;
         store.read_with(cx, |store, _| {
             assert!(subjects(store).is_empty());
-            assert_eq!(store.sync_line(), None);
+            assert_eq!(store.sync_problem(), None);
         });
     }
 
     #[gpui::test]
-    async fn the_footer_follows_the_sync(cx: &mut TestAppContext) {
+    async fn a_sync_problem_stays_until_a_sync_works(cx: &mut TestAppContext) {
         let store = start(cx, memory_core());
         let account = crate::test_support::account("ada@example.com");
         let id = account.id;
         store.update(cx, |store, cx| store.apply_accounts(vec![account], cx));
         let error = CoreError::Network("offline".to_owned());
-        let problem = SyncLine::Problem(error.user_message().to_owned());
-        let info = |text: &str| SyncLine::Info(text.to_owned());
-        for (event, expected) in [
-            (CoreEvent::SyncStarted(id), info("Syncing…")),
+        let problem = |retrying| {
+            let message = error.user_message().to_owned();
+            Some(SyncProblem::Failed { message, retrying })
+        };
+        for (event, syncing, expected) in [
+            (CoreEvent::SyncStarted(id), true, None),
             (
-                CoreEvent::SyncProgress {
-                    account: id,
-                    done: 340,
-                    total: 2000,
-                },
-                info("Syncing 340 / 2000"),
+                CoreEvent::SyncFailed(id, error.clone()),
+                false,
+                problem(false),
             ),
-            (CoreEvent::SyncFailed(id, error), problem.clone()),
-            (CoreEvent::SyncStarted(id), problem),
-            (CoreEvent::SyncFinished(id), info("Up to date")),
-            (CoreEvent::SyncStarted(id), info("Up to date")),
+            (CoreEvent::SyncStarted(id), true, problem(true)),
+            (CoreEvent::SyncFinished(id), false, None),
         ] {
             store.update(cx, |store, cx| store.apply_core_event(event, cx));
-            store.read_with(cx, |store, _| assert_eq!(store.sync_line(), Some(expected)));
+            store.read_with(cx, |store, _| {
+                assert_eq!(store.is_syncing(), syncing);
+                assert_eq!(store.sync_problem(), expected);
+            });
         }
         store.update(cx, |store, cx| {
             store.apply_account_status(id, AccountStatus::NeedsReauth, cx);
-            assert!(matches!(store.sync_line(), Some(SyncLine::Problem(_))));
+            assert_eq!(store.sync_problem(), Some(SyncProblem::SignedOut));
         });
     }
 }

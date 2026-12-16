@@ -1,18 +1,19 @@
 use gpui::{
-    AnyElement, App, Context, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, px,
-    uniform_list,
+    AnyElement, App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
+    div, px, uniform_list,
 };
 use jiff::ZonedDateTime;
 use paperplane_core::ThreadSummary;
 
 use crate::actions::ShowAccounts;
 use crate::dates;
-use crate::store::{AppStore, Loadable, SyncLine};
+use crate::store::{AppStore, Loadable};
 use crate::theme::Theme;
 use crate::views::components::{Button, ButtonVariant, IconName, icon};
 use crate::views::layout::{h_flex, page_layout, v_flex};
 use crate::views::navigation::label_look;
+use crate::views::sync_warning::SyncWarning;
 use crate::views::thread::{ThreadView, subject_label};
 
 /// How near the end of the list the next page is asked for, in rows.
@@ -21,15 +22,17 @@ const LOAD_AHEAD: usize = 30;
 /// The threads of the selected label.
 pub(crate) struct MailPage {
     store: Entity<AppStore>,
+    warning: Entity<SyncWarning>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl MailPage {
-    pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = AppStore::global(cx);
         let observe = cx.observe(&store, |_, _, cx| cx.notify());
         Self {
             store,
+            warning: cx.new(|cx| SyncWarning::new(window, cx)),
             _subscriptions: vec![observe],
         }
     }
@@ -66,7 +69,9 @@ impl Render for MailPage {
                     )
                 }
                 Loadable::Ready(_) => {
-                    let text = if store.is_syncing() {
+                    let text = if let Some(problem) = store.sync_problem() {
+                        problem.message().to_owned()
+                    } else if store.is_syncing() {
                         "Getting your mail…".into()
                     } else {
                         format!("Nothing in {name}")
@@ -80,25 +85,13 @@ impl Render for MailPage {
                 Loadable::Loading => div().flex_1().into_any_element(),
             }
         };
-        page_layout(name)
-            .child(content)
-            .children(store.sync_line().map(|line| footer(line, &theme)))
+        page_layout(
+            name,
+            Some(self.warning.clone().into()),
+            v_flex().child(content),
+            &theme,
+        )
     }
-}
-
-fn footer(line: SyncLine, theme: &Theme) -> impl IntoElement + use<> {
-    let (text, color) = match line {
-        SyncLine::Info(text) => (text, theme.text_muted),
-        SyncLine::Problem(text) => (text, theme.danger),
-    };
-    div()
-        .flex_none()
-        .pt_3()
-        .border_t_1()
-        .border_color(theme.border)
-        .text_xs()
-        .text_color(color)
-        .child(text)
 }
 
 fn placeholder(name: IconName, text: impl Into<SharedString>, theme: &Theme) -> gpui::Div {
@@ -136,6 +129,9 @@ fn thread_list(id: String, store: Entity<AppStore>, count: usize) -> AnyElement 
     )
     .flex_1()
     .min_h_0()
+    // Lines the unread dots up with the title.
+    .px_5()
+    .py_2()
     .debug_selector(|| "threads".to_owned())
     .into_any_element()
 }
@@ -215,10 +211,7 @@ mod tests {
         let (core, _provider) = core_with_mail(&["ada@example.com"], messages);
         let store = start(cx, core);
         let (_root, cx) = cx.add_window_view(RootView::new);
-        cx.condition(&store, |store, _| {
-            store.sync_line() == Some(SyncLine::Info("Up to date".to_owned()))
-        })
-        .await;
+        cx.condition(&store, |store, _| store.is_synced()).await;
         wait_for_threads(cx, &store, 100).await;
         cx.run_until_parked();
 

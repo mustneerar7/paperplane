@@ -16,12 +16,13 @@ pub(crate) enum IconName {
     Trash,
     Tray,
     UserCircle,
+    Warning,
     WarningOctagon,
 }
 
 impl IconName {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 15] = [
+    pub(crate) const ALL: [Self; 16] = [
         Self::EnvelopeSimple,
         Self::Hash,
         Self::Minus,
@@ -36,6 +37,7 @@ impl IconName {
         Self::Trash,
         Self::Tray,
         Self::UserCircle,
+        Self::Warning,
         Self::WarningOctagon,
     ];
 
@@ -55,6 +57,7 @@ impl IconName {
             Self::Trash => "icons/trash.svg",
             Self::Tray => "icons/tray.svg",
             Self::UserCircle => "icons/user-circle.svg",
+            Self::Warning => "icons/warning.svg",
             Self::WarningOctagon => "icons/warning-octagon.svg",
         }
     }

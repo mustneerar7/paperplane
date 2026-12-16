@@ -1,13 +1,18 @@
-use gpui::{Div, ParentElement, SharedString, Styled};
+use gpui::{AnyView, Div, ParentElement, SharedString, Styled};
 
-use crate::views::components::heading;
+use crate::theme::Theme;
+use crate::views::components::app_bar;
 use crate::views::layout::v_flex;
 
-pub(crate) fn page_layout(title: impl Into<SharedString>) -> Div {
+/// A page: its app bar, which ends in `trailing`, with `body` filling the rest.
+pub(crate) fn page_layout(
+    title: impl Into<SharedString>,
+    trailing: Option<AnyView>,
+    body: Div,
+    theme: &Theme,
+) -> Div {
     v_flex()
         .size_full()
-        .px_8()
-        .py_6()
-        .gap_6()
-        .child(heading(title))
+        .child(app_bar(title, trailing, theme))
+        .child(body.flex_1().min_h_0())
 }

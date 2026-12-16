@@ -87,6 +87,7 @@ pub fn run(core: Core) {
                 window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, min_size, cx))),
                 window_min_size: Some(min_size),
                 titlebar: Some(window::titlebar("Paperplane")),
+                app_owns_titlebar_drag: true,
                 ..Default::default()
             };
             cx.open_window(options, |window, cx| cx.new(|cx| RootView::new(window, cx)))

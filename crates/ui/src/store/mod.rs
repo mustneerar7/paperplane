@@ -13,7 +13,7 @@ use paperplane_core::{
 };
 
 use self::mail::MailState;
-pub(crate) use self::mail::SyncLine;
+pub(crate) use self::mail::SyncProblem;
 use crate::bridge;
 
 /// Shown after a sign-out that could not reach Google to revoke access.
@@ -40,10 +40,6 @@ pub(crate) enum LoginState {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct SyncStatus {
     running: bool,
-    /// Whether a sync has worked since the app started.
-    synced: bool,
-    /// How many messages of a full sync are stored, and of how many.
-    progress: Option<(usize, usize)>,
     /// Kept while the next try runs, until one works.
     error: Option<String>,
 }
@@ -293,20 +289,12 @@ impl AppStore {
                 cx.emit(StoreEvent::MailChanged);
             }
             CoreEvent::SyncStarted(id) => self.apply_sync(id, cx, |status| status.running = true),
-            CoreEvent::SyncProgress {
-                account,
-                done,
-                total,
-            } => self.apply_sync(account, cx, |status| status.progress = Some((done, total))),
-            CoreEvent::SyncFinished(id) => self.apply_sync(id, cx, |status| {
-                *status = SyncStatus {
-                    synced: true,
-                    ..SyncStatus::default()
-                };
-            }),
+            CoreEvent::SyncProgress { .. } => {}
+            CoreEvent::SyncFinished(id) => {
+                self.apply_sync(id, cx, |status| *status = SyncStatus::default());
+            }
             CoreEvent::SyncFailed(id, error) => self.apply_sync(id, cx, |status| {
                 status.running = false;
-                status.progress = None;
                 status.error = Some(error.user_message().to_owned());
             }),
         }

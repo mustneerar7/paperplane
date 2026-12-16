@@ -11,6 +11,7 @@ use crate::views::RootView;
 use crate::views::components::{Button, ButtonSize, ButtonVariant, IconName, avatar, nav_item};
 use crate::views::layout::{h_flex, v_flex};
 use crate::views::navigation::{Page, label_look};
+use crate::window::{TITLE_BAR_HEIGHT, moves_window};
 
 fn theme_toggle(theme: &Theme) -> Button {
     let icon = if theme.is_dark {
@@ -94,8 +95,11 @@ pub(crate) fn sidebar(current: Page, cx: &mut Context<RootView>) -> impl IntoEle
         .w(px(220.))
         .h_full()
         .flex_shrink_0()
-        .p_3()
-        .pt(px(52.))
+        .px_3()
+        .pb_3()
+        .border_r_1()
+        .border_color(theme.divider)
+        .child(moves_window(div()).flex_none().h(TITLE_BAR_HEIGHT))
         .child(h_flex().flex_none().pb_4().child(compose_button()))
         .children(switcher)
         .child(

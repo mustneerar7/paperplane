@@ -77,7 +77,7 @@ impl AccountsView {
                 .px_4()
                 .py_2()
                 .border_t_1()
-                .border_color(theme.border)
+                .border_color(theme.divider)
                 .child(
                     div()
                         .flex_1()

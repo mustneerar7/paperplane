@@ -1,6 +1,6 @@
 //! A minimal colour palette, stored as a GPUI global.
 
-use gpui::{App, Global, Hsla, WindowAppearance, rgb};
+use gpui::{App, Global, Hsla, WindowAppearance, rgb, transparent_black};
 use paperplane_core::Appearance;
 
 pub(crate) const BODY_FONT: &str = "Inter";
@@ -14,6 +14,8 @@ pub(crate) struct Theme {
     pub(crate) surface_hover: Hsla,
     pub(crate) surface_active: Hsla,
     pub(crate) border: Hsla,
+    /// The lines between parts of the window. Hidden for now; use `border`'s colour to show them.
+    pub(crate) divider: Hsla,
     pub(crate) text: Hsla,
     pub(crate) text_muted: Hsla,
     pub(crate) accent: Hsla,
@@ -33,6 +35,7 @@ impl Theme {
             surface_hover: rgb(0x2e3138).into(),
             surface_active: rgb(0x3a3d45).into(),
             border: rgb(0x26272c).into(),
+            divider: transparent_black(),
             text: rgb(0xe8e9ed).into(),
             text_muted: rgb(0x9a9ea8).into(),
             accent: rgb(0xffffff).into(),
@@ -50,6 +53,7 @@ impl Theme {
             surface_hover: rgb(0xdfe0e5).into(),
             surface_active: rgb(0xd2d4da).into(),
             border: rgb(0xe4e4e7).into(),
+            divider: transparent_black(),
             text: rgb(0x18191c).into(),
             text_muted: rgb(0x5f636c).into(),
             accent: rgb(0x000000).into(),

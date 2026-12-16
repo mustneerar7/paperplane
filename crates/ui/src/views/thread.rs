@@ -144,7 +144,7 @@ impl ThreadView {
             .py_5()
             .gap_4()
             .border_t_1()
-            .border_color(theme.border)
+            .border_color(theme.divider)
             .child(
                 v_flex()
                     .gap_0p5()

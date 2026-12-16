@@ -37,7 +37,7 @@ impl RootView {
         let observe = cx.observe(&store, |_, _, cx| cx.notify());
         let accounts = cx.new(AccountsPage::new);
         let pages = vec![
-            (Page::Mail, cx.new(MailPage::new).into()),
+            (Page::Mail, cx.new(|cx| MailPage::new(window, cx)).into()),
             (Page::Accounts, accounts.clone().into()),
         ];
 
@@ -96,8 +96,7 @@ impl Render for RootView {
             .children(self.last_message.clone().map(|message| {
                 h_flex()
                     .absolute()
-                    // Above the sync footer.
-                    .bottom_12()
+                    .bottom_6()
                     .w_full()
                     .justify_center()
                     .child(

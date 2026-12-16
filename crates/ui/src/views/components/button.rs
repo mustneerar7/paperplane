@@ -14,6 +14,7 @@ pub(crate) enum ButtonVariant {
     #[default]
     Secondary,
     Ghost,
+    Attention,
     #[expect(dead_code, reason = "for deleting mail, which comes after M2")]
     Destructive,
 }
@@ -53,6 +54,12 @@ impl ButtonVariant {
                 bg: None,
                 hover: theme.surface,
                 pressed: theme.surface_hover,
+            },
+            Self::Attention => Colors {
+                fg: theme.attention,
+                bg: None,
+                hover: theme.attention.opacity(0.12),
+                pressed: theme.attention.opacity(0.2),
             },
             Self::Destructive => Colors {
                 fg: theme.danger,

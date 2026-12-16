@@ -9,6 +9,7 @@ mod navigation;
 mod pages;
 mod root;
 mod sidebar;
+mod sync_warning;
 mod thread;
 
 pub(crate) use compose::ComposeView;

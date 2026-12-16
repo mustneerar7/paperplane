@@ -19,7 +19,7 @@
 - `labels: Loadable<Vec<Label>>` holds the sidebar items.
 - `selected_label` holds the label in view.
 - `threads: Loadable<Vec<ThreadSummary>>` holds the list.
-- `sync_status` holds what the sync is doing.
+- `sync` holds whether each account is syncing, and its last error.
 
 ### 2. Loading
 - On `MailChanged` for the selected account, reload labels and the loaded threads.
@@ -36,7 +36,8 @@
 - When the list scrolls near the end, ask for the next page using the `before` cursor.
 
 ### 5. Status
-- A footer shows "Syncing 340 / 2000", "Up to date", or the last error.
+- While an account's mail is not arriving, the app bar shows a warning. Clicking it opens a menu with the reason and a way to fix it.
+- An empty list says why: the sync's problem, "Getting your mail…", or "Nothing in Inbox".
 
 ### 6. Later
 - Revisit gpui-component, once it targets the same GPUI release, for richer widgets.
