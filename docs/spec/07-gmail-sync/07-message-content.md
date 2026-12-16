@@ -31,4 +31,6 @@
 
 ### 6. Safety
 - Never run scripts or load remote images from HTML.
-- In M2, show the plain text, or text taken from the HTML, and nothing richer.
+- Show HTML by turning the parts we know into GPUI elements, so nothing else in it can act.
+- Open only `http`, `https` and `mailto` links, and only on a click.
+- Fall back to the plain text when the HTML is empty or too large to draw smoothly.

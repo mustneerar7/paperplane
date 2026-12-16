@@ -31,6 +31,8 @@ const FONTS: &[&[u8]] = &[
     include_bytes!("../assets/fonts/inter/Inter-Regular.ttf"),
     include_bytes!("../assets/fonts/inter/Inter-Medium.ttf"),
     include_bytes!("../assets/fonts/inter/Inter-SemiBold.ttf"),
+    include_bytes!("../assets/fonts/inter/Inter-Italic.ttf"),
+    include_bytes!("../assets/fonts/inter/Inter-SemiBoldItalic.ttf"),
     include_bytes!("../assets/fonts/raleway/Raleway-Medium.ttf"),
     include_bytes!("../assets/fonts/raleway/Raleway-SemiBold.ttf"),
     include_bytes!("../assets/fonts/raleway/Raleway-Bold.ttf"),
