@@ -11,6 +11,7 @@ use crate::error::{CoreError, CoreResult};
 use crate::events::{CoreEvent, EventBus};
 use crate::model::{
     AccountId, MailChanges, MessageBatch, MessageBody, ProviderKind, SyncState, SystemLabel,
+    Thread, ThreadAction,
 };
 use crate::ports::{AccountRepository, MailRepository, SyncStateRepository};
 use crate::provider::{AccessTokens, MailProvider, MessageFilter};
@@ -360,6 +361,33 @@ impl AccountSync {
         blocking(move || {
             mail.set_body(account, &remote_id, &body)?;
             Ok(body)
+        })
+        .await
+    }
+
+    pub(crate) async fn change_thread(
+        &self,
+        thread: Thread,
+        action: ThreadAction,
+    ) -> CoreResult<()> {
+        let newest = thread
+            .messages
+            .last()
+            .ok_or(CoreError::NotFound("thread"))?;
+        self.provider
+            .change_thread(
+                self.account,
+                self.tokens.clone(),
+                thread.remote_id,
+                newest.remote_id.clone(),
+                action,
+            )
+            .await?;
+        let (account, mail, bus) = (self.account, self.mail.clone(), self.bus.clone());
+        blocking(move || {
+            mail.change_thread(thread.summary.id, action)?;
+            bus.emit(CoreEvent::MailChanged(account));
+            Ok(())
         })
         .await
     }

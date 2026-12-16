@@ -18,7 +18,7 @@
 ### 2. Validate
 - Fail with `AuthError::NoRefreshToken` if no refresh token came back.
 - Read the granted scopes from the response, not from what we asked for.
-- Fail with `AuthError::MissingScope` if `gmail.readonly` was not granted, since users can untick it.
+- Fail with `AuthError::MissingScope` if neither `gmail.modify` nor `gmail.readonly` was granted, since users can untick it.
 
 ### 3. Expiry
 - Compute `expires_at` as now plus `expires_in`, minus a 60-second safety margin.

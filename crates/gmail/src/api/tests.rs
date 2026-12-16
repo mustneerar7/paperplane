@@ -339,6 +339,27 @@ async fn a_real_refusal_is_not_retried() {
 }
 
 #[tokio::test]
+async fn changing_mail_without_permission_says_so() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/me/threads/t1/trash"))
+        .respond_with(json(
+            403,
+            r#"{"error":{"code":403,"message":"Request had insufficient authentication scopes.",
+                "errors":[{"domain":"global","reason":"insufficientPermissions"}],
+                "status":"PERMISSION_DENIED"}}"#,
+        ))
+        .mount(&server)
+        .await;
+    let mailbox = mailbox(&server);
+    let refused = mailbox.trash_thread("t1").await;
+    assert_eq!(refused, Err(CoreError::Auth(AuthError::MissingScope)));
+    assert_eq!(requests(&server).await, 1);
+    let gone = mailbox.trash_thread("gone").await;
+    assert_eq!(gone, Err(CoreError::NotFound("thread")));
+}
+
+#[tokio::test]
 async fn an_unreadable_reply_is_a_network_error_without_its_content() {
     let server = MockServer::start().await;
     get("messages/m1")

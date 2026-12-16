@@ -112,6 +112,57 @@ impl SystemLabel {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ThreadAction {
+    Archive,
+    Trash,
+    Star,
+    Unstar,
+    MarkRead,
+    MarkUnread,
+}
+
+impl ThreadAction {
+    /// The label the newest message gets. For `Trash`, every message gets it.
+    pub fn adds(self) -> Option<SystemLabel> {
+        match self {
+            Self::Trash => Some(SystemLabel::Trash),
+            Self::Star => Some(SystemLabel::Starred),
+            Self::MarkUnread => Some(SystemLabel::Unread),
+            Self::Archive | Self::Unstar | Self::MarkRead => None,
+        }
+    }
+
+    /// The label every message loses.
+    pub fn removes(self) -> Option<SystemLabel> {
+        match self {
+            Self::Archive | Self::Trash => Some(SystemLabel::Inbox),
+            Self::Unstar => Some(SystemLabel::Starred),
+            Self::MarkRead => Some(SystemLabel::Unread),
+            Self::Star | Self::MarkUnread => None,
+        }
+    }
+
+    pub fn relabel(self, labels: &mut Vec<String>, is_newest: bool) {
+        if let Some(label) = self.removes() {
+            labels.retain(|id| id != label.remote_id());
+        }
+        if let Some(label) = self.adds()
+            && (is_newest || self == Self::Trash)
+            && !labels.iter().any(|id| id == label.remote_id())
+        {
+            labels.push(label.remote_id().to_owned());
+        }
+    }
+
+    pub fn leaves(self, label: SystemLabel) -> bool {
+        match self {
+            Self::Trash => label != SystemLabel::Trash,
+            _ => self.removes() == Some(label),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewLabel {
     pub remote_id: String,
@@ -129,6 +180,7 @@ pub struct ThreadSummary {
     pub snippet: String,
     pub last_message_at: Timestamp,
     pub unread: bool,
+    pub starred: bool,
 }
 
 impl ThreadSummary {
@@ -150,6 +202,7 @@ pub struct ThreadCursor {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Thread {
     pub account: AccountId,
+    pub remote_id: String,
     pub summary: ThreadSummary,
     /// Oldest first.
     pub messages: Vec<MessageHeader>,
@@ -250,6 +303,22 @@ mod tests {
             assert_eq!(label.system(), Some(system));
             assert!(label.in_sidebar());
         }
+    }
+
+    #[test]
+    fn an_action_adds_to_the_newest_message_and_removes_from_every_one() {
+        let relabel = |action: ThreadAction, labels: &[&str], is_newest| {
+            let mut labels = labels.iter().map(|l| (*l).to_owned()).collect();
+            action.relabel(&mut labels, is_newest);
+            labels
+        };
+        assert_eq!(relabel(ThreadAction::Star, &["INBOX"], false), ["INBOX"]);
+        let starred = ["INBOX", "STARRED"];
+        assert_eq!(relabel(ThreadAction::Star, &["INBOX"], true), starred);
+        assert_eq!(relabel(ThreadAction::Star, &starred, true), starred);
+        assert_eq!(relabel(ThreadAction::Unstar, &starred, false), ["INBOX"]);
+        assert_eq!(relabel(ThreadAction::Archive, &starred, false), ["STARRED"]);
+        assert_eq!(relabel(ThreadAction::Trash, &["INBOX"], false), ["TRASH"]);
     }
 
     #[test]

@@ -79,6 +79,7 @@ pub(crate) struct ThreadRow {
     pub(crate) snippet: String,
     pub(crate) last_message_at: i64,
     pub(crate) unread: bool,
+    pub(crate) starred: bool,
 }
 
 #[derive(Debug, Insertable)]

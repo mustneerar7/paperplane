@@ -24,8 +24,8 @@ pub use events::{CoreEvent, EventBus, EventReceiver, EventRecvError};
 pub use model::{
     Account, AccountId, AccountStatus, Appearance, Avatar, Label, LabelId, LabelKind, MailChanges,
     MessageBatch, MessageBody, MessageHeader, MessageId, NewAccount, NewLabel, NewMessage,
-    ProviderKind, Secret, SettingKey, SyncState, SystemLabel, Thread, ThreadCursor, ThreadId,
-    ThreadSummary, Timestamp,
+    ProviderKind, Secret, SettingKey, SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor,
+    ThreadId, ThreadSummary, Timestamp,
 };
 pub use ports::{
     AccountRepository, MailRepository, SecretStore, SettingsRepository, SyncStateRepository,

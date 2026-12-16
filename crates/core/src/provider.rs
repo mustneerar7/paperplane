@@ -12,7 +12,7 @@ use std::time::Instant;
 use crate::error::CoreResult;
 use crate::model::{
     AccountId, MailChanges, MessageBody, NewAccount, NewLabel, NewMessage, ProviderKind, Secret,
-    SystemLabel,
+    SystemLabel, ThreadAction,
 };
 
 /// What provider methods return: a `Send` future that owns everything it needs.
@@ -115,7 +115,7 @@ pub struct MessageFilter {
     pub limit: usize,
 }
 
-/// Reads mail from a provider. Like [`AuthProvider`], it only talks to the network: core
+/// Reads and changes mail at a provider. Like [`AuthProvider`], it only talks to the network: core
 /// stores what it returns.
 pub trait MailProvider: Send + Sync {
     fn kind(&self) -> ProviderKind;
@@ -166,4 +166,16 @@ pub trait MailProvider: Send + Sync {
         tokens: Arc<dyn AccessTokens>,
         remote_id: String,
     ) -> ProviderFuture<Option<MessageBody>>;
+
+    /// Does `action` to a thread. It and its newest message are named by remote id. Fails
+    /// with `AuthError::MissingScope` if the user only allowed reading, and with
+    /// `CoreError::NotFound` if the thread no longer exists.
+    fn change_thread(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        thread: String,
+        newest_message: String,
+        action: ThreadAction,
+    ) -> ProviderFuture<()>;
 }

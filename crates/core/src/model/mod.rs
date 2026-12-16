@@ -12,7 +12,8 @@ mod time;
 pub use account::{Account, AccountId, AccountStatus, Avatar, NewAccount, ProviderKind};
 pub use mail::{
     Label, LabelId, LabelKind, MailChanges, MessageBatch, MessageBody, MessageHeader, MessageId,
-    NewLabel, NewMessage, SyncState, SystemLabel, Thread, ThreadCursor, ThreadId, ThreadSummary,
+    NewLabel, NewMessage, SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId,
+    ThreadSummary,
 };
 pub use secret::Secret;
 pub use setting::{Appearance, SettingKey};

@@ -23,8 +23,8 @@
 
 ## Scopes for M1 and M2
 - `openid`, `email` and `profile` identify the user.
-- `https://www.googleapis.com/auth/gmail.readonly` allows reading mail, and Google classes it as restricted.
-- `gmail.modify` and `gmail.send` come later, through incremental authorisation, when those features land.
+- `https://www.googleapis.com/auth/gmail.modify` allows reading, changing and sending mail, but not deleting it for good. Google classes it as restricted.
+- Accounts signed in with `gmail.readonly` keep syncing, and are asked to sign in again at their first action.
 
 ## Steps
 - [01 — Google Cloud setup](01-google-cloud-setup.md)

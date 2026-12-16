@@ -6,6 +6,7 @@ mod dropdown;
 mod heading;
 mod icon;
 mod nav_item;
+mod tooltip;
 
 pub(crate) use app_bar::app_bar;
 pub(crate) use avatar::avatar;

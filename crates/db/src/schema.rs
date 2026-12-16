@@ -84,6 +84,7 @@ diesel::table! {
         snippet -> Text,
         last_message_at -> BigInt,
         unread -> Bool,
+        starred -> Bool,
     }
 }
 

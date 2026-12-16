@@ -20,7 +20,7 @@ pub(crate) const GOOD_TOKEN_RESPONSE: &str = r#"{
     "access_token": "ya29.access",
     "expires_in": 3599,
     "refresh_token": "1//refresh",
-    "scope": "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/gmail.readonly",
+    "scope": "openid https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/gmail.modify",
     "token_type": "Bearer",
     "id_token": "header.payload.signature"
 }"#;

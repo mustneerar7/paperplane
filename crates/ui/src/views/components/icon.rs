@@ -2,14 +2,18 @@ use gpui::{Hsla, Pixels, Styled, Svg, svg};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IconName {
+    Archive,
+    ArrowBendUpLeft,
     Check,
     DotsThree,
+    EnvelopeOpen,
     EnvelopeSimple,
     Google,
     Moon,
     NotePencil,
     PaperPlaneTilt,
     Star,
+    StarFill,
     Sun,
     Tag,
     TagChevron,
@@ -22,15 +26,19 @@ pub(crate) enum IconName {
 
 impl IconName {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 16] = [
+    pub(crate) const ALL: [Self; 20] = [
+        Self::Archive,
+        Self::ArrowBendUpLeft,
         Self::Check,
         Self::DotsThree,
+        Self::EnvelopeOpen,
         Self::EnvelopeSimple,
         Self::Google,
         Self::Moon,
         Self::NotePencil,
         Self::PaperPlaneTilt,
         Self::Star,
+        Self::StarFill,
         Self::Sun,
         Self::Tag,
         Self::TagChevron,
@@ -43,14 +51,18 @@ impl IconName {
 
     pub(crate) fn path(self) -> &'static str {
         match self {
+            Self::Archive => "icons/archive.svg",
+            Self::ArrowBendUpLeft => "icons/arrow-bend-up-left.svg",
             Self::Check => "icons/check.svg",
             Self::DotsThree => "icons/dots-three.svg",
+            Self::EnvelopeOpen => "icons/envelope-open.svg",
             Self::EnvelopeSimple => "icons/envelope-simple.svg",
             Self::Google => "icons/google.svg",
             Self::Moon => "icons/moon.svg",
             Self::NotePencil => "icons/note-pencil.svg",
             Self::PaperPlaneTilt => "icons/paper-plane-tilt.svg",
             Self::Star => "icons/star.svg",
+            Self::StarFill => "icons/star-fill.svg",
             Self::Sun => "icons/sun.svg",
             Self::Tag => "icons/tag.svg",
             Self::TagChevron => "icons/tag-chevron.svg",

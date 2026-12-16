@@ -9,14 +9,18 @@ macro_rules! embed {
 }
 
 const FILES: &[(&str, &[u8])] = embed![
+    "icons/archive.svg",
+    "icons/arrow-bend-up-left.svg",
     "icons/check.svg",
     "icons/dots-three.svg",
+    "icons/envelope-open.svg",
     "icons/envelope-simple.svg",
     "icons/google.svg",
     "icons/moon.svg",
     "icons/note-pencil.svg",
     "icons/paper-plane-tilt.svg",
     "icons/star.svg",
+    "icons/star-fill.svg",
     "icons/sun.svg",
     "icons/tag.svg",
     "icons/tag-chevron.svg",

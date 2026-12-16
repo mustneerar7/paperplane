@@ -1,4 +1,5 @@
-//! The warning in the app bar while mail is not arriving, with a menu that says why.
+//! The warning in the app bar while something is wrong with an account, with a menu that says
+//! what.
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
@@ -94,9 +95,11 @@ fn remedy(
 ) -> AnyElement {
     let id = account.id.get();
     match problem {
-        SyncProblem::SignedOut => sign_in(&format!("fix-sign-in-{id}"), Some(&account.email), cx)
-            .items_start()
-            .into_any_element(),
+        SyncProblem::SignedOut | SyncProblem::ReadOnly => {
+            sign_in(&format!("fix-sign-in-{id}"), Some(&account.email), cx)
+                .items_start()
+                .into_any_element()
+        }
         SyncProblem::Failed { retrying: true, .. } => h_flex()
             .h(px(24.))
             .text_xs()

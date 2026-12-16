@@ -19,7 +19,7 @@ use paperplane_core::{
 use crate::config::GoogleClientConfig;
 use crate::loopback::Loopback;
 use crate::profile::{GMAIL_PROFILE_URL, USERINFO_URL};
-use crate::token::{GMAIL_READONLY, REVOKE_URL};
+use crate::token::{GMAIL_MODIFY, REVOKE_URL};
 
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
@@ -27,7 +27,7 @@ const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 /// How long a login waits for the user to finish in the browser.
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
-const SCOPES: [&str; 4] = ["openid", "email", "profile", GMAIL_READONLY];
+const SCOPES: [&str; 4] = ["openid", "email", "profile", GMAIL_MODIFY];
 
 type OAuthClient =
     BasicClient<EndpointSet, EndpointNotSet, EndpointNotSet, EndpointNotSet, EndpointSet>;
@@ -355,7 +355,7 @@ mod tests {
             outcome.account.avatar.as_ref().map(|a| a.bytes()),
             Some(test_util::AVATAR_PNG)
         );
-        assert!(outcome.account.scopes.iter().any(|s| s == GMAIL_READONLY));
+        assert!(outcome.account.scopes.iter().any(|s| s == GMAIL_MODIFY));
         assert_eq!(outcome.refresh_token.expose(), "1//refresh");
 
         // The token request repeats the consent URL's redirect and sends the code it got.

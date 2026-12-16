@@ -7,8 +7,8 @@
 use crate::error::CoreResult;
 use crate::model::{
     Account, AccountId, AccountStatus, Label, LabelId, MessageBatch, MessageBody, MessageHeader,
-    NewAccount, NewLabel, Secret, SettingKey, SyncState, SystemLabel, Thread, ThreadCursor,
-    ThreadId, ThreadSummary,
+    NewAccount, NewLabel, Secret, SettingKey, SyncState, SystemLabel, Thread, ThreadAction,
+    ThreadCursor, ThreadId, ThreadSummary,
 };
 
 /// Key-value storage for app settings.
@@ -45,6 +45,9 @@ pub trait MailRepository: Send + Sync {
         message: &str,
         labels: &[String],
     ) -> CoreResult<()>;
+    /// Changes the labels of a thread's messages as `action` says. Fails with
+    /// `CoreError::NotFound` if the thread is not stored.
+    fn change_thread(&self, id: ThreadId, action: ThreadAction) -> CoreResult<()>;
     /// Ignores ids that are not stored.
     fn delete_messages(&self, account: AccountId, remote_ids: &[String]) -> CoreResult<()>;
 
@@ -58,6 +61,7 @@ pub trait MailRepository: Send + Sync {
     fn message_ids(&self, account: AccountId) -> CoreResult<Vec<String>>;
     fn list_labels(&self, account: AccountId) -> CoreResult<Vec<Label>>;
     /// Threads with a message under `label`, newest first, continuing after `before`.
+    /// Messages in Spam or Trash count only under those two labels.
     fn list_threads(
         &self,
         account: AccountId,

@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use futures::future::try_join_all;
 use paperplane_core::{AccessTokens, AccountId, AuthError, CoreError, CoreResult};
-use reqwest::{StatusCode, Url};
-use serde::de::DeserializeOwned;
+use reqwest::{RequestBuilder, StatusCode, Url};
+use serde::Serialize;
+use serde::de::{DeserializeOwned, IgnoredAny};
 use tokio::sync::Semaphore;
 
 use crate::profile::ErrorBody;
@@ -19,7 +20,7 @@ pub use types::{
     GmailLabel, GmailMessage, GmailProfile, History, HistoryRecord, LabelChange, MessageChange,
     MessageRef, RawMessage,
 };
-use types::{HistoryPage, LabelList, MessagePage};
+use types::{HistoryPage, LabelEdit, LabelList, MessagePage};
 
 const MAILBOX_URL: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 
@@ -190,6 +191,42 @@ impl Mailbox {
         }
     }
 
+    pub async fn trash_thread(&self, id: &str) -> CoreResult<()> {
+        let body = LabelEdit::default();
+        self.post(&["threads", id, "trash"], &body, "thread").await
+    }
+
+    pub async fn unlabel_thread(&self, id: &str, label: &str) -> CoreResult<()> {
+        let body = LabelEdit {
+            remove_label_ids: vec![label],
+            ..LabelEdit::default()
+        };
+        self.post(&["threads", id, "modify"], &body, "thread").await
+    }
+
+    pub async fn label_message(&self, id: &str, label: &str) -> CoreResult<()> {
+        let body = LabelEdit {
+            add_label_ids: vec![label],
+            ..LabelEdit::default()
+        };
+        self.post(&["messages", id, "modify"], &body, "message")
+            .await
+    }
+
+    // Only for requests that are safe to repeat, since a busy Gmail gets them again.
+    async fn post(
+        &self,
+        path: &[&str],
+        body: &(impl Serialize + Sync),
+        what: &'static str,
+    ) -> CoreResult<()> {
+        let request = |url| self.api.http.post(url).json(body);
+        self.send::<IgnoredAny>(TIMEOUT, path, request, what)
+            .await?
+            .ok_or(CoreError::NotFound(what))?;
+        Ok(())
+    }
+
     async fn get<T: DeserializeOwned>(
         &self,
         path: &[&str],
@@ -210,12 +247,23 @@ impl Mailbox {
         self.find_within(TIMEOUT, path, query, what).await
     }
 
-    // `None` when Gmail answers 404. `what` names the request in logs and errors.
     async fn find_within<T: DeserializeOwned>(
         &self,
         timeout: Duration,
         path: &[&str],
         query: &[(&str, &str)],
+        what: &'static str,
+    ) -> CoreResult<Option<T>> {
+        let request = |url| self.api.http.get(url).query(query);
+        self.send(timeout, path, request, what).await
+    }
+
+    // `None` when Gmail answers 404. `what` names the request in logs and errors.
+    async fn send<T: DeserializeOwned>(
+        &self,
+        timeout: Duration,
+        path: &[&str],
+        request: impl Fn(Url) -> RequestBuilder + Send + Sync,
         what: &'static str,
     ) -> CoreResult<Option<T>> {
         let mut url = self.api.base.clone();
@@ -233,11 +281,7 @@ impl Mailbox {
         let mut token_replaced = false;
         let mut retries = 0;
         loop {
-            let response = self
-                .api
-                .http
-                .get(url.clone())
-                .query(query)
+            let response = request(url.clone())
                 .bearer_auth(token.expose())
                 .timeout(timeout)
                 .send()
@@ -273,9 +317,14 @@ impl Mailbox {
                 continue;
             }
 
+            let read_only = status == StatusCode::FORBIDDEN
+                && body
+                    .as_ref()
+                    .is_some_and(|b| b.has_reason("insufficientPermissions"));
             let message = body.map(ErrorBody::message);
             tracing::warn!(%status, message, what, "Gmail refused the request");
             return Err(match status {
+                _ if read_only => AuthError::MissingScope.into(),
                 StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN if !temporary => {
                     AuthError::Rejected.into()
                 }

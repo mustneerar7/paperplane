@@ -6,8 +6,8 @@ use diesel::sql_types::{BigInt, Text};
 use diesel::upsert::excluded;
 use paperplane_core::{
     AccountId, CoreError, CoreResult, Label, LabelId, LabelKind, MailRepository, MessageBatch,
-    MessageBody, MessageHeader, MessageId, NewLabel, NewMessage, SystemLabel, Thread, ThreadCursor,
-    ThreadId, ThreadSummary, Timestamp,
+    MessageBody, MessageHeader, MessageId, NewLabel, NewMessage, SystemLabel, Thread, ThreadAction,
+    ThreadCursor, ThreadId, ThreadSummary, Timestamp,
 };
 
 use crate::error::DbError;
@@ -22,7 +22,7 @@ use crate::schema::{bodies, labels, message_labels, messages, threads};
 // every thread: 800 ms instead of 1 ms on 50,000 messages.
 // Ties go by ascending id because that is the order the index already has.
 const LIST_THREADS: &str = "
-    SELECT t.id, t.subject, t.snippet, t.last_message_at, t.unread
+    SELECT t.id, t.subject, t.snippet, t.last_message_at, t.unread, t.starred
     FROM threads t
     WHERE t.account_id = ?1
       AND t.last_message_at <= ?3
@@ -31,6 +31,10 @@ const LIST_THREADS: &str = "
           SELECT 1 FROM messages m
           CROSS JOIN message_labels ml ON ml.message_id = m.id AND ml.label_id = ?2
           WHERE m.thread_id = t.id
+            AND NOT EXISTS (
+                SELECT 1 FROM message_labels hidden
+                WHERE hidden.message_id = m.id AND hidden.label_id IN (?6, ?7)
+            )
       )
     ORDER BY t.last_message_at DESC, t.id
     LIMIT ?5";
@@ -48,6 +52,12 @@ const ROLL_UP_THREAD: &str = "
             SELECT 1 FROM messages m
             CROSS JOIN message_labels ml ON ml.message_id = m.id
             CROSS JOIN labels l ON l.id = ml.label_id AND l.remote_id = ?2
+            WHERE m.thread_id = ?1
+        ),
+        starred = EXISTS (
+            SELECT 1 FROM messages m
+            CROSS JOIN message_labels ml ON ml.message_id = m.id
+            CROSS JOIN labels l ON l.id = ml.label_id AND l.remote_id = ?3
             WHERE m.thread_id = ?1
         )
     WHERE id = ?1";
@@ -147,6 +157,33 @@ impl DieselMail {
         })
     }
 
+    // False when the thread is not stored.
+    fn relabel_thread(&self, id: ThreadId, action: ThreadAction) -> Result<bool, DbError> {
+        let mut conn = self.pool.get()?;
+        conn.immediate_transaction(|conn| {
+            let newest_first = messages::table
+                .filter(messages::thread_id.eq(id.get()))
+                .select((messages::id, messages::account_id))
+                .order((messages::date.desc(), messages::id.desc()))
+                .load::<(i64, i64)>(conn)?;
+            let Some((_, account)) = newest_first.first() else {
+                return Ok(false);
+            };
+            let mut label_ids = LabelIds::load(conn, *account)?;
+            for (i, (message, _)) in newest_first.iter().enumerate() {
+                let mut remote_ids = message_labels::table
+                    .inner_join(labels::table)
+                    .filter(message_labels::message_id.eq(message))
+                    .select(labels::remote_id)
+                    .load::<String>(conn)?;
+                action.relabel(&mut remote_ids, i == 0);
+                replace_labels(conn, &mut label_ids, *message, &remote_ids)?;
+            }
+            roll_up_thread(conn, id.get())?;
+            Ok(true)
+        })
+    }
+
     fn remove_messages(&self, account: AccountId, remote_ids: &[String]) -> Result<(), DbError> {
         let mut conn = self.pool.get()?;
         conn.immediate_transaction(|conn| {
@@ -222,12 +259,22 @@ impl DieselMail {
         let (time, id) = before.map_or((i64::MAX, 0), |c| {
             (c.last_message_at.as_millis(), c.id.get())
         });
+        let ids = LabelIds::load(&mut conn, account.get())?.ids;
+        let hidden = [SystemLabel::Trash, SystemLabel::Spam].map(|l| ids.get(l.remote_id()));
+        let [trash, spam] = if hidden.contains(&Some(&label.get())) {
+            [None, None]
+        } else {
+            hidden
+        };
+        // No label has the id 0.
         let rows = diesel::sql_query(LIST_THREADS)
             .bind::<BigInt, _>(account.get())
             .bind::<BigInt, _>(label.get())
             .bind::<BigInt, _>(time)
             .bind::<BigInt, _>(id)
             .bind::<BigInt, _>(i64::from(limit))
+            .bind::<BigInt, _>(trash.copied().unwrap_or(0))
+            .bind::<BigInt, _>(spam.copied().unwrap_or(0))
             .load::<ThreadRow>(&mut conn)?;
         Ok(rows.into_iter().map(row_to_summary).collect())
     }
@@ -236,10 +283,14 @@ impl DieselMail {
         let mut conn = self.pool.get()?;
         // One transaction, so a sync cannot commit between the two reads.
         conn.transaction(|conn| {
-            let Some((account, thread)) = threads::table
+            let Some((account, remote_id, thread)) = threads::table
                 .find(id.get())
-                .select((threads::account_id, ThreadRow::as_select()))
-                .first::<(i64, ThreadRow)>(conn)
+                .select((
+                    threads::account_id,
+                    threads::remote_id,
+                    ThreadRow::as_select(),
+                ))
+                .first::<(i64, String, ThreadRow)>(conn)
                 .optional()?
             else {
                 return Ok(None);
@@ -251,6 +302,7 @@ impl DieselMail {
                 .load(conn)?;
             Ok(Some(Thread {
                 account: AccountId::new(account),
+                remote_id,
                 summary: row_to_summary(thread),
                 messages: messages.into_iter().map(row_to_message).collect(),
             }))
@@ -339,6 +391,13 @@ impl MailRepository for DieselMail {
     ) -> CoreResult<()> {
         if !self.write_message_labels(account, message, labels)? {
             return Err(CoreError::NotFound("message"));
+        }
+        Ok(())
+    }
+
+    fn change_thread(&self, id: ThreadId, action: ThreadAction) -> CoreResult<()> {
+        if !self.relabel_thread(id, action)? {
+            return Err(CoreError::NotFound("thread"));
         }
         Ok(())
     }
@@ -542,6 +601,7 @@ fn roll_up_thread(conn: &mut SqliteConnection, thread: i64) -> QueryResult<()> {
         diesel::sql_query(ROLL_UP_THREAD)
             .bind::<BigInt, _>(thread)
             .bind::<Text, _>(SystemLabel::Unread.remote_id())
+            .bind::<Text, _>(SystemLabel::Starred.remote_id())
             .execute(conn)?;
     }
     Ok(())
@@ -564,6 +624,7 @@ fn row_to_summary(row: ThreadRow) -> ThreadSummary {
         snippet: row.snippet,
         last_message_at: Timestamp::from_millis(row.last_message_at),
         unread: row.unread,
+        starred: row.starred,
     }
 }
 
@@ -670,7 +731,7 @@ mod tests {
         [
             "SELECT group_concat(concat_ws('|', id, remote_id, name, kind), ';') AS v FROM labels",
             "SELECT group_concat(concat_ws('|', id, remote_id, subject, snippet, last_message_at,
-                unread), ';') AS v FROM threads",
+                unread, starred), ';') AS v FROM threads",
             "SELECT group_concat(concat_ws('|', id, thread_id, remote_id, from_addr, to_addrs,
                 subject, date, snippet, size, has_body), ';') AS v FROM messages",
             "SELECT group_concat(concat_ws('|', message_id, label_id), ';') AS v
@@ -793,6 +854,50 @@ mod tests {
         assert_eq!(inbox(&db, account).len(), 1);
         mail.set_message_labels(account, "2", &[]).unwrap();
         assert_eq!(inbox(&db, account), []);
+    }
+
+    #[test]
+    fn actions_change_what_a_thread_shows_and_where() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let mail = db.mail();
+        mail.upsert_messages(
+            account,
+            &batch(&[
+                message("1", "t1", 1000, &["INBOX", "UNREAD", "IMPORTANT"]),
+                message("2", "t1", 2000, &["INBOX"]),
+                message("3", "t2", 3000, &["INBOX", "SPAM", "TRASH", "STARRED"]),
+            ]),
+        )
+        .unwrap();
+        let listed = |label: &str| {
+            let label = label_id(&db, account, label);
+            let threads = mail.list_threads(account, label, 10, None).unwrap();
+            threads.into_iter().map(|t| t.subject).collect::<Vec<_>>()
+        };
+        let both = [listed("TRASH"), listed("SPAM")].concat();
+        assert_eq!(both, ["subject3", "subject3"]);
+        assert_eq!(listed("INBOX"), ["subject1"], "trash and spam stay out");
+        let id = inbox(&db, account)[0].id;
+        let shown = || mail.get_thread(id).unwrap().unwrap().summary;
+
+        mail.change_thread(id, ThreadAction::Star).unwrap();
+        assert!(shown().starred && shown().unread);
+        mail.change_thread(id, ThreadAction::MarkRead).unwrap();
+        mail.change_thread(id, ThreadAction::Unstar).unwrap();
+        assert!(!shown().starred && !shown().unread);
+
+        mail.change_thread(id, ThreadAction::Archive).unwrap();
+        assert!(listed("INBOX").is_empty());
+        assert_eq!(listed("IMPORTANT"), ["subject1"]);
+        mail.change_thread(id, ThreadAction::Trash).unwrap();
+        assert!(listed("IMPORTANT").is_empty());
+        assert_eq!(listed("TRASH"), ["subject3", "subject1"]);
+
+        assert_eq!(
+            mail.change_thread(ThreadId::new(9), ThreadAction::Star),
+            Err(CoreError::NotFound("thread"))
+        );
     }
 
     #[test]
@@ -1023,7 +1128,7 @@ mod tests {
     #[test]
     fn listing_a_label_walks_threads_newest_first() {
         let db = Database::open_in_memory().unwrap();
-        let sql = (1..=5).fold(LIST_THREADS.to_owned(), |sql, n| {
+        let sql = (1..=7).fold(LIST_THREADS.to_owned(), |sql, n| {
             sql.replace(&format!("?{n}"), "1")
         });
         let plan = query_plan(&mut db.pool.get().unwrap(), &sql);

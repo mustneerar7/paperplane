@@ -4,7 +4,7 @@
 
 mod mail;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task, WindowId};
 use paperplane_core::{
@@ -59,6 +59,7 @@ pub(crate) struct AppStore {
     mail: MailState,
     shows_previews: bool,
     sync: HashMap<AccountId, SyncStatus>,
+    read_only: HashSet<AccountId>,
     active_window: Option<WindowId>,
     login: LoginState,
     /// The running sign-in. Dropping it cancels the sign-in, down to core's loopback.
@@ -119,6 +120,7 @@ impl AppStore {
             mail: MailState::new(None),
             shows_previews,
             sync: HashMap::new(),
+            read_only: HashSet::new(),
             active_window: None,
             login: LoginState::Idle,
             login_task: None,
@@ -340,7 +342,10 @@ impl AppStore {
         self.login_task = None;
         self.login = match result {
             // The new account arrives through `AccountsChanged`.
-            Ok(_) => LoginState::Idle,
+            Ok(account) => {
+                self.read_only.remove(&account.id);
+                LoginState::Idle
+            }
             Err(CoreError::Cancelled) => LoginState::Idle,
             Err(e) => LoginState::Failed(e.user_message().to_owned()),
         };

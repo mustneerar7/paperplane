@@ -1,6 +1,6 @@
 //! The parts of Gmail's replies that Paperplane reads. Gmail leaves empty lists out.
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -19,6 +19,15 @@ pub struct GmailLabel {
     pub kind: String,
     /// Only `labels.get` sends this, never `labels.list`.
     pub messages_unread: Option<i64>,
+}
+
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct LabelEdit<'a> {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) add_label_ids: Vec<&'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) remove_label_ids: Vec<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

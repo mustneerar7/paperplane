@@ -1,10 +1,12 @@
 //! The mail being looked at: one account, one of its labels, and that label's threads.
 
 use std::cmp::Reverse;
+use std::collections::HashMap;
 
 use gpui::{Context, Task};
 use paperplane_core::{
-    Account, AccountId, AccountStatus, CoreResult, Label, LabelId, SystemLabel, ThreadSummary,
+    Account, AccountId, AccountStatus, AuthError, CoreError, CoreResult, Label, LabelId,
+    SystemLabel, ThreadAction, ThreadId, ThreadSummary,
 };
 
 use super::{AppStore, Loadable};
@@ -21,6 +23,7 @@ pub(super) struct MailState {
     /// Whether older threads may follow the loaded ones.
     has_more: bool,
     loading_more: bool,
+    changing: HashMap<ThreadId, ThreadAction>,
     // The newest load of each; replacing one drops an older load that is still running.
     labels_task: Task<()>,
     threads_task: Task<()>,
@@ -35,6 +38,7 @@ impl MailState {
             threads: Loadable::Loading,
             has_more: false,
             loading_more: false,
+            changing: HashMap::new(),
             labels_task: Task::ready(()),
             threads_task: Task::ready(()),
         }
@@ -44,6 +48,7 @@ impl MailState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum SyncProblem {
     SignedOut,
+    ReadOnly,
     Failed { message: String, retrying: bool },
 }
 
@@ -51,6 +56,7 @@ impl SyncProblem {
     pub(crate) fn title(&self) -> &'static str {
         match self {
             Self::SignedOut => "Signed out",
+            Self::ReadOnly => "Can't change mail",
             Self::Failed { .. } => "Can't get new mail",
         }
     }
@@ -58,6 +64,10 @@ impl SyncProblem {
     pub(crate) fn message(&self) -> &str {
         match self {
             Self::SignedOut => "Google signed this account out. Sign in again to get new mail.",
+            Self::ReadOnly => {
+                "Google only lets Paperplane read this account. Sign in again and allow it to \
+                 change mail, so it can archive, delete and star."
+            }
             Self::Failed { message, .. } => message,
         }
     }
@@ -98,12 +108,18 @@ impl AppStore {
         self.problem_of(self.selected_account()?)
     }
 
-    /// The accounts whose mail is not arriving, and why.
+    /// The accounts that need the user's attention, and why.
     pub(crate) fn sync_problems(&self) -> Vec<(Account, SyncProblem)> {
         let Loadable::Ready(accounts) = &self.accounts else {
             return vec![];
         };
-        let with_problem = |a: &Account| Some((a.clone(), self.problem_of(a)?));
+        let read_only = |a: &Account| {
+            self.read_only
+                .contains(&a.id)
+                .then_some(SyncProblem::ReadOnly)
+        };
+        let with_problem =
+            |a: &Account| Some((a.clone(), self.problem_of(a).or_else(|| read_only(a))?));
         accounts.iter().filter_map(with_problem).collect()
     }
 
@@ -180,6 +196,76 @@ impl AppStore {
             });
     }
 
+    /// The list shows the change at once, and takes it back if it fails.
+    pub(crate) fn change_thread(
+        &mut self,
+        id: ThreadId,
+        action: ThreadAction,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(account) = self.mail.account else {
+            return;
+        };
+        if self.mail.changing.contains_key(&id) {
+            return;
+        }
+        self.mail.changing.insert(id, action);
+        self.show_changes();
+        let change = self.core.mail().change(id, action);
+        bridge::run_core_with(cx, change, move |store: &mut Self, result, cx| {
+            store.apply_changed(account, id, result, cx);
+        })
+        .detach();
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_changing(&self) -> bool {
+        !self.mail.changing.is_empty()
+    }
+
+    fn show_changes(&mut self) {
+        let label = self.selected_label().and_then(Label::system);
+        let changing = &self.mail.changing;
+        let Loadable::Ready(threads) = &mut self.mail.threads else {
+            return;
+        };
+        threads.retain_mut(|thread| {
+            let Some(action) = changing.get(&thread.id) else {
+                return true;
+            };
+            match action {
+                ThreadAction::Star => thread.starred = true,
+                ThreadAction::Unstar => thread.starred = false,
+                ThreadAction::MarkRead => thread.unread = false,
+                ThreadAction::MarkUnread => thread.unread = true,
+                ThreadAction::Archive => {}
+                ThreadAction::Trash => return false,
+            }
+            !label.is_some_and(|label| action.leaves(label))
+        });
+    }
+
+    // What worked is stored by now, and arrives through `MailChanged`.
+    fn apply_changed(
+        &mut self,
+        account: AccountId,
+        id: ThreadId,
+        result: CoreResult<()>,
+        cx: &mut Context<Self>,
+    ) {
+        self.mail.changing.remove(&id);
+        cx.notify();
+        let Err(error) = result else {
+            return;
+        };
+        if error == CoreError::Auth(AuthError::MissingScope) {
+            self.read_only.insert(account);
+        }
+        self.reload_threads(cx);
+        self.apply_error(error.user_message().to_owned(), cx);
+    }
+
     pub(crate) fn can_load_more(&self) -> bool {
         self.mail.has_more && !self.mail.loading_more
     }
@@ -252,6 +338,7 @@ impl AppStore {
             }
             Err(e) => Loadable::Failed(e.user_message().to_owned()),
         };
+        self.show_changes();
         cx.notify();
     }
 
@@ -267,6 +354,7 @@ impl AppStore {
                 if let Loadable::Ready(threads) = &mut self.mail.threads {
                     threads.extend(page);
                 }
+                self.show_changes();
             }
             Err(e) => {
                 // Or the list would ask again on every frame.

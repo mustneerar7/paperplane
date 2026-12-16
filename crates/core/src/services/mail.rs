@@ -1,11 +1,14 @@
-//! Reads stored mail, and downloads message bodies the first time they are opened.
+//! Reads and changes mail, and downloads message bodies the first time they are opened.
 
 use crate::Inner;
+use crate::error::CoreError;
 use crate::model::{
-    AccountId, Label, LabelId, MessageBody, Thread, ThreadCursor, ThreadId, ThreadSummary,
+    AccountId, Label, LabelId, MessageBody, Thread, ThreadAction, ThreadCursor, ThreadId,
+    ThreadSummary,
 };
 use crate::runtime::{CoreTask, blocking};
 use crate::services::SyncService;
+use crate::services::sync::SyncPorts;
 
 #[derive(Debug, Clone, Copy)]
 pub struct MailService<'a> {
@@ -61,6 +64,24 @@ impl<'a> MailService<'a> {
             sync.await?.fetch_body(message).await
         })
     }
+
+    /// Does `action` at the provider, and in storage once that worked. Storage never gets
+    /// ahead, or a change that failed would show until the next full sync.
+    pub fn change(&self, thread: ThreadId, action: ThreadAction) -> CoreTask<()> {
+        let mail = self.inner.mail.clone();
+        let sync = SyncPorts::new(self.inner);
+        let scheduler = self.inner.scheduler.clone();
+        self.inner.runtime.spawn(async move {
+            let thread = blocking(move || mail.get_thread(thread))
+                .await?
+                .ok_or(CoreError::NotFound("thread"))?;
+            let sync = sync.prepare(thread.account).await?;
+            sync.change_thread(thread, action).await?;
+            // For the unread counts, which only the provider knows.
+            scheduler.refresh();
+            Ok(())
+        })
+    }
 }
 
 #[cfg(test)]
@@ -68,7 +89,8 @@ mod tests {
     use futures::executor::block_on;
 
     use super::*;
-    use crate::error::CoreError;
+    use crate::error::AuthError;
+    use crate::events::CoreEvent;
     use crate::model::{LabelKind, NewLabel};
     use crate::ports::MailRepository;
     use crate::services::fixture::{Fixture, mailbox, signed_in};
@@ -106,6 +128,32 @@ mod tests {
         f.store(account, mailbox(1));
         let read = block_on(f.core.mail().body(account, "m0".to_owned()));
         assert_eq!(read, Err(CoreError::NotFound("message")));
+    }
+
+    #[test]
+    fn an_action_is_stored_once_the_provider_did_it() {
+        let f = Fixture::new();
+        let account = signed_in(&f);
+        f.store(account, mailbox(1));
+        let labels = || f.mail.messages(account)[0].label_remote_ids.clone();
+        let thread = ThreadId::new(1);
+
+        f.mail_provider
+            .expect_change(Err(AuthError::MissingScope.into()));
+        let refused = block_on(f.core.mail().change(thread, ThreadAction::Archive));
+        assert_eq!(refused, Err(AuthError::MissingScope.into()));
+        assert_eq!(labels(), ["INBOX"]);
+
+        f.mail_provider.take_calls();
+        let mut events = f.core.events();
+        block_on(f.core.mail().change(thread, ThreadAction::Archive)).unwrap();
+        assert!(labels().is_empty());
+        assert_eq!(block_on(events.recv()), Ok(CoreEvent::MailChanged(account)));
+        let call = MailCall::Change("t0".to_owned(), "m0".to_owned(), ThreadAction::Archive);
+        assert_eq!(f.mail_provider.take_calls(), [call]);
+
+        let unknown = block_on(f.core.mail().change(ThreadId::new(9), ThreadAction::Star));
+        assert_eq!(unknown, Err(CoreError::NotFound("thread")));
     }
 
     #[test]

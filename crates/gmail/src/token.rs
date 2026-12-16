@@ -22,7 +22,10 @@ use crate::profile::ErrorBody;
 pub(crate) const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
 
 /// The one scope Paperplane cannot work without. Users can untick it on the consent screen.
-pub(crate) const GMAIL_READONLY: &str = "https://www.googleapis.com/auth/gmail.readonly";
+/// What accounts signed in before Paperplane could change mail were asked for.
+const GMAIL_READONLY: &str = "https://www.googleapis.com/auth/gmail.readonly";
+/// Reading, changing and sending mail, but not deleting it for good.
+pub(crate) const GMAIL_MODIFY: &str = "https://www.googleapis.com/auth/gmail.modify";
 
 /// Taken off the token's lifetime, so it is refreshed before Google stops accepting it.
 const EXPIRY_MARGIN: Duration = Duration::from_secs(60);
@@ -159,7 +162,8 @@ fn token_set(response: &BasicTokenResponse, received_at: Instant) -> CoreResult<
         .scopes()
         .map(|scopes| scopes.iter().map(|scope| scope.to_string()).collect())
         .unwrap_or_default();
-    if !scopes.iter().any(|scope| scope == GMAIL_READONLY) {
+    let can_read = |scope: &String| scope == GMAIL_MODIFY || scope == GMAIL_READONLY;
+    if !scopes.iter().any(can_read) {
         tracing::info!(?scopes, "the user did not grant read access to Gmail");
         return Err(AuthError::MissingScope.into());
     }
@@ -251,7 +255,7 @@ mod tests {
 
         assert_eq!(tokens.access_token().secret(), "ya29.access");
         assert_eq!(tokens.refresh_token().secret(), "1//refresh");
-        assert!(tokens.scopes().iter().any(|s| s == GMAIL_READONLY));
+        assert!(tokens.scopes().iter().any(|s| s == GMAIL_MODIFY));
         assert!(tokens.scopes().iter().any(|s| s == "openid"));
         // 3599 seconds from Google, less the 60-second margin.
         let lifetime = Duration::from_secs(3539);

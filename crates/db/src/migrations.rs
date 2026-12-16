@@ -148,6 +148,23 @@ mod tests {
     }
 
     #[test]
+    fn threads_starred_before_the_column_existed_are_found() {
+        let db = Database::open_in_memory().unwrap();
+        let mut conn = db.pool.get().unwrap();
+        conn.revert_last_migration(MIGRATIONS).unwrap();
+        conn.batch_execute(ONE_MESSAGE).unwrap();
+        conn.batch_execute(
+            "INSERT INTO threads (id, account_id, remote_id, subject, snippet, last_message_at)
+                 VALUES (2, 1, 't2', 'Dinner', 'Seven?', 2000);
+             UPDATE labels SET remote_id = 'STARRED';",
+        )
+        .unwrap();
+        conn.run_pending_migrations(MIGRATIONS).unwrap();
+        let starred = "SELECT group_concat(id) + 0 AS v FROM threads WHERE starred";
+        assert_eq!(query_int(&mut conn, starred), 1);
+    }
+
+    #[test]
     fn database_from_a_newer_version_is_refused() {
         let (_dir, path) = temp_db_path();
         let db = Database::open(&path).unwrap();

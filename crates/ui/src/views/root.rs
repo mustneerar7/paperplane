@@ -1,6 +1,8 @@
+use std::time::Duration;
+
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, Styled, Subscription, Window, div, px,
+    ParentElement, Render, SharedString, Styled, Subscription, Task, Window, div, px,
 };
 
 use paperplane_core::SystemLabel;
@@ -15,11 +17,14 @@ use crate::views::pages::{MailPage, welcome_page};
 use crate::views::sidebar::sidebar;
 use crate::window::report_focus;
 
+const MESSAGE_TIME: Duration = Duration::from_secs(6);
+
 pub(crate) struct RootView {
     focus_handle: FocusHandle,
     mail: Entity<MailPage>,
     account_menu: Entity<Dropdown>,
     last_message: Option<SharedString>,
+    forget_message: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -30,6 +35,13 @@ impl RootView {
         let messages = cx.subscribe(&store, |this, _, event: &StoreEvent, cx| {
             if let StoreEvent::Error(message) | StoreEvent::Notice(message) = event {
                 this.last_message = Some(message.clone().into());
+                this.forget_message = cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(MESSAGE_TIME).await;
+                    let _ = this.update(cx, |this, cx| {
+                        this.last_message = None;
+                        cx.notify();
+                    });
+                });
                 cx.notify();
             }
         });
@@ -41,6 +53,7 @@ impl RootView {
             mail: cx.new(|cx| MailPage::new(window, cx)),
             account_menu: cx.new(|cx| account_menu(window, cx)),
             last_message: None,
+            forget_message: Task::ready(()),
             _subscriptions: vec![messages, observe],
         }
     }
@@ -113,7 +126,7 @@ impl Render for RootView {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     use futures::executor::block_on;
     use gpui::{Modifiers, TestAppContext};

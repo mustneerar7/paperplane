@@ -4,7 +4,8 @@ use std::sync::Arc;
 use futures::future::try_join_all;
 use paperplane_core::{
     AccessTokens, AccountId, CoreResult, LabelKind, MailChanges, MailProvider, MessageBody,
-    MessageFilter, NewLabel, NewMessage, ProviderFuture, ProviderKind, SystemLabel, Timestamp,
+    MessageFilter, NewLabel, NewMessage, ProviderFuture, ProviderKind, SystemLabel, ThreadAction,
+    Timestamp,
 };
 
 use crate::api::{GmailApi, GmailLabel, GmailMessage, History, Mailbox};
@@ -85,6 +86,31 @@ impl MailProvider for GmailApi {
         Box::pin(async move {
             let message = mailbox.raw_message(&remote_id).await?;
             message.map(|message| body::parse(&message.raw)).transpose()
+        })
+    }
+
+    fn change_thread(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        thread: String,
+        newest_message: String,
+        action: ThreadAction,
+    ) -> ProviderFuture<()> {
+        let mailbox = self.mailbox(account, tokens);
+        Box::pin(async move {
+            if action == ThreadAction::Trash {
+                return mailbox.trash_thread(&thread).await;
+            }
+            if let Some(label) = action.removes() {
+                mailbox.unlabel_thread(&thread, label.remote_id()).await?;
+            }
+            if let Some(label) = action.adds() {
+                mailbox
+                    .label_message(&newest_message, label.remote_id())
+                    .await?;
+            }
+            Ok(())
         })
     }
 }
@@ -400,5 +426,59 @@ mod tests {
         .await;
         let cursor = api_for(&server).current_history_id(AccountId::new(1), tokens());
         assert_eq!(cursor.await, Ok("123456".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn each_action_asks_gmail_for_the_right_change() {
+        let cases = [
+            (
+                ThreadAction::Archive,
+                "threads/t1/modify",
+                r#"{"removeLabelIds":["INBOX"]}"#,
+            ),
+            (ThreadAction::Trash, "threads/t1/trash", "{}"),
+            (
+                ThreadAction::Star,
+                "messages/m2/modify",
+                r#"{"addLabelIds":["STARRED"]}"#,
+            ),
+            (
+                ThreadAction::Unstar,
+                "threads/t1/modify",
+                r#"{"removeLabelIds":["STARRED"]}"#,
+            ),
+            (
+                ThreadAction::MarkRead,
+                "threads/t1/modify",
+                r#"{"removeLabelIds":["UNREAD"]}"#,
+            ),
+            (
+                ThreadAction::MarkUnread,
+                "messages/m2/modify",
+                r#"{"addLabelIds":["UNREAD"]}"#,
+            ),
+        ];
+        for (action, route, body) in cases {
+            let server = MockServer::start().await;
+            mount(
+                &server,
+                "POST",
+                &format!("/me/{route}"),
+                200,
+                r#"{"id":"t1"}"#,
+            )
+            .await;
+            let done = api_for(&server).change_thread(
+                AccountId::new(1),
+                tokens(),
+                "t1".to_owned(),
+                "m2".to_owned(),
+                action,
+            );
+            assert_eq!(done.await, Ok(()), "{action:?}");
+            let sent = server.received_requests().await.unwrap();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(String::from_utf8_lossy(&sent[0].body), body);
+        }
     }
 }

@@ -5,6 +5,7 @@ use gpui::{
 };
 
 use crate::theme::Theme;
+use crate::views::components::tooltip::Tooltip;
 use crate::views::components::{IconName, icon};
 use crate::views::layout::h_flex;
 
@@ -14,8 +15,9 @@ pub(crate) enum ButtonVariant {
     #[default]
     Secondary,
     Ghost,
+    /// Like `Ghost`, but for lying on a `surface`, where its hover colour would not show.
+    OnSurface,
     Attention,
-    #[expect(dead_code, reason = "for deleting mail, which comes after M2")]
     Destructive,
 }
 
@@ -54,6 +56,12 @@ impl ButtonVariant {
                 bg: None,
                 hover: theme.surface,
                 pressed: theme.surface_hover,
+            },
+            Self::OnSurface => Colors {
+                fg: theme.text,
+                bg: None,
+                hover: theme.surface_hover,
+                pressed: theme.surface_active,
             },
             Self::Attention => Colors {
                 fg: theme.attention,
@@ -116,6 +124,7 @@ pub(crate) struct Button {
     size: ButtonSize,
     pill: bool,
     disabled: bool,
+    tooltip: Option<SharedString>,
     on_click: Option<ClickHandler>,
 }
 
@@ -129,6 +138,7 @@ impl Button {
             size: ButtonSize::default(),
             pill: false,
             disabled: false,
+            tooltip: None,
             on_click: None,
         }
     }
@@ -161,6 +171,11 @@ impl Button {
     #[expect(dead_code, reason = "for sending mail, which comes after M2")]
     pub(crate) fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    pub(crate) fn tooltip(mut self, text: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(text.into());
         self
     }
 
@@ -209,6 +224,9 @@ impl RenderOnce for Button {
             .when(self.disabled, |this| this.opacity(0.5))
             .when_some(self.on_click.filter(|_| enabled), |this, handler| {
                 this.on_click(handler)
+            })
+            .when_some(self.tooltip, |this, text| {
+                this.tooltip(move |_, cx| Tooltip::build(text.clone(), cx))
             })
             .when_some(self.icon, |this, name| {
                 this.child(icon(name, self.size.icon_size(), colors.fg))
