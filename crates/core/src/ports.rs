@@ -6,9 +6,9 @@
 
 use crate::error::CoreResult;
 use crate::model::{
-    Account, AccountId, AccountStatus, Label, LabelId, MessageBatch, MessageBody, MessageHeader,
-    NewAccount, NewLabel, Secret, SettingKey, SyncState, SystemLabel, Thread, ThreadAction,
-    ThreadCursor, ThreadId, ThreadSummary,
+    Account, AccountId, AccountStatus, Contact, ContactUse, Draft, DraftId, Label, LabelId,
+    MessageBatch, MessageBody, MessageHeader, NewAccount, NewLabel, SavedDraft, Secret, SettingKey,
+    SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId, ThreadSummary,
 };
 
 /// Key-value storage for app settings.
@@ -83,6 +83,29 @@ pub trait MailRepository: Send + Sync {
     /// Stores a body and makes its text searchable. Fails with `CoreError::NotFound` if the
     /// message is not stored.
     fn set_body(&self, account: AccountId, message: &str, body: &MessageBody) -> CoreResult<()>;
+}
+
+/// Storage for messages being written and for the contacts autocomplete suggests.
+pub trait ComposeRepository: Send + Sync {
+    /// Stores a new draft, or replaces the one with this id. Fails with `CoreError::NotFound`
+    /// if `id` names a draft that was deleted.
+    fn save_draft(&self, id: Option<DraftId>, draft: &Draft) -> CoreResult<DraftId>;
+    fn get_draft(&self, id: DraftId) -> CoreResult<Option<SavedDraft>>;
+    /// The account's drafts, most recently saved first.
+    fn list_drafts(&self, account: AccountId) -> CoreResult<Vec<SavedDraft>>;
+    /// Succeeds even if no draft has this id.
+    fn delete_draft(&self, id: DraftId) -> CoreResult<()>;
+
+    /// Counts each use, and keeps the newest display name and time seen.
+    fn record_contacts(&self, account: AccountId, uses: &[ContactUse]) -> CoreResult<()>;
+    /// Contacts whose address, name or any word of the name starts with `query`, ignoring
+    /// case: people the user has sent to first, then by use count, then most recent.
+    fn search_contacts(
+        &self,
+        account: AccountId,
+        query: &str,
+        limit: u32,
+    ) -> CoreResult<Vec<Contact>>;
 }
 
 /// Storage for each account's sync progress.

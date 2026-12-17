@@ -3,7 +3,9 @@
 use diesel::prelude::*;
 use diesel::sqlite::Sqlite;
 
-use crate::schema::{accounts, bodies, labels, messages, settings, sync_state, threads};
+use crate::schema::{
+    accounts, bodies, contacts, drafts, labels, messages, settings, sync_state, threads,
+};
 
 #[derive(Debug, Queryable, Selectable)]
 #[diesel(table_name = settings, check_for_backend(Sqlite))]
@@ -104,6 +106,10 @@ pub(crate) struct MessageRow {
     pub(crate) snippet: String,
     pub(crate) size: i64,
     pub(crate) has_body: bool,
+    pub(crate) cc_addrs: Option<String>,
+    pub(crate) reply_to: Option<String>,
+    pub(crate) message_id_header: Option<String>,
+    pub(crate) references_header: Option<String>,
 }
 
 #[derive(Debug, Insertable)]
@@ -118,6 +124,10 @@ pub(crate) struct NewMessageRow<'a> {
     pub(crate) date: i64,
     pub(crate) snippet: &'a str,
     pub(crate) size: i64,
+    pub(crate) cc_addrs: &'a str,
+    pub(crate) reply_to: &'a str,
+    pub(crate) message_id_header: &'a str,
+    pub(crate) references_header: &'a str,
 }
 
 #[derive(Debug, Queryable, Selectable)]
@@ -144,4 +154,45 @@ pub(crate) struct NewBodyRow<'a> {
     pub(crate) text: &'a str,
     pub(crate) html: Option<&'a str>,
     pub(crate) raw_size: i64,
+}
+
+#[derive(Debug, Queryable, Selectable)]
+#[diesel(table_name = drafts, check_for_backend(Sqlite))]
+pub(crate) struct DraftRow {
+    pub(crate) id: i64,
+    pub(crate) account_id: i64,
+    pub(crate) to_addrs: String,
+    pub(crate) cc_addrs: String,
+    pub(crate) bcc_addrs: String,
+    pub(crate) subject: String,
+    pub(crate) body_json: String,
+    pub(crate) reply_thread: Option<String>,
+    pub(crate) in_reply_to: Option<String>,
+    pub(crate) references_header: Option<String>,
+    pub(crate) updated_at: i64,
+}
+
+#[derive(Debug, Insertable, AsChangeset)]
+#[diesel(table_name = drafts, treat_none_as_null = true)]
+pub(crate) struct NewDraftRow<'a> {
+    pub(crate) account_id: i64,
+    pub(crate) to_addrs: &'a str,
+    pub(crate) cc_addrs: &'a str,
+    pub(crate) bcc_addrs: &'a str,
+    pub(crate) subject: &'a str,
+    pub(crate) body_json: &'a str,
+    pub(crate) reply_thread: Option<&'a str>,
+    pub(crate) in_reply_to: Option<&'a str>,
+    pub(crate) references_header: Option<&'a str>,
+    pub(crate) updated_at: i64,
+}
+
+#[derive(Debug, QueryableByName)]
+#[diesel(table_name = contacts, check_for_backend(Sqlite))]
+pub(crate) struct ContactRow {
+    pub(crate) email: String,
+    pub(crate) name: Option<String>,
+    pub(crate) use_count: i64,
+    pub(crate) sent_count: i64,
+    pub(crate) last_used_at: i64,
 }

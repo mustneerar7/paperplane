@@ -6,8 +6,8 @@ use diesel::sql_types::{BigInt, Text};
 use diesel::upsert::excluded;
 use paperplane_core::{
     AccountId, CoreError, CoreResult, Label, LabelId, LabelKind, MailRepository, MessageBatch,
-    MessageBody, MessageHeader, MessageId, NewLabel, NewMessage, SystemLabel, Thread, ThreadAction,
-    ThreadCursor, ThreadId, ThreadSummary, Timestamp,
+    MessageBody, MessageHeader, MessageId, NewLabel, NewMessage, ReplyHeaders, SystemLabel, Thread,
+    ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
 };
 
 use crate::error::DbError;
@@ -552,6 +552,10 @@ fn upsert_message(
             date: message.date.as_millis(),
             snippet: &message.snippet,
             size: message.size,
+            cc_addrs: &message.reply_headers.cc_addrs,
+            reply_to: &message.reply_headers.reply_to,
+            message_id_header: &message.reply_headers.message_id,
+            references_header: &message.reply_headers.references,
         })
         .on_conflict((messages::account_id, messages::remote_id))
         .do_update()
@@ -562,6 +566,10 @@ fn upsert_message(
             messages::date.eq(excluded(messages::date)),
             messages::snippet.eq(excluded(messages::snippet)),
             messages::size.eq(excluded(messages::size)),
+            messages::cc_addrs.eq(excluded(messages::cc_addrs)),
+            messages::reply_to.eq(excluded(messages::reply_to)),
+            messages::message_id_header.eq(excluded(messages::message_id_header)),
+            messages::references_header.eq(excluded(messages::references_header)),
         ))
         .returning(messages::id)
         .get_result(conn)
@@ -639,6 +647,13 @@ fn row_to_message(row: MessageRow) -> MessageHeader {
         snippet: row.snippet,
         size: row.size,
         has_body: row.has_body,
+        // Sync writes all four together, so one missing means the message predates them.
+        reply_headers: row.message_id_header.map(|message_id| ReplyHeaders {
+            cc_addrs: row.cc_addrs.unwrap_or_default(),
+            reply_to: row.reply_to.unwrap_or_default(),
+            message_id,
+            references: row.references_header.unwrap_or_default(),
+        }),
     }
 }
 
@@ -682,6 +697,7 @@ mod tests {
             snippet: format!("snippet{id}"),
             size: 100,
             label_remote_ids: strings(labels),
+            reply_headers: ReplyHeaders::default(),
         }
     }
 
@@ -1176,5 +1192,37 @@ mod tests {
             // It takes under 10 ms; the plain JOIN took 800.
             assert!(took.as_millis() < 100, "label {label} took {took:?}");
         }
+    }
+
+    #[test]
+    fn reply_headers_read_back_and_are_unknown_for_older_rows() {
+        let db = Database::open_in_memory().unwrap();
+        let mail = db.mail();
+        let account = add_account(&db, "ann@example.com");
+        let mut stored = message("m1", "t1", 1000, &["INBOX"]);
+        stored.reply_headers = ReplyHeaders {
+            cc_addrs: "cy@example.com".to_owned(),
+            reply_to: String::new(),
+            message_id: "<m1@example.com>".to_owned(),
+            references: "<m0@example.com>".to_owned(),
+        };
+        mail.upsert_messages(account, &batch(&[stored.clone()]))
+            .unwrap();
+        let read = |db: &Database| {
+            let thread = db
+                .mail()
+                .get_thread(inbox(db, account)[0].id)
+                .unwrap()
+                .unwrap();
+            thread.messages[0].reply_headers.clone()
+        };
+        assert_eq!(read(&db), Some(stored.reply_headers));
+
+        db.pool
+            .get()
+            .unwrap()
+            .batch_execute("UPDATE messages SET message_id_header = NULL")
+            .unwrap();
+        assert_eq!(read(&db), None);
     }
 }

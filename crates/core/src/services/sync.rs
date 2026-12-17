@@ -13,10 +13,10 @@ use crate::model::{
     AccountId, MailChanges, MessageBatch, MessageBody, ProviderKind, SyncState, SystemLabel,
     Thread, ThreadAction,
 };
-use crate::ports::{AccountRepository, MailRepository, SyncStateRepository};
+use crate::ports::{AccountRepository, ComposeRepository, MailRepository, SyncStateRepository};
 use crate::provider::{AccessTokens, MailProvider, MessageFilter};
 use crate::runtime::{CoreTask, blocking};
-use crate::services::AccountService;
+use crate::services::{AccountService, contact_uses};
 
 const INBOX_FIRST: MessageFilter = MessageFilter {
     label: Some(SystemLabel::Inbox),
@@ -105,6 +105,7 @@ pub(crate) struct SyncPorts {
     providers: HashMap<ProviderKind, Arc<dyn MailProvider>>,
     tokens: Arc<dyn AccessTokens>,
     mail: Arc<dyn MailRepository>,
+    compose: Arc<dyn ComposeRepository>,
     state: Arc<dyn SyncStateRepository>,
     bus: EventBus,
 }
@@ -116,6 +117,7 @@ impl SyncPorts {
             providers: inner.mail_providers.clone(),
             tokens: AccountService::new(inner).access_tokens(),
             mail: inner.mail.clone(),
+            compose: inner.compose.clone(),
             state: inner.sync_state.clone(),
             bus: inner.bus.clone(),
         }
@@ -137,6 +139,7 @@ impl SyncPorts {
             provider,
             tokens: self.tokens,
             mail: self.mail,
+            compose: self.compose,
             state: self.state,
             bus: self.bus,
         })
@@ -149,6 +152,7 @@ pub(crate) struct AccountSync {
     provider: Arc<dyn MailProvider>,
     tokens: Arc<dyn AccessTokens>,
     mail: Arc<dyn MailRepository>,
+    compose: Arc<dyn ComposeRepository>,
     state: Arc<dyn SyncStateRepository>,
     bus: EventBus,
 }
@@ -453,12 +457,26 @@ impl AccountSync {
             messages,
             history_id,
         };
-        let (mail, bus) = (self.mail.clone(), self.bus.clone());
+        let (mail, compose, bus) = (self.mail.clone(), self.compose.clone(), self.bus.clone());
         blocking(move || {
             if !gone.is_empty() {
                 mail.delete_messages(account, &gone)?;
             }
+            let ids: Vec<_> = batch.messages.iter().map(|m| m.remote_id.clone()).collect();
+            let new: HashSet<_> = mail.missing_messages(account, &ids)?.into_iter().collect();
             mail.upsert_messages(account, &batch)?;
+            // Only messages seen for the first time count, so a resync does not count twice.
+            // Outside the mail write's transaction: a crash in between loses a few counts,
+            // which only nudge autocomplete's order.
+            let uses: Vec<_> = batch
+                .messages
+                .iter()
+                .filter(|m| new.contains(&m.remote_id))
+                .flat_map(contact_uses)
+                .collect();
+            if !uses.is_empty() {
+                compose.record_contacts(account, &uses)?;
+            }
             bus.emit(CoreEvent::MailChanged(account));
             if let Some((done, total)) = progress {
                 bus.emit(CoreEvent::SyncProgress {
@@ -780,6 +798,23 @@ mod tests {
                 CoreEvent::SyncFinished(account)
             ]
         );
+    }
+
+    #[test]
+    fn mail_counts_toward_its_contacts_only_the_first_time_it_is_stored() {
+        let f = Fixture::new();
+        let account = synced(&f, mailbox(3));
+        f.mail_provider.expect_changes(Some(MailChanges {
+            relabelled: ids(&["m0", "m1"]),
+            history_id: "600".to_owned(),
+            ..MailChanges::default()
+        }));
+        block_on(f.core.sync().sync(account)).unwrap();
+
+        let contacts = f.compose.contacts(account);
+        assert_eq!(contacts.len(), 1);
+        assert_eq!(contacts[0].address.email, "bob@example.com");
+        assert_eq!((contacts[0].use_count, contacts[0].sent_count), (3, 0));
     }
 
     #[test]

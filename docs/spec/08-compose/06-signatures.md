@@ -13,6 +13,10 @@
 
 ## Algorithm
 
+### 0. Storage
+- Add a migration with `signatures`: `id`, `account_id`, `name`, `body_json`, `default_new`, `default_reply` and `updated_at`.
+- Add `Signature { id, account, name, body: RichDoc, default_new, default_reply }` and a `signature` field on `Draft`.
+
 ### 1. Settings page
 - Add a Signatures page to Settings, listing signatures grouped by account.
 - Edit each signature's name and body with the rich editor from step 03.

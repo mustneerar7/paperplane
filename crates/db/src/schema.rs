@@ -24,6 +24,34 @@ diesel::table! {
 }
 
 diesel::table! {
+    contacts (account_id, email_key) {
+        account_id -> BigInt,
+        email_key -> Text,
+        email -> Text,
+        name -> Nullable<Text>,
+        use_count -> BigInt,
+        sent_count -> BigInt,
+        last_used_at -> BigInt,
+    }
+}
+
+diesel::table! {
+    drafts (id) {
+        id -> BigInt,
+        account_id -> BigInt,
+        to_addrs -> Text,
+        cc_addrs -> Text,
+        bcc_addrs -> Text,
+        subject -> Text,
+        body_json -> Text,
+        reply_thread -> Nullable<Text>,
+        in_reply_to -> Nullable<Text>,
+        references_header -> Nullable<Text>,
+        updated_at -> BigInt,
+    }
+}
+
+diesel::table! {
     labels (id) {
         id -> BigInt,
         account_id -> BigInt,
@@ -54,6 +82,10 @@ diesel::table! {
         snippet -> Text,
         size -> BigInt,
         has_body -> Bool,
+        cc_addrs -> Nullable<Text>,
+        reply_to -> Nullable<Text>,
+        message_id_header -> Nullable<Text>,
+        references_header -> Nullable<Text>,
     }
 }
 
@@ -89,6 +121,8 @@ diesel::table! {
 }
 
 diesel::joinable!(bodies -> messages (message_id));
+diesel::joinable!(contacts -> accounts (account_id));
+diesel::joinable!(drafts -> accounts (account_id));
 diesel::joinable!(labels -> accounts (account_id));
 diesel::joinable!(message_labels -> labels (label_id));
 diesel::joinable!(message_labels -> messages (message_id));
@@ -100,6 +134,8 @@ diesel::joinable!(threads -> accounts (account_id));
 diesel::allow_tables_to_appear_in_same_query!(
     accounts,
     bodies,
+    contacts,
+    drafts,
     labels,
     message_labels,
     messages,

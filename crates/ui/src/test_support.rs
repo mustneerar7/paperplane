@@ -5,13 +5,13 @@ use std::time::{Duration, Instant};
 
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use paperplane_core::test_support::{
-    FakeAuthProvider, FakeMailProvider, InMemoryAccounts, InMemoryMail, InMemorySecretStore,
-    InMemorySettings, InMemorySyncState,
+    FakeAuthProvider, FakeMailProvider, InMemoryAccounts, InMemoryCompose, InMemoryMail,
+    InMemorySecretStore, InMemorySettings, InMemorySyncState,
 };
 use paperplane_core::{
     AccessGrant, Account, AccountId, AccountRepository, AccountStatus, Core, CoreBuilder,
     CoreError, CoreResult, CoreRuntime, LabelKind, LoginOutcome, NewAccount, NewLabel, NewMessage,
-    ProviderKind, Secret, SecretStore, SettingKey, SettingsRepository, Timestamp,
+    ProviderKind, ReplyHeaders, Secret, SecretStore, SettingKey, SettingsRepository, Timestamp,
 };
 
 use crate::store::{AppStore, Loadable};
@@ -25,6 +25,7 @@ pub(crate) fn core_with(settings: impl SettingsRepository + 'static) -> Core {
         .settings(Arc::new(settings))
         .accounts(Arc::new(InMemoryAccounts::new()))
         .mail(Arc::new(InMemoryMail::new()))
+        .compose(Arc::new(InMemoryCompose::new()))
         .sync_state(Arc::new(InMemorySyncState::new()))
         .secrets(Arc::new(InMemorySecretStore::new()))
         .build()
@@ -38,6 +39,7 @@ pub(crate) fn core_with_provider() -> (Core, Arc<FakeAuthProvider>) {
         .settings(Arc::new(InMemorySettings::new()))
         .accounts(Arc::new(InMemoryAccounts::new()))
         .mail(Arc::new(InMemoryMail::new()))
+        .compose(Arc::new(InMemoryCompose::new()))
         .sync_state(Arc::new(InMemorySyncState::new()))
         .secrets(Arc::new(InMemorySecretStore::new()))
         .auth_provider(provider.clone())
@@ -95,6 +97,7 @@ pub(crate) fn core_with_mail(
         .settings(Arc::new(InMemorySettings::new()))
         .accounts(accounts)
         .mail(Arc::new(InMemoryMail::with_sync_state(sync_state.clone())))
+        .compose(Arc::new(InMemoryCompose::new()))
         .sync_state(sync_state)
         .secrets(secrets)
         .auth_provider(Arc::new(auth))
@@ -115,6 +118,7 @@ pub(crate) fn inbox_message(id: &str, thread: &str, subject: &str) -> NewMessage
         snippet: String::new(),
         size: 100,
         label_remote_ids: vec!["INBOX".to_owned()],
+        reply_headers: ReplyHeaders::default(),
     }
 }
 

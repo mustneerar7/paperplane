@@ -82,6 +82,7 @@ impl Synced {
             .settings(db.settings())
             .accounts(db.accounts())
             .mail(db.mail())
+            .compose(db.compose())
             .sync_state(db.sync_state())
             .secrets(Arc::new(secrets))
             .auth_provider(Arc::new(auth))

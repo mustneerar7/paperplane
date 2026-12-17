@@ -4,8 +4,8 @@ use std::sync::Arc;
 use futures::future::try_join_all;
 use paperplane_core::{
     AccessTokens, AccountId, CoreResult, LabelKind, MailChanges, MailProvider, MessageBody,
-    MessageFilter, NewLabel, NewMessage, ProviderFuture, ProviderKind, SystemLabel, ThreadAction,
-    Timestamp,
+    MessageFilter, NewLabel, NewMessage, ProviderFuture, ProviderKind, ReplyHeaders, SystemLabel,
+    ThreadAction, Timestamp,
 };
 
 use crate::api::{GmailApi, GmailLabel, GmailMessage, History, Mailbox};
@@ -197,6 +197,12 @@ fn changes(history: History) -> MailChanges {
 
 fn new_message(message: GmailMessage) -> NewMessage {
     let header = |name| message.header(name).unwrap_or_default().to_owned();
+    let reply_headers = ReplyHeaders {
+        cc_addrs: header("Cc"),
+        reply_to: header("Reply-To"),
+        message_id: header("Message-ID"),
+        references: header("References"),
+    };
     NewMessage {
         from_addr: header("From"),
         to_addrs: header("To"),
@@ -208,6 +214,7 @@ fn new_message(message: GmailMessage) -> NewMessage {
         remote_id: message.id,
         thread_remote_id: message.thread_id,
         label_remote_ids: message.label_ids,
+        reply_headers,
     }
 }
 
@@ -311,6 +318,8 @@ mod tests {
                 "snippet":"Tom &amp; Ann&#39;s &lt;3 &amp;lt;","internalDate":"1765843200000",
                 "sizeEstimate":2048,"payload":{"headers":[
                     {"name":"From","value":"Bob <bob@example.com>"},
+                    {"name":"Cc","value":"cy@example.com"},
+                    {"name":"Message-Id","value":"<m1@example.com>"},
                     {"name":"Date","value":"Thu, 1 Jan 1970 00:00:00 +0000"}]}}"#,
         )
         .await;
@@ -332,6 +341,12 @@ mod tests {
                 snippet: "Tom & Ann's <3 &lt;".to_owned(),
                 size: 2048,
                 label_remote_ids: vec!["INBOX".to_owned()],
+                reply_headers: ReplyHeaders {
+                    cc_addrs: "cy@example.com".to_owned(),
+                    reply_to: String::new(),
+                    message_id: "<m1@example.com>".to_owned(),
+                    references: String::new(),
+                },
             }]
         );
     }

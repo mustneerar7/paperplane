@@ -34,6 +34,10 @@
 - Focus To for a new message and the body for a reply.
 - Reopen a saved draft when its row in the Drafts list is opened.
 
-### 5. Errors
+### 5. Autosave
+- Save the open draft 2 seconds after the last edit, and when the window closes with Save chosen.
+- Delete the draft once the message is sent or discarded.
+
+### 6. Errors
 - Show send failures in a bar under the title bar, with the error and a Retry button.
 - Use no blur and no bounce in any of the window's motion.

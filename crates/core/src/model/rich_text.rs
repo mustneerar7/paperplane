@@ -1,0 +1,131 @@
+//! The formatted text of a message body or signature: a list of blocks, each a run of styled
+//! text. Only the data lives here; turning it into HTML and editing it come later.
+
+/// A body as blocks, top to bottom. An empty document has no blocks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RichDoc {
+    pub blocks: Vec<Block>,
+}
+
+impl RichDoc {
+    /// One paragraph per line of `text`, unstyled.
+    pub fn from_plain_text(text: &str) -> Self {
+        Self {
+            blocks: text.lines().map(Block::paragraph).collect(),
+        }
+    }
+
+    /// Whether it holds no text, ignoring empty paragraphs.
+    pub fn is_empty(&self) -> bool {
+        self.blocks
+            .iter()
+            .all(|block| block.runs.iter().all(|run| run.text.trim().is_empty()))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    pub kind: BlockKind,
+    pub runs: Vec<Run>,
+    /// Part of the inserted signature, so it can be found and swapped later.
+    pub signature: bool,
+}
+
+impl Block {
+    pub fn paragraph(text: &str) -> Self {
+        Self {
+            kind: BlockKind::Paragraph,
+            runs: vec![Run::plain(text)],
+            signature: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockKind {
+    Paragraph,
+    Heading1,
+    Heading2,
+    /// `depth` counts from 0 for a top-level item.
+    ListItem {
+        ordered: bool,
+        depth: u8,
+    },
+    Quote,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Run {
+    pub text: String,
+    pub marks: Marks,
+    pub link: Option<String>,
+}
+
+impl Run {
+    pub fn plain(text: &str) -> Self {
+        Self {
+            text: text.to_owned(),
+            marks: Marks::NONE,
+            link: None,
+        }
+    }
+}
+
+/// The inline styles of a run, as a set.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub struct Marks(u8);
+
+impl Marks {
+    pub const NONE: Self = Self(0);
+    pub const BOLD: Self = Self(1);
+    pub const ITALIC: Self = Self(1 << 1);
+    pub const UNDERLINE: Self = Self(1 << 2);
+    pub const STRIKE: Self = Self(1 << 3);
+    const ALL: u8 = 0b1111;
+
+    /// Unknown bits, such as from a newer version of the app, are dropped.
+    pub fn from_bits(bits: u8) -> Self {
+        Self(bits & Self::ALL)
+    }
+
+    pub fn bits(self) -> u8 {
+        self.0
+    }
+
+    pub fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    #[must_use]
+    pub fn with(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    #[must_use]
+    pub fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_text_becomes_one_paragraph_per_line() {
+        let doc = RichDoc::from_plain_text("Hi Ana,\n\nSee you Monday.");
+        assert_eq!(doc.blocks.len(), 3);
+        assert_eq!(doc.blocks[2], Block::paragraph("See you Monday."));
+        assert!(!doc.is_empty());
+        assert!(RichDoc::from_plain_text("\n  \n").is_empty());
+    }
+
+    #[test]
+    fn marks_combine_as_a_set() {
+        let marks = Marks::BOLD.with(Marks::ITALIC);
+        assert!(marks.contains(Marks::BOLD));
+        assert!(!marks.contains(Marks::UNDERLINE));
+        assert_eq!(marks.without(Marks::BOLD), Marks::ITALIC);
+        assert_eq!(Marks::from_bits(0xff).bits(), 0b1111);
+    }
+}

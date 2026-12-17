@@ -51,6 +51,7 @@
 - tokio 1.54, futures 0.3, thiserror 2, anyhow 1, tracing 0.1 and tracing-subscriber.
 - directories 6 resolves the data and config folders.
 - serde and serde_json handle Gmail API payloads, and mail-parser 1.0 handles raw messages.
+- The db crate uses serde_json to store a draft's formatted body, so core keeps no serde derives.
 - unicode-segmentation 1.14 finds grapheme boundaries for text input, and GPUI already depends on it.
 
 ## Crate names

@@ -223,6 +223,18 @@ pub struct MessageHeader {
     pub snippet: String,
     pub size: i64,
     pub has_body: bool,
+    /// `None` for a message stored before these headers were synced.
+    pub reply_headers: Option<ReplyHeaders>,
+}
+
+/// The headers a reply or reply-all needs from the message it answers. Each is the header's
+/// raw value, or empty when the message has none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReplyHeaders {
+    pub cc_addrs: String,
+    pub reply_to: String,
+    pub message_id: String,
+    pub references: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -246,6 +258,7 @@ pub struct NewMessage {
     pub snippet: String,
     pub size: i64,
     pub label_remote_ids: Vec<String>,
+    pub reply_headers: ReplyHeaders,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

@@ -30,6 +30,7 @@
 
 ### 3. Autocomplete
 - Search the `contacts` table from step 02 as the user types, for the From account only.
+- Fill `contacts` once from mail stored before step 02, since sync only counts messages it stores for the first time.
 - Match the start of the name, any word of the name, or the start of the address.
 - Rank addresses the user has sent to first, then by use count, then by most recent use.
 - Show up to 6 suggestions; Up and Down move, Enter or Tab accepts, Esc closes the list.

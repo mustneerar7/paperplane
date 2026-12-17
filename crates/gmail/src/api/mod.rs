@@ -139,6 +139,10 @@ impl Mailbox {
             ("metadataHeaders", "To"),
             ("metadataHeaders", "Subject"),
             ("metadataHeaders", "Date"),
+            ("metadataHeaders", "Cc"),
+            ("metadataHeaders", "Reply-To"),
+            ("metadataHeaders", "Message-ID"),
+            ("metadataHeaders", "References"),
         ];
         self.find(&["messages", id], &query, "message").await
     }

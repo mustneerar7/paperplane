@@ -15,27 +15,31 @@
 
 ### 1. Core types
 - `Address { name: Option<String>, email: String }`, parsed and printed per RFC 5322.
-- `RichDoc { blocks: Vec<Block> }`, defined in step 03 and stored as JSON.
-- `Draft { id, account, to, cc, bcc: Vec<Address>, subject, body: RichDoc, signature: Option<SignatureId>, reply: Option<ReplyContext> }`.
+- `RichDoc { blocks: Vec<Block> }` holds the data only; step 03 adds the editing operations.
+- `Draft { account, to, cc, bcc: Vec<Address>, subject, body: RichDoc, reply: Option<ReplyContext> }`, with its id kept apart in `SavedDraft`.
 - `ReplyContext { thread_remote_id, in_reply_to, references }`, set only for reply, reply all and forward.
-- `Signature { id, account, name, body: RichDoc, default_new: bool, default_reply: bool }`.
+- `Contact` and `ContactUse` carry autocomplete's counts, and `ReplyHeaders` carries the headers a reply needs.
+- The signature types and field arrive with step 06.
 
 ### 2. Service
-- Add `ComposeService` on `Core`, next to `PreferencesService`, for save, load, discard and send.
+- Add a `ComposeRepository` port for drafts and contacts, required by `CoreBuilder` like the others.
+- Add `ComposeService` on `Core`, next to `PreferencesService`, for save, load, list, discard and contact search.
 - Run its database work with `spawn_blocking`, as `PreferencesService` does.
 
 ### 3. Migration
-- Add `cc_addrs`, `reply_to`, `message_id_header` and `references` columns to `messages`, all nullable.
-- Add `drafts` with `id`, `account_id`, `draft_json` and `updated_at`.
-- Add `signatures` with `id`, `account_id`, `name`, `body_json`, `default_new`, `default_reply` and `updated_at`.
-- Add `contacts` with `account_id`, `email`, `name`, `use_count`, `sent_count` and `last_used_at`, unique on account and email.
-- Delete an account's drafts, signatures and contacts when the account is removed.
+- Add nullable `cc_addrs`, `reply_to`, `message_id_header` and `references_header` columns to `messages`.
+- The last is not called `references`, since `REFERENCES` is an SQL keyword.
+- Add `drafts` with one column per field, address lists as header text, and only the body as JSON.
+- Keep the JSON format in the db crate, so core's types carry no serde derives.
+- Add `contacts` keyed by account and lowercased address, with the address as last written, `name`, `use_count`, `sent_count` and `last_used_at`.
+- Delete an account's drafts and contacts with the account, through `ON DELETE CASCADE`.
 
 ### 4. Sync
 - Add Cc, Reply-To, Message-ID and References to the `metadataHeaders` the Gmail client asks for.
-- Fill the new columns from those headers, and upsert every From, To and Cc address into `contacts`.
+- Fill the new columns from those headers.
+- For messages stored for the first time, count the sender of received mail and the To and Cc of sent mail in `contacts`.
+- Skip drafts and invalid addresses, so neither is suggested.
 - Leave rows synced before the migration alone; step 08 fetches their headers when they are replied to.
 
 ### 5. Autosave
-- Save the open draft 2 seconds after the last edit, and when the window closes with Save chosen.
-- Delete the draft row once the message is sent or discarded.
+- The service is ready for it; the window starts saving in step 09, once it has real fields.

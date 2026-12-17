@@ -22,13 +22,15 @@ pub mod test_support;
 pub use error::{AuthError, CoreError, CoreResult};
 pub use events::{CoreEvent, EventBus, EventReceiver, EventRecvError};
 pub use model::{
-    Account, AccountId, AccountStatus, Appearance, Avatar, Label, LabelId, LabelKind, MailChanges,
-    MessageBatch, MessageBody, MessageHeader, MessageId, NewAccount, NewLabel, NewMessage,
-    ProviderKind, Secret, SettingKey, SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor,
-    ThreadId, ThreadSummary, Timestamp,
+    Account, AccountId, AccountStatus, Address, Appearance, Avatar, Block, BlockKind, Contact,
+    ContactUse, Draft, DraftId, Label, LabelId, LabelKind, MailChanges, Marks, MessageBatch,
+    MessageBody, MessageHeader, MessageId, NewAccount, NewLabel, NewMessage, ProviderKind,
+    ReplyContext, ReplyHeaders, RichDoc, Run, SavedDraft, Secret, SettingKey, SyncState,
+    SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
 };
 pub use ports::{
-    AccountRepository, MailRepository, SecretStore, SettingsRepository, SyncStateRepository,
+    AccountRepository, ComposeRepository, MailRepository, SecretStore, SettingsRepository,
+    SyncStateRepository,
 };
 pub use provider::{
     AccessGrant, AccessTokens, AuthProvider, LoginOutcome, LoginSession, MailProvider,
@@ -36,8 +38,8 @@ pub use provider::{
 };
 pub use runtime::{CoreRuntime, CoreTask};
 pub use services::{
-    AccountService, CounterService, LoginHandle, MailService, PreferencesService, SignOutOutcome,
-    SyncService,
+    AccountService, ComposeService, CounterService, LoginHandle, MailService, PreferencesService,
+    SignOutOutcome, SyncService,
 };
 
 use crate::services::{Scheduler, TokenCache};
@@ -55,6 +57,7 @@ pub(crate) struct Inner {
     pub(crate) settings: Arc<dyn SettingsRepository>,
     pub(crate) accounts: Arc<dyn AccountRepository>,
     pub(crate) mail: Arc<dyn MailRepository>,
+    pub(crate) compose: Arc<dyn ComposeRepository>,
     pub(crate) sync_state: Arc<dyn SyncStateRepository>,
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) providers: Arc<HashMap<ProviderKind, Arc<dyn AuthProvider>>>,
@@ -83,6 +86,10 @@ impl Core {
 
     pub fn mail(&self) -> MailService<'_> {
         MailService::new(&self.inner)
+    }
+
+    pub fn compose(&self) -> ComposeService<'_> {
+        ComposeService::new(&self.inner)
     }
 
     pub fn sync(&self) -> SyncService<'_> {
@@ -114,6 +121,7 @@ pub struct CoreBuilder {
     settings: Option<Arc<dyn SettingsRepository>>,
     accounts: Option<Arc<dyn AccountRepository>>,
     mail: Option<Arc<dyn MailRepository>>,
+    compose: Option<Arc<dyn ComposeRepository>>,
     sync_state: Option<Arc<dyn SyncStateRepository>>,
     secrets: Option<Arc<dyn SecretStore>>,
     providers: HashMap<ProviderKind, Arc<dyn AuthProvider>>,
@@ -128,6 +136,7 @@ impl CoreBuilder {
             settings: None,
             accounts: None,
             mail: None,
+            compose: None,
             sync_state: None,
             secrets: None,
             providers: HashMap::new(),
@@ -146,6 +155,10 @@ impl CoreBuilder {
     }
     pub fn mail(mut self, mail: Arc<dyn MailRepository>) -> Self {
         self.mail = Some(mail);
+        self
+    }
+    pub fn compose(mut self, compose: Arc<dyn ComposeRepository>) -> Self {
+        self.compose = Some(compose);
         self
     }
     pub fn sync_state(mut self, sync_state: Arc<dyn SyncStateRepository>) -> Self {
@@ -178,6 +191,7 @@ impl CoreBuilder {
             .accounts
             .ok_or(CoreBuildError::MissingPort("accounts"))?;
         let mail = self.mail.ok_or(CoreBuildError::MissingPort("mail"))?;
+        let compose = self.compose.ok_or(CoreBuildError::MissingPort("compose"))?;
         let sync_state = self
             .sync_state
             .ok_or(CoreBuildError::MissingPort("sync_state"))?;
@@ -189,6 +203,7 @@ impl CoreBuilder {
                 settings,
                 accounts,
                 mail,
+                compose,
                 sync_state,
                 secrets,
                 providers: Arc::new(self.providers),
@@ -208,6 +223,7 @@ impl fmt::Debug for CoreBuilder {
             .field("settings", &self.settings.is_some())
             .field("accounts", &self.accounts.is_some())
             .field("mail", &self.mail.is_some())
+            .field("compose", &self.compose.is_some())
             .field("sync_state", &self.sync_state.is_some())
             .field("secrets", &self.secrets.is_some())
             .field("providers", &self.providers.keys().collect::<Vec<_>>())
@@ -231,7 +247,8 @@ pub enum CoreBuildError {
 mod tests {
     use super::*;
     use crate::test_support::{
-        InMemoryAccounts, InMemoryMail, InMemorySecretStore, InMemorySettings, InMemorySyncState,
+        InMemoryAccounts, InMemoryCompose, InMemoryMail, InMemorySecretStore, InMemorySettings,
+        InMemorySyncState,
     };
 
     #[test]
@@ -260,11 +277,23 @@ mod tests {
     }
 
     #[test]
+    fn build_without_compose_port_fails() {
+        let result = CoreBuilder::new(CoreRuntime::new().unwrap())
+            .settings(Arc::new(InMemorySettings::new()))
+            .accounts(Arc::new(InMemoryAccounts::new()))
+            .mail(Arc::new(InMemoryMail::new()))
+            .secrets(Arc::new(InMemorySecretStore::new()))
+            .build();
+        assert_eq!(result.err(), Some(CoreBuildError::MissingPort("compose")));
+    }
+
+    #[test]
     fn build_without_sync_state_port_fails() {
         let result = CoreBuilder::new(CoreRuntime::new().unwrap())
             .settings(Arc::new(InMemorySettings::new()))
             .accounts(Arc::new(InMemoryAccounts::new()))
             .mail(Arc::new(InMemoryMail::new()))
+            .compose(Arc::new(InMemoryCompose::new()))
             .secrets(Arc::new(InMemorySecretStore::new()))
             .build();
         assert_eq!(
@@ -279,6 +308,7 @@ mod tests {
             .settings(Arc::new(InMemorySettings::new()))
             .accounts(Arc::new(InMemoryAccounts::new()))
             .mail(Arc::new(InMemoryMail::new()))
+            .compose(Arc::new(InMemoryCompose::new()))
             .sync_state(Arc::new(InMemorySyncState::new()))
             .build();
         assert_eq!(result.err(), Some(CoreBuildError::MissingPort("secrets")));
@@ -290,6 +320,7 @@ mod tests {
             .settings(Arc::new(InMemorySettings::new()))
             .accounts(Arc::new(InMemoryAccounts::new()))
             .mail(Arc::new(InMemoryMail::new()))
+            .compose(Arc::new(InMemoryCompose::new()))
             .sync_state(Arc::new(InMemorySyncState::new()))
             .secrets(Arc::new(InMemorySecretStore::new()))
             .build();

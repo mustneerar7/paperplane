@@ -10,12 +10,14 @@ use futures::channel::oneshot;
 
 use crate::error::{CoreError, CoreResult};
 use crate::model::{
-    Account, AccountId, AccountStatus, Label, LabelId, MailChanges, MessageBatch, MessageBody,
-    MessageHeader, MessageId, NewAccount, NewLabel, NewMessage, ProviderKind, Secret, SettingKey,
-    SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
+    Account, AccountId, AccountStatus, Contact, ContactUse, Draft, DraftId, Label, LabelId,
+    MailChanges, MessageBatch, MessageBody, MessageHeader, MessageId, NewAccount, NewLabel,
+    NewMessage, ProviderKind, SavedDraft, Secret, SettingKey, SyncState, SystemLabel, Thread,
+    ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
 };
 use crate::ports::{
-    AccountRepository, MailRepository, SecretStore, SettingsRepository, SyncStateRepository,
+    AccountRepository, ComposeRepository, MailRepository, SecretStore, SettingsRepository,
+    SyncStateRepository,
 };
 use crate::provider::{
     AccessGrant, AccessTokens, AuthProvider, LoginOutcome, LoginSession, MailProvider,
@@ -198,6 +200,7 @@ impl MailState {
             snippet: m.snippet.clone(),
             size: m.size,
             has_body: self.bodies.contains_key(&(*account, m.remote_id.clone())),
+            reply_headers: Some(m.reply_headers.clone()),
         }
     }
 
@@ -444,6 +447,153 @@ impl MailRepository for InMemoryMail {
         let key = (account, message.to_owned());
         state.bodies.insert(key, body.clone());
         Ok(())
+    }
+}
+
+/// A [`ComposeRepository`] that keeps drafts and contacts in lists. Saving stamps drafts with
+/// a counter, not the clock, so tests see a stable order.
+#[derive(Debug, Default)]
+pub struct InMemoryCompose {
+    state: Mutex<ComposeState>,
+}
+
+#[derive(Debug, Default)]
+struct ComposeState {
+    last_id: i64,
+    drafts: Vec<SavedDraft>,
+    contacts: Vec<(AccountId, Contact)>,
+}
+
+impl InMemoryCompose {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Every contact of the account, in the order first seen.
+    pub fn contacts(&self, account: AccountId) -> Vec<Contact> {
+        lock(&self.state)
+            .contacts
+            .iter()
+            .filter(|(a, _)| *a == account)
+            .map(|(_, c)| c.clone())
+            .collect()
+    }
+}
+
+impl ComposeRepository for InMemoryCompose {
+    fn save_draft(&self, id: Option<DraftId>, draft: &Draft) -> CoreResult<DraftId> {
+        let mut state = lock(&self.state);
+        state.last_id += 1;
+        let updated_at = Timestamp::from_millis(state.last_id);
+        let id = match id {
+            Some(id) => {
+                let saved = state
+                    .drafts
+                    .iter_mut()
+                    .find(|d| d.id == id)
+                    .ok_or(CoreError::NotFound("draft"))?;
+                saved.draft = draft.clone();
+                saved.updated_at = updated_at;
+                id
+            }
+            None => {
+                let id = DraftId::new(state.last_id);
+                state.drafts.push(SavedDraft {
+                    id,
+                    draft: draft.clone(),
+                    updated_at,
+                });
+                id
+            }
+        };
+        Ok(id)
+    }
+
+    fn get_draft(&self, id: DraftId) -> CoreResult<Option<SavedDraft>> {
+        Ok(lock(&self.state)
+            .drafts
+            .iter()
+            .find(|d| d.id == id)
+            .cloned())
+    }
+
+    fn list_drafts(&self, account: AccountId) -> CoreResult<Vec<SavedDraft>> {
+        let mut drafts: Vec<_> = lock(&self.state)
+            .drafts
+            .iter()
+            .filter(|d| d.draft.account == account)
+            .cloned()
+            .collect();
+        drafts.sort_by_key(|d| Reverse(d.updated_at));
+        Ok(drafts)
+    }
+
+    fn delete_draft(&self, id: DraftId) -> CoreResult<()> {
+        lock(&self.state).drafts.retain(|d| d.id != id);
+        Ok(())
+    }
+
+    fn record_contacts(&self, account: AccountId, uses: &[ContactUse]) -> CoreResult<()> {
+        let mut state = lock(&self.state);
+        for used in uses {
+            let key = used.address.key();
+            let found = state
+                .contacts
+                .iter_mut()
+                .find(|(a, c)| *a == account && c.address.key() == key);
+            let contact = match found {
+                Some((_, contact)) => contact,
+                None => {
+                    state.contacts.push((
+                        account,
+                        Contact {
+                            address: used.address.clone(),
+                            use_count: 0,
+                            sent_count: 0,
+                            last_used_at: used.at,
+                        },
+                    ));
+                    &mut state.contacts.last_mut().expect("just pushed").1
+                }
+            };
+            contact.use_count += 1;
+            contact.sent_count += i64::from(used.sent);
+            if used.at >= contact.last_used_at {
+                contact.last_used_at = used.at;
+                if used.address.name.is_some() {
+                    contact.address.name.clone_from(&used.address.name);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn search_contacts(
+        &self,
+        account: AccountId,
+        query: &str,
+        limit: u32,
+    ) -> CoreResult<Vec<Contact>> {
+        let query = query.to_lowercase();
+        let mut found: Vec<_> = self
+            .contacts(account)
+            .into_iter()
+            .filter(|c| {
+                let name = c.address.name.as_deref().unwrap_or_default().to_lowercase();
+                c.address.key().starts_with(&query)
+                    || name.split_whitespace().any(|word| word.starts_with(&query))
+                    || name.starts_with(&query)
+            })
+            .collect();
+        found.sort_by_key(|c| {
+            (
+                Reverse(c.sent_count > 0),
+                Reverse(c.use_count),
+                Reverse(c.last_used_at),
+            )
+        });
+        found.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        Ok(found)
     }
 }
 

@@ -5,13 +5,14 @@ use std::time::{Duration, Instant};
 
 use crate::error::{CoreError, CoreResult};
 use crate::model::{
-    AccountId, AccountStatus, MessageBatch, NewAccount, NewMessage, ProviderKind, Secret, Timestamp,
+    AccountId, AccountStatus, MessageBatch, NewAccount, NewMessage, ProviderKind, ReplyHeaders,
+    Secret, Timestamp,
 };
 use crate::ports::{AccountRepository, MailRepository, SecretStore};
 use crate::provider::{AccessGrant, LoginOutcome};
 use crate::test_support::{
-    FakeAuthProvider, FakeMailProvider, InMemoryAccounts, InMemoryMail, InMemorySecretStore,
-    InMemorySettings, InMemorySyncState,
+    FakeAuthProvider, FakeMailProvider, InMemoryAccounts, InMemoryCompose, InMemoryMail,
+    InMemorySecretStore, InMemorySettings, InMemorySyncState,
 };
 use crate::{Core, CoreBuilder, CoreRuntime};
 
@@ -19,6 +20,7 @@ pub(crate) struct Fixture {
     pub(crate) core: Core,
     pub(crate) accounts: Arc<InMemoryAccounts>,
     pub(crate) mail: Arc<InMemoryMail>,
+    pub(crate) compose: Arc<InMemoryCompose>,
     pub(crate) sync_state: Arc<InMemorySyncState>,
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) provider: Arc<FakeAuthProvider>,
@@ -42,12 +44,14 @@ impl Fixture {
         let accounts = Arc::new(InMemoryAccounts::new());
         let sync_state = Arc::new(InMemorySyncState::new());
         let mail = Arc::new(InMemoryMail::with_sync_state(sync_state.clone()));
+        let compose = Arc::new(InMemoryCompose::new());
         let provider = Arc::new(FakeAuthProvider::new());
         let mail_provider = Arc::new(FakeMailProvider::new());
         let mut builder = CoreBuilder::new(CoreRuntime::new().unwrap())
             .settings(Arc::new(InMemorySettings::new()))
             .accounts(accounts.clone())
             .mail(mail.clone())
+            .compose(compose.clone())
             .sync_state(sync_state.clone())
             .secrets(secrets.clone());
         if with_provider {
@@ -59,6 +63,7 @@ impl Fixture {
             core: builder.build().unwrap(),
             accounts,
             mail,
+            compose,
             sync_state,
             secrets,
             provider,
@@ -112,6 +117,7 @@ pub(crate) fn mailbox(count: usize) -> Vec<NewMessage> {
             } else {
                 vec![]
             },
+            reply_headers: ReplyHeaders::default(),
         })
         .collect()
 }

@@ -4,17 +4,21 @@
 //! nor the database leaks its internals to the other.
 
 mod account;
+mod compose;
 mod mail;
+mod rich_text;
 mod secret;
 mod setting;
 mod time;
 
 pub use account::{Account, AccountId, AccountStatus, Avatar, NewAccount, ProviderKind};
+pub use compose::{Address, Contact, ContactUse, Draft, DraftId, ReplyContext, SavedDraft};
 pub use mail::{
     Label, LabelId, LabelKind, MailChanges, MessageBatch, MessageBody, MessageHeader, MessageId,
-    NewLabel, NewMessage, SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId,
-    ThreadSummary,
+    NewLabel, NewMessage, ReplyHeaders, SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor,
+    ThreadId, ThreadSummary,
 };
+pub use rich_text::{Block, BlockKind, Marks, RichDoc, Run};
 pub use secret::Secret;
 pub use setting::{Appearance, SettingKey};
 pub use time::Timestamp;

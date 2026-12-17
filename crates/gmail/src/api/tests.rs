@@ -111,7 +111,19 @@ async fn message_metadata_is_read() {
         .filter(|(name, _)| name == "metadataHeaders")
         .map(|(_, value)| value.into_owned())
         .collect();
-    assert_eq!(asked, ["From", "To", "Subject", "Date"]);
+    assert_eq!(
+        asked,
+        [
+            "From",
+            "To",
+            "Subject",
+            "Date",
+            "Cc",
+            "Reply-To",
+            "Message-ID",
+            "References"
+        ]
+    );
 }
 
 #[tokio::test]

@@ -28,6 +28,9 @@ pub(crate) enum DbError {
     )]
     NewerSchema(Vec<String>),
 
+    #[error("unreadable JSON: {0}")]
+    Json(#[from] serde_json::Error),
+
     // Never fall back to a default silently: a bad value means a bug or a damaged file.
     #[error("unrecognised value {value:?} stored in {column}")]
     UnknownValue { column: &'static str, value: String },

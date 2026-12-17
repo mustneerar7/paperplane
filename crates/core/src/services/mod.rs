@@ -1,6 +1,7 @@
 //! Application services: the counter, accounts, preferences and mail sync.
 
 mod accounts;
+mod compose;
 mod counter;
 #[cfg(test)]
 mod fixture;
@@ -11,6 +12,8 @@ mod sync;
 mod tokens;
 
 pub use accounts::{AccountService, LoginHandle, SignOutOutcome};
+pub use compose::ComposeService;
+pub(crate) use compose::contact_uses;
 pub use counter::CounterService;
 pub use mail::MailService;
 pub use preferences::PreferencesService;

@@ -71,6 +71,7 @@ fn build_core(paths: &AppPaths, gmail: Option<GoogleAuth>, api: GmailApi) -> Res
         .settings(db.settings())
         .accounts(db.accounts())
         .mail(db.mail())
+        .compose(db.compose())
         .sync_state(db.sync_state())
         .secrets(Arc::new(KeychainSecretStore::new()))
         .mail_provider(Arc::new(api));
@@ -146,6 +147,7 @@ mod tests {
             .settings(db.settings())
             .accounts(db.accounts())
             .mail(db.mail())
+            .compose(db.compose())
             .sync_state(db.sync_state())
             .secrets(secrets.clone())
             .auth_provider(Arc::new(gmail))
