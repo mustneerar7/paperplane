@@ -65,6 +65,8 @@ ego-tree = "0.11"
 # read files nor fetch the stylesheets a message links to.
 css-inline = { version = "0.28", default-features = false }
 csscolorparser = "0.9"
+# Caret moves and deletes step over whole emoji and accented letters, not single code points.
+unicode-segmentation = "1.14"
 toml = "1"
 # The default `v1` feature keeps the classic `Entry` API on the native macOS Keychain store.
 keyring = "4.2"

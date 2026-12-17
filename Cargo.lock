@@ -4315,6 +4315,7 @@ dependencies = [
  "paperplane-core",
  "scraper",
  "tracing",
+ "unicode-segmentation",
 ]
 
 [[package]]

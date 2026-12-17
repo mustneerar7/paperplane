@@ -6,6 +6,7 @@ mod dropdown;
 mod heading;
 mod icon;
 mod nav_item;
+mod text_input;
 mod tooltip;
 
 pub(crate) use app_bar::app_bar;
@@ -16,3 +17,4 @@ pub(crate) use dropdown::Dropdown;
 pub(crate) use heading::heading;
 pub(crate) use icon::{IconName, icon};
 pub(crate) use nav_item::nav_item;
+pub(crate) use text_input::{TextInput, TextInputEvent};
