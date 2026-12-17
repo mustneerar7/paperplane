@@ -39,12 +39,14 @@
 - [05-app](05-app/README.md) — the binary that wires every layer together.
 - [06-gmail-auth](06-gmail-auth/README.md) — Google sign-in with OAuth, PKCE and the Keychain.
 - [07-gmail-sync](07-gmail-sync/README.md) — first inbox sync through the Gmail API.
+- [08-compose](08-compose/README.md) — compose, format and send mail, with Cc, Bcc and signatures.
 
 ## Milestones
 - M0 Scaffold: modules 01 to 05.
 - M1 Gmail login: module 06.
 - M2 First inbox: module 07.
-- M3 Later: compose and send, search UI, more providers, packaging.
+- M3 Compose and send: module 08.
+- Later: search UI, more providers, packaging.
 
 ## Decisions and verified facts
 - Read [decisions.md](decisions.md) before starting, since it records versions and why each was picked.

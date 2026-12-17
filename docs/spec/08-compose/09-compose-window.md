@@ -1,0 +1,39 @@
+# Step 09 — Compose window
+
+## What
+- Replacing the placeholder `ComposeView` with the real window that hosts steps 01 to 08.
+
+## Why
+- The window is where every part of the composer meets the user.
+
+## What we want
+- Everything for one message fits in one window, with Send always in reach.
+- The window keeps today's 720×560 default size and 480×360 minimum.
+
+## Algorithm
+
+### 1. Layout
+- Put Send at the right end of the title bar, in the accent colour.
+- Below the title bar, show the header rows from step 05, each 32px tall, with no visible line between them.
+- Below the headers, show the format bar on the theme's tinted background.
+- Fill the rest with the body editor from step 03, which scrolls on its own.
+
+### 2. Format bar
+- Show H1, H2, Bold, Italic, Underline, Strikethrough, bulleted list, numbered list, Quote and Link.
+- Show each button as active when the caret or whole selection has that format.
+- Show the signature dropdown from step 06 at the right end.
+
+### 3. Shortcuts
+- Cmd-Enter sends, and Tab and Shift-Tab move between fields.
+- Cmd-Z and Cmd-Shift-Z undo and redo in the focused field.
+- Cmd-W closes, asking Save draft, Discard or Cancel if anything was typed.
+- Close silently when nothing was typed, and delete the empty draft.
+
+### 4. Opening
+- Keep `ComposeView::open` for a new message, and add `open_reply(context)` for step 08.
+- Focus To for a new message and the body for a reply.
+- Reopen a saved draft when its row in the Drafts list is opened.
+
+### 5. Errors
+- Show send failures in a bar under the title bar, with the error and a Retry button.
+- Use no blur and no bounce in any of the window's motion.
