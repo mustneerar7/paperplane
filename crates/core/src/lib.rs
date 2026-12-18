@@ -25,8 +25,9 @@ pub use model::{
     Account, AccountId, AccountStatus, Address, Appearance, Avatar, Block, BlockKind, Contact,
     ContactUse, Draft, DraftId, Label, LabelId, LabelKind, MailChanges, Marks, MessageBatch,
     MessageBody, MessageHeader, MessageId, NewAccount, NewLabel, NewMessage, ProviderKind,
-    ReplyContext, ReplyHeaders, RichDoc, Run, SavedDraft, Secret, SettingKey, SyncState,
+    ReplyContext, ReplyHeaders, RichDoc, Run, RunStyle, SavedDraft, Secret, SettingKey, SyncState,
     SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
+    is_link_target,
 };
 pub use ports::{
     AccountRepository, ComposeRepository, MailRepository, SecretStore, SettingsRepository,

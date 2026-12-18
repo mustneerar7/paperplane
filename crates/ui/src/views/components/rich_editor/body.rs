@@ -1,0 +1,618 @@
+//! The editor's state with no GPUI in it: the formatted document, its plain text with the
+//! selection (step 01's `Editing`), the style for the next typed text, and undo history.
+//!
+//! Every change goes to both the document and the plain text, so they always agree: the
+//! plain text is the blocks joined by `\n`, and both use the same byte offsets.
+
+use std::ops::Range;
+use std::time::{Duration, Instant};
+
+use paperplane_core::{Block, BlockKind, Marks, RichDoc, RunStyle, is_link_target};
+
+use crate::views::components::text_input::editing::Editing;
+
+/// How long typing can pause and still undo as one step.
+const TYPING_PAUSE: Duration = Duration::from_secs(1);
+const MAX_UNDO: usize = 200;
+pub(super) const MAX_DEPTH: u8 = 3;
+
+/// Typed at the start of a paragraph, each turns it into another kind of block.
+const TYPED_SHORTCUTS: [(&str, BlockKind); 6] = [
+    ("# ", BlockKind::Heading1),
+    ("## ", BlockKind::Heading2),
+    (
+        "- ",
+        BlockKind::ListItem {
+            ordered: false,
+            depth: 0,
+        },
+    ),
+    (
+        "* ",
+        BlockKind::ListItem {
+            ordered: false,
+            depth: 0,
+        },
+    ),
+    (
+        "1. ",
+        BlockKind::ListItem {
+            ordered: true,
+            depth: 0,
+        },
+    ),
+    ("> ", BlockKind::Quote),
+];
+
+/// What an edit was, to decide whether it joins the last undo step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EditKind {
+    Typing,
+    Deleting,
+    /// Always an undo step of its own.
+    Step,
+}
+
+#[derive(Debug, Clone)]
+struct Snapshot {
+    doc: RichDoc,
+    selection: Range<usize>,
+    reversed: bool,
+}
+
+#[derive(Debug)]
+pub(super) struct Body {
+    doc: RichDoc,
+    editing: Editing,
+    /// Set by a mark shortcut with nothing selected, and used by the next typed text.
+    pending: Option<RunStyle>,
+    undo: Vec<Snapshot>,
+    redo: Vec<Snapshot>,
+    /// The kind and time of the last edit, while later ones may still join its undo step.
+    group: Option<(EditKind, Instant)>,
+}
+
+impl Default for Body {
+    fn default() -> Self {
+        let empty = Block {
+            kind: BlockKind::Paragraph,
+            runs: Vec::new(),
+            signature: false,
+        };
+        Self {
+            doc: RichDoc {
+                blocks: vec![empty],
+            },
+            editing: Editing::default(),
+            pending: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+            group: None,
+        }
+    }
+}
+
+impl Body {
+    pub(super) fn doc(&self) -> &RichDoc {
+        &self.doc
+    }
+
+    pub(super) fn editing(&self) -> &Editing {
+        &self.editing
+    }
+
+    /// Changes only the selection, which also ends the current undo step and forgets a
+    /// pending style.
+    pub(super) fn select_with(&mut self, change: impl FnOnce(&mut Editing)) {
+        change(&mut self.editing);
+        self.pending = None;
+        self.group = None;
+    }
+
+    /// Types `text` over `range`, or the marked text, or the selection.
+    pub(super) fn type_text(&mut self, range: Option<Range<usize>>, text: &str, now: Instant) {
+        let target = self.editing.target(range);
+        self.record(EditKind::Typing, now);
+        let style = self.take_style(&target);
+        self.doc.replace(target.clone(), text, &style);
+        self.editing.replace(Some(target), text);
+        if text == " " {
+            self.apply_typed_shortcut(now);
+        }
+    }
+
+    /// Like `type_text`, for text an input method is still composing.
+    pub(super) fn mark_text(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        selected_utf16: Option<Range<usize>>,
+        now: Instant,
+    ) {
+        let target = self.editing.target(range);
+        self.record(EditKind::Typing, now);
+        let style = self.style_for(&target);
+        self.doc.replace(target.clone(), text, &style);
+        self.editing
+            .replace_and_mark(Some(target), text, selected_utf16);
+    }
+
+    pub(super) fn unmark(&mut self) {
+        self.editing.unmark();
+    }
+
+    pub(super) fn delete(&mut self, range: Range<usize>, now: Instant) {
+        if range.is_empty() {
+            return;
+        }
+        self.record(EditKind::Deleting, now);
+        self.doc.replace(range.clone(), "", &RunStyle::default());
+        self.editing.replace(Some(range), "");
+    }
+
+    /// Deletes the character before the caret, except that at the start of a heading, list
+    /// item or quote it first turns the block back into a paragraph.
+    pub(super) fn backspace(&mut self, now: Instant) {
+        let selection = self.editing.selection();
+        if selection.is_empty() {
+            let (index, at) = self.doc.locate(selection.start);
+            if at == 0 && self.doc.blocks[index].kind != BlockKind::Paragraph {
+                self.record(EditKind::Step, now);
+                self.doc.set_kind(index..=index, BlockKind::Paragraph);
+                return;
+            }
+        }
+        let start = if selection.is_empty() {
+            self.editing.previous_grapheme(selection.start)
+        } else {
+            selection.start
+        };
+        self.delete(start..selection.end, now);
+    }
+
+    /// Enter: splits the block, or ends a list or quote when pressed on an empty line of it.
+    pub(super) fn newline(&mut self, now: Instant) {
+        let selection = self.editing.selection();
+        let (index, at) = self.doc.locate(selection.start);
+        let block = &self.doc.blocks[index];
+        let ends_list = matches!(block.kind, BlockKind::ListItem { .. } | BlockKind::Quote);
+        if selection.is_empty() && block.is_empty() && ends_list {
+            self.record(EditKind::Step, now);
+            self.doc.set_kind(index..=index, BlockKind::Paragraph);
+            return;
+        }
+        if selection.is_empty() && at == 0 && !block.is_empty() {
+            self.record(EditKind::Typing, now);
+            self.doc.insert_block_before(index);
+            self.editing.replace(Some(selection), "\n");
+            return;
+        }
+        self.type_text(None, "\n", now);
+    }
+
+    /// Pastes plain text. A pasted web or mail address becomes a link, and with text
+    /// selected it links that text instead of replacing it.
+    pub(super) fn paste(&mut self, text: &str, now: Instant) {
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let url = text.trim();
+        let selection = self.editing.selection();
+        self.record(EditKind::Step, now);
+        if is_link_target(url) {
+            if selection.is_empty() {
+                let style = RunStyle {
+                    link: Some(url.to_owned()),
+                    ..self.take_style(&selection)
+                };
+                self.doc.replace(selection.clone(), url, &style);
+                self.editing.replace(Some(selection), url);
+            } else {
+                self.doc.set_link(&selection, Some(url));
+            }
+        } else {
+            let style = self.take_style(&selection);
+            self.doc.replace(selection.clone(), &text, &style);
+            self.editing.replace(Some(selection), &text);
+        }
+        self.group = None;
+    }
+
+    /// Adds `mark` to the selection, or removes it if all of it has it. With nothing
+    /// selected, it changes the marks for the next typed text instead.
+    pub(super) fn toggle_mark(&mut self, mark: Marks, now: Instant) {
+        let selection = self.editing.selection();
+        if selection.is_empty() {
+            let mut style = self.style_for(&selection);
+            style.marks = if style.marks.contains(mark) {
+                style.marks.without(mark)
+            } else {
+                style.marks.with(mark)
+            };
+            self.pending = Some(style);
+            return;
+        }
+        self.record(EditKind::Step, now);
+        self.doc.toggle_mark(&selection, mark);
+    }
+
+    /// Turns every block the selection touches into `kind`, or back into paragraphs if they
+    /// all are that kind already. A list item keeps its depth when it changes list type.
+    pub(super) fn toggle_kind(&mut self, kind: BlockKind, now: Instant) {
+        let blocks = self.doc.blocks_in(&self.editing.selection());
+        let all = blocks
+            .clone()
+            .all(|index| same_kind(self.doc.blocks[index].kind, kind));
+        self.record(EditKind::Step, now);
+        for block in &mut self.doc.blocks[blocks] {
+            block.kind = match (all, kind, block.kind) {
+                (true, _, _) => BlockKind::Paragraph,
+                (_, BlockKind::ListItem { ordered, .. }, BlockKind::ListItem { depth, .. }) => {
+                    BlockKind::ListItem { ordered, depth }
+                }
+                _ => kind,
+            };
+        }
+    }
+
+    /// Moves the list items in the selection `delta` levels deeper, from 0 to `MAX_DEPTH`.
+    /// False when the selection has no list item, so Tab can do something else.
+    pub(super) fn indent(&mut self, delta: i8, now: Instant) -> bool {
+        let blocks = self.doc.blocks_in(&self.editing.selection());
+        let in_list = blocks
+            .clone()
+            .any(|index| matches!(self.doc.blocks[index].kind, BlockKind::ListItem { .. }));
+        if !in_list {
+            return false;
+        }
+        self.record(EditKind::Step, now);
+        for block in &mut self.doc.blocks[blocks] {
+            if let BlockKind::ListItem { depth, .. } = &mut block.kind {
+                *depth = depth.saturating_add_signed(delta).min(MAX_DEPTH);
+            }
+        }
+        true
+    }
+
+    /// Cmd-K: removes the link at the caret or in the selection, or else links the
+    /// selected text to `url`, or to the selected text itself when that is an address.
+    pub(super) fn toggle_link(&mut self, url: Option<&str>, now: Instant) {
+        let selection = self.editing.selection();
+        if selection.is_empty() {
+            if let Some((range, _)) = self.doc.link_at(selection.start) {
+                self.record(EditKind::Step, now);
+                self.doc.set_link(&range, None);
+            }
+            return;
+        }
+        if self.doc.has_link(&selection) {
+            self.record(EditKind::Step, now);
+            self.doc.set_link(&selection, None);
+            return;
+        }
+        let selected = self.editing.selected_text().trim();
+        let target = url
+            .map(str::trim)
+            .filter(|url| is_link_target(url))
+            .or(is_link_target(selected).then_some(selected))
+            .map(str::to_owned);
+        if let Some(target) = target {
+            self.record(EditKind::Step, now);
+            self.doc.set_link(&selection, Some(&target));
+        }
+    }
+
+    pub(super) fn clear_formatting(&mut self, now: Instant) {
+        let selection = self.editing.selection();
+        if selection.is_empty() {
+            self.pending = Some(RunStyle::default());
+            return;
+        }
+        self.record(EditKind::Step, now);
+        self.doc.clear_formatting(&selection);
+    }
+
+    pub(super) fn undo(&mut self) -> bool {
+        let Some(snapshot) = self.undo.pop() else {
+            return false;
+        };
+        self.redo.push(self.snapshot());
+        self.restore(snapshot);
+        true
+    }
+
+    pub(super) fn redo(&mut self) -> bool {
+        let Some(snapshot) = self.redo.pop() else {
+            return false;
+        };
+        self.undo.push(self.snapshot());
+        self.restore(snapshot);
+        true
+    }
+
+    /// Saves the state before an edit as an undo step, unless the edit continues a burst of
+    /// typing or deleting.
+    fn record(&mut self, kind: EditKind, now: Instant) {
+        let joins = matches!(
+            self.group,
+            Some((last, at)) if last == kind
+                && kind != EditKind::Step
+                && now.saturating_duration_since(at) < TYPING_PAUSE
+        );
+        if !joins {
+            if self.undo.len() == MAX_UNDO {
+                self.undo.remove(0);
+            }
+            self.undo.push(self.snapshot());
+        }
+        self.redo.clear();
+        self.group = (kind != EditKind::Step).then_some((kind, now));
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            doc: self.doc.clone(),
+            selection: self.editing.selection(),
+            reversed: self.editing.is_reversed(),
+        }
+    }
+
+    fn restore(&mut self, snapshot: Snapshot) {
+        let text = snapshot.doc.plain_text();
+        self.doc = snapshot.doc;
+        self.editing
+            .reset(text, snapshot.selection, snapshot.reversed);
+        self.pending = None;
+        self.group = None;
+    }
+
+    fn style_for(&self, range: &Range<usize>) -> RunStyle {
+        if let Some(pending) = &self.pending {
+            return pending.clone();
+        }
+        let at = if range.is_empty() {
+            range.start
+        } else {
+            self.editing.next_grapheme(range.start).min(range.end)
+        };
+        self.doc.typing_style(at)
+    }
+
+    fn take_style(&mut self, range: &Range<usize>) -> RunStyle {
+        let style = self.style_for(range);
+        self.pending = None;
+        style
+    }
+
+    /// After a typed space, turns `# `, `- ` and the like at the start of a paragraph into
+    /// that kind of block, as its own undo step so Cmd-Z brings the typed text back.
+    fn apply_typed_shortcut(&mut self, now: Instant) {
+        let (index, at) = self.doc.locate(self.editing.caret());
+        let block = &self.doc.blocks[index];
+        if block.kind != BlockKind::Paragraph || block.signature {
+            return;
+        }
+        let text = block.text();
+        let Some(&(prefix, kind)) = TYPED_SHORTCUTS
+            .iter()
+            .find(|(prefix, _)| text.get(..at) == Some(*prefix))
+        else {
+            return;
+        };
+        self.record(EditKind::Step, now);
+        let start = self.doc.block_start(index);
+        let range = start..start + prefix.len();
+        self.doc.replace(range.clone(), "", &RunStyle::default());
+        self.doc.set_kind(index..=index, kind);
+        self.editing.replace(Some(range), "");
+    }
+}
+
+fn same_kind(a: BlockKind, b: BlockKind) -> bool {
+    match (a, b) {
+        (BlockKind::ListItem { ordered: x, .. }, BlockKind::ListItem { ordered: y, .. }) => x == y,
+        _ => a == b,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Clock(Instant);
+
+    impl Clock {
+        fn tick(&mut self, millis: u64) -> Instant {
+            self.0 += Duration::from_millis(millis);
+            self.0
+        }
+    }
+
+    fn typed(body: &mut Body, clock: &mut Clock, text: &str) {
+        for c in text.chars() {
+            body.type_text(None, c.encode_utf8(&mut [0; 4]), clock.tick(50));
+        }
+    }
+
+    fn kinds(body: &Body) -> Vec<BlockKind> {
+        body.doc.blocks.iter().map(|b| b.kind).collect()
+    }
+
+    fn agrees(body: &Body) {
+        assert_eq!(body.doc.plain_text(), body.editing.text());
+    }
+
+    const BULLET: BlockKind = BlockKind::ListItem {
+        ordered: false,
+        depth: 0,
+    };
+
+    #[test]
+    fn typing_a_prefix_makes_a_block_and_undo_keeps_the_typed_text() {
+        let mut clock = Clock(Instant::now());
+        let mut body = Body::default();
+        typed(&mut body, &mut clock, "## ");
+        assert_eq!(body.editing.text(), "");
+        assert_eq!(kinds(&body), [BlockKind::Heading2]);
+        body.undo();
+        assert_eq!(body.editing.text(), "## ");
+        assert_eq!(kinds(&body), [BlockKind::Paragraph]);
+        agrees(&body);
+    }
+
+    #[test]
+    fn a_prefix_inside_a_paragraph_stays_text() {
+        let mut clock = Clock(Instant::now());
+        let mut body = Body::default();
+        typed(&mut body, &mut clock, "a - b > c");
+        assert_eq!(kinds(&body), [BlockKind::Paragraph]);
+    }
+
+    #[test]
+    fn typing_undoes_in_bursts_split_by_a_pause_or_a_move() {
+        let mut clock = Clock(Instant::now());
+        let mut body = Body::default();
+        typed(&mut body, &mut clock, "one");
+        clock.tick(1500);
+        typed(&mut body, &mut clock, " two");
+        body.select_with(|e| e.move_to(0));
+        typed(&mut body, &mut clock, ">");
+        body.undo();
+        assert_eq!(body.editing.text(), "one two");
+        body.undo();
+        assert_eq!(body.editing.text(), "one");
+        body.redo();
+        assert_eq!(body.editing.text(), "one two");
+        body.undo();
+        body.undo();
+        assert_eq!(body.editing.text(), "");
+        assert!(!body.undo());
+    }
+
+    #[test]
+    fn enter_continues_a_list_and_ends_it_on_an_empty_item() {
+        let mut clock = Clock(Instant::now());
+        let mut body = Body::default();
+        typed(&mut body, &mut clock, "- milk");
+        body.newline(clock.tick(50));
+        typed(&mut body, &mut clock, "eggs");
+        body.newline(clock.tick(50));
+        body.newline(clock.tick(50));
+        typed(&mut body, &mut clock, "Thanks");
+        assert_eq!(body.editing.text(), "milk\neggs\nThanks");
+        assert_eq!(kinds(&body), [BULLET, BULLET, BlockKind::Paragraph]);
+        agrees(&body);
+    }
+
+    #[test]
+    fn enter_at_the_start_of_a_heading_pushes_it_down() {
+        let mut clock = Clock(Instant::now());
+        let mut body = Body::default();
+        typed(&mut body, &mut clock, "# Title");
+        body.select_with(|e| e.move_to(0));
+        body.newline(clock.tick(50));
+        assert_eq!(body.editing.text(), "\nTitle");
+        assert_eq!(body.editing.caret(), 1);
+        assert_eq!(kinds(&body), [BlockKind::Paragraph, BlockKind::Heading1]);
+    }
+
+    #[test]
+    fn backspace_at_the_start_of_a_quote_unquotes_before_joining() {
+        let mut clock = Clock(Instant::now());
+        let mut body = Body::default();
+        typed(&mut body, &mut clock, "Hi");
+        body.newline(clock.tick(50));
+        typed(&mut body, &mut clock, "> said");
+        body.select_with(|e| e.move_to(3));
+        body.backspace(clock.tick(50));
+        assert_eq!(kinds(&body), [BlockKind::Paragraph, BlockKind::Paragraph]);
+        body.backspace(clock.tick(50));
+        assert_eq!(body.editing.text(), "Hisaid");
+        agrees(&body);
+    }
+
+    #[test]
+    fn a_mark_with_nothing_selected_styles_the_next_text() {
+        let mut clock = Clock(Instant::now());
+        let mut body = Body::default();
+        typed(&mut body, &mut clock, "a");
+        body.toggle_mark(Marks::BOLD, clock.tick(50));
+        typed(&mut body, &mut clock, "bc");
+        body.toggle_mark(Marks::BOLD, clock.tick(50));
+        typed(&mut body, &mut clock, "d");
+        assert!(body.doc.has_mark(&(1..3), Marks::BOLD));
+        assert!(!body.doc.has_mark(&(3..4), Marks::BOLD));
+        assert!(!body.doc.has_mark(&(0..1), Marks::BOLD));
+    }
+
+    #[test]
+    fn a_mark_on_a_selection_toggles_and_undoes_alone() {
+        let mut clock = Clock(Instant::now());
+        let mut body = Body::default();
+        typed(&mut body, &mut clock, "hello");
+        body.select_with(|e| e.select(1..3, false));
+        body.toggle_mark(Marks::ITALIC, clock.tick(50));
+        assert!(body.doc.has_mark(&(1..3), Marks::ITALIC));
+        body.undo();
+        assert!(!body.doc.has_mark(&(1..3), Marks::ITALIC));
+        assert_eq!(body.editing.text(), "hello");
+    }
+
+    #[test]
+    fn list_shortcuts_toggle_and_tab_changes_depth() {
+        let mut clock = Clock(Instant::now());
+        let mut body = Body::default();
+        typed(&mut body, &mut clock, "one");
+        assert!(!body.indent(1, clock.tick(50)));
+        body.toggle_kind(BULLET, clock.tick(50));
+        assert!(body.indent(1, clock.tick(50)));
+        assert!(body.indent(5, clock.tick(50)));
+        let numbered = BlockKind::ListItem {
+            ordered: true,
+            depth: 0,
+        };
+        body.toggle_kind(numbered, clock.tick(50));
+        let deepest = BlockKind::ListItem {
+            ordered: true,
+            depth: MAX_DEPTH,
+        };
+        assert_eq!(kinds(&body), [deepest]);
+        body.toggle_kind(numbered, clock.tick(50));
+        assert_eq!(kinds(&body), [BlockKind::Paragraph]);
+    }
+
+    #[test]
+    fn pasting_an_address_links_it_or_the_selection() {
+        let mut clock = Clock(Instant::now());
+        let mut body = Body::default();
+        typed(&mut body, &mut clock, "see ");
+        body.paste("https://example.com", clock.tick(50));
+        typed(&mut body, &mut clock, " now");
+        assert_eq!(
+            body.doc.link_at(5),
+            Some((4..23, "https://example.com".to_owned()))
+        );
+        body.select_with(|e| e.select(0..3, false));
+        body.paste(" mailto:ana@example.com\n", clock.tick(50));
+        assert_eq!(body.editing.text(), "see https://example.com now");
+        assert!(body.doc.has_link(&(0..3)));
+        let end = body.editing.text().len();
+        body.select_with(|e| e.move_to(end));
+        body.paste("two\r\nlines", clock.tick(50));
+        assert_eq!(body.doc.blocks.len(), 2);
+        agrees(&body);
+    }
+
+    #[test]
+    fn cmd_k_links_an_address_and_removes_a_link() {
+        let mut clock = Clock(Instant::now());
+        let mut body = Body::default();
+        typed(&mut body, &mut clock, "docs here");
+        body.select_with(|e| e.select(0..4, false));
+        body.toggle_link(Some("not a url"), clock.tick(50));
+        assert!(!body.doc.has_link(&(0..4)));
+        body.toggle_link(Some("https://example.com/docs"), clock.tick(50));
+        assert!(body.doc.has_link(&(0..4)));
+        body.select_with(|e| e.move_to(2));
+        body.toggle_link(None, clock.tick(50));
+        assert!(!body.doc.has_link(&(0..4)));
+    }
+}

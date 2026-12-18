@@ -6,6 +6,7 @@
 mod account;
 mod compose;
 mod mail;
+mod rich_edit;
 mod rich_text;
 mod secret;
 mod setting;
@@ -18,6 +19,7 @@ pub use mail::{
     NewLabel, NewMessage, ReplyHeaders, SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor,
     ThreadId, ThreadSummary,
 };
+pub use rich_edit::{RunStyle, is_link_target};
 pub use rich_text::{Block, BlockKind, Marks, RichDoc, Run};
 pub use secret::Secret;
 pub use setting::{Appearance, SettingKey};

@@ -20,7 +20,7 @@ pub(crate) use parse::parse;
 pub(crate) use render::{font, render};
 
 /// The room for a list item's bullet or number, in pixels.
-const MARKER_WIDTH: f32 = 24.;
+pub(crate) const MARKER_WIDTH: f32 = 24.;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Document {

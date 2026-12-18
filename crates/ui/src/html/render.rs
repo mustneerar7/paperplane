@@ -7,7 +7,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Div, Font, FontStyle, FontWeight, Hsla, InteractiveElement, InteractiveText,
     IntoElement, ParentElement, SharedString, StatefulInteractiveElement, StrikethroughStyle,
-    Styled, StyledText, TextRun, UnderlineStyle, div, px, relative, rgb, white,
+    Styled, StyledText, TextRun, UnderlineStyle, div, px, relative, white,
 };
 
 use super::{
@@ -29,11 +29,7 @@ pub(crate) fn render(document: &Document, id: &str, cx: &App) -> Div {
         count: StdCell::new(0),
         text: colors.text,
         border: colors.border,
-        link: if colors.is_dark {
-            rgb(0x8ab4f8).into()
-        } else {
-            rgb(0x1a66d6).into()
-        },
+        link: colors.link,
     };
     column()
         .w_full()

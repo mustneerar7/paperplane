@@ -14,7 +14,7 @@ mod sign_in;
 mod sync_warning;
 mod thread;
 
-pub(crate) use components::TextInput;
+pub(crate) use components::{RichEditor, TextInput};
 pub(crate) use compose::ComposeView;
 pub(crate) use navigation::label_look;
 pub(crate) use root::RootView;

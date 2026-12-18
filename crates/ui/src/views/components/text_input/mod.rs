@@ -12,7 +12,7 @@
 //! Positions are byte offsets into the UTF-8 text everywhere, except in the
 //! `EntityInputHandler` methods, where macOS speaks UTF-16 and each call converts.
 
-mod editing;
+pub(super) mod editing;
 mod element;
 
 use std::ops::Range;

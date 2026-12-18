@@ -1,5 +1,5 @@
-//! The text field's state, kept apart from GPUI so it can be tested on its own and reused by
-//! the rich body editor later.
+//! The text field's state, kept apart from GPUI so it can be tested on its own. The rich body
+//! editor reuses it for the plain text of its document.
 //!
 //! It knows the text, the selection, the text an input method is still composing, and where
 //! the caret should land: by character, by word as Option-Arrow moves on macOS, or by
@@ -53,6 +53,13 @@ impl Editing {
         self.text = text.into();
         self.move_to(self.text.len());
         self.marked = None;
+    }
+
+    /// Swaps in other text and selection at once, as undo does.
+    pub(crate) fn reset(&mut self, text: String, selection: Range<usize>, reversed: bool) {
+        self.text = text;
+        self.marked = None;
+        self.select(selection, reversed);
     }
 
     pub(crate) fn move_to(&mut self, offset: usize) {
@@ -204,7 +211,8 @@ impl Editing {
         self.offset_from_utf16(range.start)..self.offset_from_utf16(range.end)
     }
 
-    fn target(&self, range: Option<Range<usize>>) -> Range<usize> {
+    /// The range `replace` would put text over.
+    pub(crate) fn target(&self, range: Option<Range<usize>>) -> Range<usize> {
         range
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.selection.clone())

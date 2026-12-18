@@ -1,5 +1,5 @@
 //! The formatted text of a message body or signature: a list of blocks, each a run of styled
-//! text. Only the data lives here; turning it into HTML and editing it come later.
+//! text. Only the data lives here; `rich_edit.rs` holds the editing rules.
 
 /// A body as blocks, top to bottom. An empty document has no blocks.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
