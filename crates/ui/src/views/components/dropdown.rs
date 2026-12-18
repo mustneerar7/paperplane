@@ -1,12 +1,13 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, ParentElement,
-    Pixels, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
-    deferred, div, px,
+    AnyElement, Context, Div, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Subscription, Window, deferred, div, px,
 };
 
 use crate::theme::Theme;
-use crate::views::layout::v_flex;
+use crate::views::components::{IconName, icon};
+use crate::views::layout::{h_flex, v_flex};
 
 type Part = Box<dyn Fn(&mut Context<Dropdown>) -> AnyElement>;
 
@@ -15,6 +16,7 @@ enum Place {
     Above,
     BelowLeft,
     BelowRight,
+    BelowAppBar,
 }
 
 /// Something to click, with a menu that opens next to it: below, unless told otherwise.
@@ -47,7 +49,7 @@ impl Dropdown {
             trigger: Box::new(trigger),
             width,
             content: Box::new(content),
-            place: Place::BelowRight,
+            place: Place::BelowAppBar,
             open: false,
             focus_handle,
             focused_before: None,
@@ -64,6 +66,12 @@ impl Dropdown {
     /// For a field in a form: the menu opens just below it, towards the right.
     pub(crate) fn below_left(mut self) -> Self {
         self.place = Place::BelowLeft;
+        self
+    }
+
+    /// For the right end of a row: the menu opens just below it, towards the left.
+    pub(crate) fn below_right(mut self) -> Self {
+        self.place = Place::BelowRight;
         self
     }
 
@@ -92,8 +100,8 @@ impl Dropdown {
             .absolute()
             .map(|this| match self.place {
                 Place::Above => this.bottom(px(40.)).left_0(),
-                // Just below the app bar.
-                Place::BelowRight => this.top(px(44.)).right_0(),
+                Place::BelowAppBar => this.top(px(44.)).right_0(),
+                Place::BelowRight => this.top(px(30.)).right_0(),
                 Place::BelowLeft => this.top(px(30.)).left_0(),
             })
             .w(self.width)
@@ -114,6 +122,46 @@ impl Dropdown {
             .shadow_lg()
             .child((self.content)(cx))
     }
+}
+
+/// What to click for a menu that picks one of several: the current choice.
+pub(crate) fn choice(
+    selector: impl Into<String>,
+    label: impl Into<SharedString>,
+    theme: &Theme,
+) -> Div {
+    let hover = theme.surface;
+    h_flex()
+        .debug_selector(|| selector.into())
+        .h(px(24.))
+        .px_2()
+        .gap_1()
+        .rounded(px(6.))
+        .hover(move |style| style.bg(hover))
+        .child(div().min_w_0().truncate().child(label.into()))
+        .child(icon(IconName::CaretDown, px(12.), theme.text_muted))
+}
+
+/// One choice in a menu. Act on a click, not on the mouse going down: that would close the menu
+/// before it takes the focus, which then would not go back to where it was.
+pub(crate) fn menu_entry(
+    selector: impl Into<String>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let hover = theme.surface_hover;
+    let selector = selector.into();
+    div()
+        .id(SharedString::from(selector.clone()))
+        .debug_selector(|| selector)
+        .px_2()
+        .py_1()
+        .rounded(px(6.))
+        .truncate()
+        .when(selected, |this| this.bg(theme.surface))
+        .hover(move |style| style.bg(hover))
+        .child(label.into())
 }
 
 impl Render for Dropdown {

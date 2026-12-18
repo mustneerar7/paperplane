@@ -3,10 +3,11 @@
 //! rules are tested on their own in `body.rs` and in core.
 
 use gpui::{
-    AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement,
-    ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, px,
+    AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement, Modifiers,
+    ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, point,
+    px,
 };
-use paperplane_core::{BlockKind, Marks};
+use paperplane_core::{BlockKind, Marks, RichDoc};
 
 use super::RichEditor;
 use crate::theme::Theme;
@@ -213,4 +214,30 @@ fn the_caret_stays_in_view_as_lines_are_added(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("cmd-up");
     cx.run_until_parked();
     assert_eq!(editor.read_with(cx, |editor, _| editor.scroll_y), px(0.));
+}
+
+#[gpui::test]
+fn the_caret_moves_and_clicks_around_a_signature(cx: &mut TestAppContext) {
+    let (editor, cx) = focused_editor(cx);
+    let signature = RichDoc::from_plain_text("Sam");
+    cx.update(|window, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.set_signature(Some(&signature), window, cx);
+        });
+    });
+    cx.simulate_input("Hi");
+    assert_eq!(text(&editor, cx), "Hi\nSam");
+
+    // Over the space between the two.
+    cx.simulate_keystrokes("down");
+    assert_eq!(caret(&editor, cx), 5);
+    cx.simulate_keystrokes("up");
+    assert_eq!(caret(&editor, cx), 2);
+
+    // On the signature, and then on the empty space below it.
+    let origin = editor.read_with(cx, |editor, _| editor.last_bounds.unwrap().origin);
+    cx.simulate_click(origin + point(px(1.), px(50.)), Modifiers::none());
+    assert_eq!(caret(&editor, cx), 3);
+    cx.simulate_click(origin + point(px(1.), px(100.)), Modifiers::none());
+    assert_eq!(caret(&editor, cx), 2);
 }

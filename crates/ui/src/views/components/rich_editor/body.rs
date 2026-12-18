@@ -73,31 +73,43 @@ pub(super) struct Body {
 
 impl Default for Body {
     fn default() -> Self {
-        let empty = Block {
-            kind: BlockKind::Paragraph,
-            runs: Vec::new(),
-            signature: false,
-        };
+        Self::new(RichDoc::default())
+    }
+}
+
+impl Body {
+    /// Starts with `doc`, the caret at its start and nothing to undo.
+    pub(super) fn new(mut doc: RichDoc) -> Self {
+        if doc.blocks.is_empty() {
+            doc.blocks.push(Block::empty());
+        }
+        let mut editing = Editing::default();
+        editing.reset(doc.plain_text(), 0..0, false);
         Self {
-            doc: RichDoc {
-                blocks: vec![empty],
-            },
-            editing: Editing::default(),
+            doc,
+            editing,
             pending: None,
             undo: Vec::new(),
             redo: Vec::new(),
             group: None,
         }
     }
-}
 
-impl Body {
     pub(super) fn doc(&self) -> &RichDoc {
         &self.doc
     }
 
     pub(super) fn editing(&self) -> &Editing {
         &self.editing
+    }
+
+    /// Where a click on the empty space goes: the end of the message, above a signature that
+    /// is the last thing in it.
+    pub(super) fn message_end(&self) -> usize {
+        let last = self.doc.blocks.iter().rposition(|block| !block.signature);
+        last.map_or(self.doc.len(), |index| {
+            self.doc.block_start(index) + self.doc.blocks[index].len()
+        })
     }
 
     /// Changes only the selection, which also ends the current undo step and forgets a
@@ -309,6 +321,40 @@ impl Body {
         self.doc.clear_formatting(&selection);
     }
 
+    /// Swaps the signature in the document, or takes it out for `None`. The selection stays
+    /// on the text it was on, and leaves a signature that goes away.
+    pub(super) fn set_signature(&mut self, signature: Option<&RichDoc>, now: Instant) {
+        let mut doc = self.doc.clone();
+        doc.set_signature(signature);
+        if doc == self.doc {
+            return;
+        }
+        // A signature that was there before anything was typed is not a step to undo.
+        if !self.undo.is_empty() || !self.redo.is_empty() {
+            self.record(EditKind::Step, now);
+        }
+        let moved = |offset| {
+            let (index, at) = self.doc.locate(offset);
+            let in_message = !self.doc.blocks[index].signature;
+            let before = &self.doc.blocks[..index];
+            let nth = before.iter().filter(|block| !block.signature).count();
+            let mut message = doc.blocks.iter().enumerate().filter(|(_, b)| !b.signature);
+            let found = if in_message {
+                message.nth(nth).map(|(index, _)| (index, at))
+            } else {
+                let last = message.take(nth.max(1)).last();
+                last.map(|(index, block)| (index, block.len()))
+            };
+            found.map_or(0, |(index, at)| doc.block_start(index) + at)
+        };
+        let selection = self.editing.selection();
+        let selection = moved(selection.start)..moved(selection.end);
+        let reversed = self.editing.is_reversed();
+        self.editing.reset(doc.plain_text(), selection, reversed);
+        self.doc = doc;
+        self.pending = None;
+    }
+
     pub(super) fn undo(&mut self) -> bool {
         let Some(snapshot) = self.undo.pop() else {
             return false;
@@ -454,6 +500,35 @@ mod tests {
         body.undo();
         assert_eq!(body.editing.text(), "## ");
         assert_eq!(kinds(&body), [BlockKind::Paragraph]);
+        agrees(&body);
+    }
+
+    #[test]
+    fn swapping_the_signature_keeps_the_caret_in_the_message() {
+        let mut clock = Clock(Instant::now());
+        let mut body = Body::default();
+        let sam = RichDoc::from_plain_text("Sam\nExample Ltd");
+        body.set_signature(Some(&sam), clock.tick(0));
+        assert!(!body.undo(), "nothing was typed yet");
+        typed(&mut body, &mut clock, "Hi");
+        assert_eq!(body.editing.text(), "Hi\nSam\nExample Ltd");
+
+        body.select_with(|e| e.move_to(1));
+        let short = RichDoc::from_plain_text("S.");
+        body.set_signature(Some(&short), clock.tick(50));
+        assert_eq!(body.editing.text(), "Hi\nS.");
+        assert_eq!(body.editing.selection(), 1..1);
+        agrees(&body);
+
+        // From inside the signature, the caret goes to the end of the message.
+        body.select_with(|e| e.move_to(4));
+        body.set_signature(None, clock.tick(50));
+        assert_eq!(body.editing.text(), "Hi");
+        assert_eq!(body.editing.selection(), 2..2);
+
+        body.undo();
+        body.undo();
+        assert_eq!(body.editing.text(), "Hi\nSam\nExample Ltd");
         agrees(&body);
     }
 

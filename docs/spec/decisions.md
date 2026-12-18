@@ -43,6 +43,7 @@
 - Google sign-in uses a Desktop OAuth client, the system browser, a loopback redirect and PKCE S256.
 - `oauth2 5.0.0` handles PKCE, state and URL building.
 - `oauth2 5.0.0` depends on reqwest 0.12, so we pin reqwest 0.12 workspace-wide to keep one copy.
+- `gmail.modify` and `gmail.readonly` both allow `users.settings.sendAs.list`, so importing a signature needs no new consent.
 - Refresh tokens live in the macOS Keychain through `keyring 4.2`, never in SQLite.
 - `keyring 4.2`'s default `v1` feature keeps the classic `Entry` API on the native Keychain store.
 - The Google client id and secret come from a local config file that git ignores.

@@ -168,7 +168,6 @@ impl Button {
         self
     }
 
-    #[expect(dead_code, reason = "for sending mail, which comes after M2")]
     pub(crate) fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self

@@ -38,6 +38,8 @@
 - Set `thread_remote_id` to the thread's remote id, for replies only.
 
 ### 6. Quote
+- Give `RichDoc::set_signature` the quote's start, so a signature picked after None goes above the quote.
+- Use the default signature for `MessageKind::Reply`.
 - Add "On {date}, {name} wrote:" and the original body as `Quote` blocks below the signature.
 - Build the quote from the plain-text body, since the editor cannot hold arbitrary HTML.
 - For forwards, add a "Forwarded message" header block with From, Date, Subject and To instead.

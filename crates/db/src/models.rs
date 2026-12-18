@@ -4,7 +4,7 @@ use diesel::prelude::*;
 use diesel::sqlite::Sqlite;
 
 use crate::schema::{
-    accounts, bodies, contacts, drafts, labels, messages, settings, sync_state, threads,
+    accounts, bodies, contacts, drafts, labels, messages, settings, signatures, sync_state, threads,
 };
 
 #[derive(Debug, Queryable, Selectable)]
@@ -170,6 +170,7 @@ pub(crate) struct DraftRow {
     pub(crate) in_reply_to: Option<String>,
     pub(crate) references_header: Option<String>,
     pub(crate) updated_at: i64,
+    pub(crate) signature_id: Option<i64>,
 }
 
 #[derive(Debug, Insertable, AsChangeset)]
@@ -184,6 +185,29 @@ pub(crate) struct NewDraftRow<'a> {
     pub(crate) reply_thread: Option<&'a str>,
     pub(crate) in_reply_to: Option<&'a str>,
     pub(crate) references_header: Option<&'a str>,
+    pub(crate) updated_at: i64,
+    pub(crate) signature_id: Option<i64>,
+}
+
+#[derive(Debug, Queryable, Selectable)]
+#[diesel(table_name = signatures, check_for_backend(Sqlite))]
+pub(crate) struct SignatureRow {
+    pub(crate) id: i64,
+    pub(crate) account_id: i64,
+    pub(crate) name: String,
+    pub(crate) body_json: String,
+    pub(crate) default_new: bool,
+    pub(crate) default_reply: bool,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = signatures)]
+pub(crate) struct NewSignatureRow<'a> {
+    pub(crate) account_id: i64,
+    pub(crate) name: &'a str,
+    pub(crate) body_json: &'a str,
+    pub(crate) default_new: bool,
+    pub(crate) default_reply: bool,
     pub(crate) updated_at: i64,
 }
 

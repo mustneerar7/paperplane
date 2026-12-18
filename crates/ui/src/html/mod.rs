@@ -3,7 +3,7 @@
 //! `parse` reads a message into a `Document`: plain data holding only what we know how to
 //! draw. So scripts, forms and frames are gone by then, and so are remote images, which would
 //! tell the sender when the message was read; their alt text stands in for them. `render`
-//! draws the document.
+//! draws the document. `rich` turns one into the formatted text our own editor works with.
 //!
 //! This is not a browser. It knows the part of HTML and CSS that mail is written in: nested
 //! tables, boxes, and text with inline styles.
@@ -13,11 +13,13 @@ mod lines;
 mod look;
 mod parse;
 mod render;
+mod rich;
 
 use gpui::{Hsla, SharedString};
 
 pub(crate) use parse::parse;
 pub(crate) use render::{font, render};
+pub(crate) use rich::to_rich_doc;
 
 /// The room for a list item's bullet or number, in pixels.
 pub(crate) const MARKER_WIDTH: f32 = 24.;

@@ -21,9 +21,14 @@ impl RichDoc {
 
     /// Whether it holds no text, ignoring empty paragraphs.
     pub fn is_empty(&self) -> bool {
+        self.blocks.iter().all(|block| !block.has_text())
+    }
+
+    /// Whether the user has written nothing, apart from the signature.
+    pub fn is_unwritten(&self) -> bool {
         self.blocks
             .iter()
-            .all(|block| block.runs.iter().all(|run| run.text.trim().is_empty()))
+            .all(|block| block.signature || !block.has_text())
     }
 }
 
@@ -36,12 +41,25 @@ pub struct Block {
 }
 
 impl Block {
+    pub fn empty() -> Self {
+        Self {
+            kind: BlockKind::Paragraph,
+            runs: Vec::new(),
+            signature: false,
+        }
+    }
+
     pub fn paragraph(text: &str) -> Self {
         Self {
             kind: BlockKind::Paragraph,
             runs: vec![Run::plain(text)],
             signature: false,
         }
+    }
+
+    /// Whether it holds more than spaces.
+    pub(super) fn has_text(&self) -> bool {
+        self.runs.iter().any(|run| !run.text.trim().is_empty())
     }
 }
 

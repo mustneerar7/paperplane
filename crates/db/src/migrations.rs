@@ -151,9 +151,11 @@ mod tests {
     fn threads_starred_before_the_column_existed_are_found() {
         let db = Database::open_in_memory().unwrap();
         let mut conn = db.pool.get().unwrap();
-        // Back to before `add_thread_starred`, undoing the compose tables that came after it.
-        conn.revert_last_migration(MIGRATIONS).unwrap();
-        conn.revert_last_migration(MIGRATIONS).unwrap();
+        // Back to before `add_thread_starred`, undoing the compose tables and signatures that
+        // came after it.
+        for _ in 0..3 {
+            conn.revert_last_migration(MIGRATIONS).unwrap();
+        }
         conn.batch_execute(ONE_MESSAGE).unwrap();
         conn.batch_execute(
             "INSERT INTO threads (id, account_id, remote_id, subject, snippet, last_message_at)
@@ -221,7 +223,9 @@ mod tests {
                                  updated_at)
                  VALUES (1, '', '', '', 'Hi', '{\"blocks\":[]}', 0);
              INSERT INTO contacts (account_id, email_key, email, last_used_at)
-                 VALUES (1, 'b@example.com', 'b@example.com', 0);",
+                 VALUES (1, 'b@example.com', 'b@example.com', 0);
+             INSERT INTO signatures (account_id, name, body_json, updated_at)
+                 VALUES (1, 'Work', '{\"blocks\":[]}', 0);",
         )
         .unwrap();
         conn.batch_execute("DELETE FROM accounts;").unwrap();
@@ -234,6 +238,7 @@ mod tests {
             "sync_state",
             "drafts",
             "contacts",
+            "signatures",
         ] {
             let left = query_int(&mut conn, &format!("SELECT count(*) AS v FROM {table}"));
             assert_eq!(left, 0, "{table}");

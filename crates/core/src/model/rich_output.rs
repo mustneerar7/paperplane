@@ -2,7 +2,7 @@
 //! and filters that skip the HTML.
 //!
 //! A block is one line the user typed, so neither part adds space between blocks, except
-//! above a heading. An empty paragraph is the blank line the user sees in the editor.
+//! above a heading or the signature. An empty paragraph is the blank line the user sees in the editor.
 
 use super::{Block, BlockKind, MAX_LIST_DEPTH, Marks, RichDoc, Run, is_link_target};
 
@@ -11,6 +11,7 @@ const BODY_STYLE: &str = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI
 const H1_STYLE: &str = "margin:12px 0 0;font-size:20px;font-weight:600";
 const H2_STYLE: &str = "margin:12px 0 0;font-size:16px;font-weight:600";
 const LIST_STYLE: &str = "margin:0;padding-left:24px";
+const SIGNATURE_STYLE: &str = "margin-top:12px";
 const QUOTE_STYLE: &str = "margin:0;padding-left:12px;border-left:3px solid #ccc";
 
 /// The longest line of plain text, counting the space that marks a wrapped line.
@@ -27,7 +28,9 @@ impl RichDoc {
         for part in self.parts() {
             let signature = is_signature(part);
             if signature {
-                html.out.push_str("<div data-paperplane-signature>\n");
+                html.out.push_str(&format!(
+                    "<div data-paperplane-signature style=\"{SIGNATURE_STYLE}\">\n"
+                ));
             }
             for block in part {
                 html.block(block);
@@ -107,8 +110,7 @@ impl ListCounter {
 
 /// A signature the user has emptied is only blank lines, and gets no delimiter.
 fn is_signature(part: &[Block]) -> bool {
-    let has_text = |block: &Block| block.runs.iter().any(|run| !run.text.trim().is_empty());
-    part.iter().any(|block| block.signature && has_text(block))
+    part.iter().any(|block| block.signature && block.has_text())
 }
 
 fn link_target(run: &Run) -> Option<&str> {

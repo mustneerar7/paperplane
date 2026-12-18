@@ -18,6 +18,8 @@ pub enum CoreEvent {
     AccountStatusChanged(AccountId, AccountStatus),
     /// Labels, threads or messages of the account changed.
     MailChanged(AccountId),
+    /// A signature was added, changed or deleted, or became a default.
+    SignaturesChanged,
     SyncStarted(AccountId),
     /// How many of the messages a full sync covers are stored so far.
     SyncProgress {

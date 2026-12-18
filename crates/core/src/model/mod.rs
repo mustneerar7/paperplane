@@ -11,6 +11,7 @@ mod rich_output;
 mod rich_text;
 mod secret;
 mod setting;
+mod signature;
 mod time;
 
 pub use account::{Account, AccountId, AccountStatus, Avatar, NewAccount, ProviderKind};
@@ -27,4 +28,5 @@ pub use rich_output::ListCounter;
 pub use rich_text::{Block, BlockKind, MAX_LIST_DEPTH, Marks, RichDoc, Run};
 pub use secret::Secret;
 pub use setting::{Appearance, SettingKey};
+pub use signature::{MessageKind, Signature, SignatureId};
 pub use time::Timestamp;

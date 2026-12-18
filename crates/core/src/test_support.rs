@@ -11,9 +11,10 @@ use futures::channel::oneshot;
 use crate::error::{CoreError, CoreResult};
 use crate::model::{
     Account, AccountId, AccountStatus, Contact, ContactUse, Draft, DraftId, Label, LabelId,
-    MailChanges, MessageBatch, MessageBody, MessageHeader, MessageId, NewAccount, NewLabel,
-    NewMessage, ProviderKind, SavedDraft, Secret, SettingKey, SyncState, SystemLabel, Thread,
-    ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
+    MailChanges, MessageBatch, MessageBody, MessageHeader, MessageId, MessageKind, NewAccount,
+    NewLabel, NewMessage, ProviderKind, RichDoc, SavedDraft, Secret, SettingKey, Signature,
+    SignatureId, SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId,
+    ThreadSummary, Timestamp,
 };
 use crate::ports::{
     AccountRepository, ComposeRepository, MailRepository, SecretStore, SettingsRepository,
@@ -462,6 +463,7 @@ struct ComposeState {
     last_id: i64,
     drafts: Vec<SavedDraft>,
     contacts: Vec<(AccountId, Contact)>,
+    signatures: Vec<Signature>,
 }
 
 impl InMemoryCompose {
@@ -530,6 +532,71 @@ impl ComposeRepository for InMemoryCompose {
 
     fn delete_draft(&self, id: DraftId) -> CoreResult<()> {
         lock(&self.state).drafts.retain(|d| d.id != id);
+        Ok(())
+    }
+
+    fn list_signatures(&self) -> CoreResult<Vec<Signature>> {
+        let mut signatures = lock(&self.state).signatures.clone();
+        signatures.sort_by_key(|s| (s.account, s.id));
+        Ok(signatures)
+    }
+
+    fn add_signature(
+        &self,
+        account: AccountId,
+        name: &str,
+        body: &RichDoc,
+    ) -> CoreResult<SignatureId> {
+        let mut state = lock(&self.state);
+        state.last_id += 1;
+        let id = SignatureId::new(state.last_id);
+        let first = state.signatures.iter().all(|s| s.account != account);
+        state.signatures.push(Signature {
+            id,
+            account,
+            name: name.to_owned(),
+            body: body.clone(),
+            default_new: first,
+            default_reply: first,
+        });
+        Ok(id)
+    }
+
+    fn update_signature(&self, id: SignatureId, name: &str, body: &RichDoc) -> CoreResult<()> {
+        let mut state = lock(&self.state);
+        let signature = state
+            .signatures
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or(CoreError::NotFound("signature"))?;
+        name.clone_into(&mut signature.name);
+        signature.body = body.clone();
+        Ok(())
+    }
+
+    fn set_default_signature(
+        &self,
+        account: AccountId,
+        kind: MessageKind,
+        signature: Option<SignatureId>,
+    ) -> CoreResult<()> {
+        let mut state = lock(&self.state);
+        for found in state.signatures.iter_mut().filter(|s| s.account == account) {
+            let chosen = Some(found.id) == signature;
+            match kind {
+                MessageKind::New => found.default_new = chosen,
+                MessageKind::Reply => found.default_reply = chosen,
+            }
+        }
+        Ok(())
+    }
+
+    fn delete_signature(&self, id: SignatureId) -> CoreResult<()> {
+        let mut state = lock(&self.state);
+        state.signatures.retain(|s| s.id != id);
+        for saved in &mut state.drafts {
+            saved.draft.signature.take_if(|signature| *signature == id);
+        }
         Ok(())
     }
 
@@ -661,6 +728,7 @@ struct FakeMailbox {
     history_id: String,
     messages: Vec<NewMessage>,
     bodies: HashMap<String, MessageBody>,
+    signature: Option<String>,
     changes_made: VecDeque<CoreResult<()>>,
     fetches_left: Option<usize>,
     tokens_used: Vec<Secret>,
@@ -676,6 +744,7 @@ pub enum MailCall {
     List(MessageFilter),
     Fetch(Vec<String>),
     Body(String),
+    Signature,
     /// The thread, its newest message, and what to do.
     Change(String, String, ThreadAction),
 }
@@ -708,6 +777,10 @@ impl FakeMailProvider {
     /// Sets the body of a message; one without a body answers as if it was deleted.
     pub fn set_body(&self, remote_id: &str, body: MessageBody) {
         lock(&self.state).bodies.insert(remote_id.to_owned(), body);
+    }
+
+    pub fn set_signature(&self, html: &str) {
+        lock(&self.state).signature = Some(html.to_owned());
     }
 
     /// Queues the answer to the next action on a thread; with nothing queued, it works.
@@ -832,6 +905,16 @@ impl MailProvider for FakeMailProvider {
         let call = MailCall::Body(remote_id.clone());
         self.answer(account, tokens, call, move |mailbox| {
             Ok(mailbox.bodies.get(&remote_id).cloned())
+        })
+    }
+
+    fn signature(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+    ) -> ProviderFuture<Option<String>> {
+        self.answer(account, tokens, MailCall::Signature, |mailbox| {
+            Ok(mailbox.signature.clone())
         })
     }
 

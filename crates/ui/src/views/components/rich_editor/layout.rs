@@ -21,6 +21,8 @@ pub(super) const PADDING_BOTTOM: Pixels = px(24.);
 const QUOTE_INDENT: Pixels = px(14.);
 const QUOTE_BAR: Pixels = px(2.);
 const MARKER_GAP: Pixels = px(6.);
+/// The space above the signature, the same as in the mail we send.
+const SIGNATURE_GAP: Pixels = px(12.);
 const BODY_SIZE: Pixels = px(14.);
 const BODY_LINE: Pixels = px(20.);
 
@@ -49,6 +51,10 @@ impl BlockLayout {
         self.line
             .as_ref()
             .map_or(self.line_height, |line| line.size(self.line_height).height)
+    }
+
+    fn bottom(&self) -> Pixels {
+        self.top + self.height()
     }
 
     fn position(&self, local: usize) -> Point<Pixels> {
@@ -91,7 +97,12 @@ impl Layout {
         let mut counter = ListCounter::default();
         let mut top = PADDING_TOP;
         let mut start = 0;
+        let mut in_signature = true;
         for block in &doc.blocks {
+            if block.signature && !in_signature {
+                top += SIGNATURE_GAP;
+            }
+            in_signature = block.signature;
             let look = Look::of(block.kind, colors);
             let marker = marker(block.kind, &mut counter).map(|text| {
                 let line = shape_marker(text, colors.muted, window);
@@ -146,7 +157,7 @@ impl Layout {
         let Some(block) = self
             .blocks
             .iter()
-            .find(|block| position.y < block.top + block.height())
+            .find(|block| position.y < block.bottom())
             .or(self.blocks.last())
         else {
             return 0;
@@ -168,9 +179,29 @@ impl Layout {
     /// last line.
     pub(super) fn offset_beside(&self, offset: usize, x: Pixels, down: bool) -> Option<usize> {
         let (at, height) = self.caret(offset);
-        let y = if down { at.y + height } else { at.y - px(1.) };
-        let last = self.blocks.last()?;
-        (y >= PADDING_TOP && y < last.top + last.height()).then(|| self.offset_at(point(x, y)))
+        let index = self.blocks.iter().rposition(|b| b.start <= offset)?;
+        let block = &self.blocks[index];
+        // Into the next block by its own edge, since there can be space between two.
+        let y = if down {
+            let below = at.y + height;
+            if below < block.bottom() {
+                below
+            } else {
+                self.blocks.get(index + 1)?.top
+            }
+        } else if at.y > block.top {
+            at.y - px(1.)
+        } else {
+            self.blocks[index.checked_sub(1)?].bottom() - px(1.)
+        };
+        Some(self.offset_at(point(x, y)))
+    }
+
+    /// Whether `position` is in the empty space under the last line.
+    pub(super) fn is_below_text(&self, position: Point<Pixels>) -> bool {
+        self.blocks
+            .last()
+            .is_some_and(|last| position.y >= last.bottom())
     }
 
     /// The start and end of the wrapped line holding `offset`.

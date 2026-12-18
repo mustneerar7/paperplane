@@ -1,8 +1,16 @@
-//! Saves and loads drafts, and finds contacts for autocomplete. Sending comes in a later step.
+//! Saves and loads drafts and signatures, and finds contacts for autocomplete. Sending comes
+//! in a later step.
 
 use crate::Inner;
-use crate::model::{AccountId, Contact, ContactUse, Draft, DraftId, NewMessage, SavedDraft};
+use crate::error::CoreResult;
+use crate::events::CoreEvent;
+use crate::model::{
+    AccountId, Contact, ContactUse, Draft, DraftId, MessageKind, NewMessage, RichDoc, SavedDraft,
+    Signature, SignatureId,
+};
+use crate::ports::ComposeRepository;
 use crate::runtime::CoreTask;
+use crate::services::SyncService;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ComposeService<'a> {
@@ -44,6 +52,65 @@ impl<'a> ComposeService<'a> {
             .spawn_blocking(move || compose.delete_draft(id))
     }
 
+    /// Every account's signatures, in the order they were added.
+    pub fn signatures(&self) -> CoreTask<Vec<Signature>> {
+        let compose = self.inner.compose.clone();
+        self.inner
+            .runtime
+            .spawn_blocking(move || compose.list_signatures())
+    }
+
+    /// Stores a new signature. An account's first one becomes its default for every message.
+    pub fn add_signature(
+        &self,
+        account: AccountId,
+        name: String,
+        body: RichDoc,
+    ) -> CoreTask<SignatureId> {
+        self.change_signatures(move |compose| compose.add_signature(account, &name, &body))
+    }
+
+    pub fn update_signature(&self, id: SignatureId, name: String, body: RichDoc) -> CoreTask<()> {
+        self.change_signatures(move |compose| compose.update_signature(id, &name, &body))
+    }
+
+    /// Sets which signature messages of this kind start with, where `None` is no signature.
+    pub fn set_default_signature(
+        &self,
+        account: AccountId,
+        kind: MessageKind,
+        signature: Option<SignatureId>,
+    ) -> CoreTask<()> {
+        self.change_signatures(move |compose| {
+            compose.set_default_signature(account, kind, signature)
+        })
+    }
+
+    pub fn delete_signature(&self, id: SignatureId) -> CoreTask<()> {
+        self.change_signatures(move |compose| compose.delete_signature(id))
+    }
+
+    fn change_signatures<T: Send + 'static>(
+        &self,
+        change: impl FnOnce(&dyn ComposeRepository) -> CoreResult<T> + Send + 'static,
+    ) -> CoreTask<T> {
+        let compose = self.inner.compose.clone();
+        let bus = self.inner.bus.clone();
+        self.inner.runtime.spawn_blocking(move || {
+            let result = change(&*compose)?;
+            bus.emit(CoreEvent::SignaturesChanged);
+            Ok(result)
+        })
+    }
+
+    /// The HTML of the signature the account has at its provider, which nothing here stores.
+    pub fn provider_signature(&self, account: AccountId) -> CoreTask<Option<String>> {
+        let sync = SyncService::new(self.inner).prepare(account);
+        self.inner
+            .runtime
+            .spawn(async move { sync.await?.signature().await })
+    }
+
     /// Up to `limit` contacts matching what the user has typed so far, best first.
     pub fn contacts(
         &self,
@@ -77,8 +144,9 @@ mod tests {
     use futures::executor::block_on;
 
     use super::*;
-    use crate::model::{Address, ReplyHeaders, RichDoc, Timestamp};
-    use crate::services::fixture::Fixture;
+    use crate::error::CoreError;
+    use crate::model::{Address, ReplyHeaders, Timestamp};
+    use crate::services::fixture::{Fixture, signed_in};
 
     fn message(labels: &[&str]) -> NewMessage {
         NewMessage {
@@ -148,6 +216,54 @@ mod tests {
 
         block_on(compose.discard_draft(id)).unwrap();
         assert_eq!(block_on(compose.draft(id)), Ok(None));
+    }
+
+    #[test]
+    fn changing_signatures_tells_listeners() {
+        let fixture = Fixture::new();
+        let compose = fixture.core.compose();
+        let account = AccountId::new(1);
+        let mut events = fixture.core.events();
+        let mut changed = || {
+            let event = block_on(events.recv());
+            assert_eq!(event, Ok(CoreEvent::SignaturesChanged));
+            block_on(compose.signatures()).unwrap()
+        };
+
+        let body = RichDoc::from_plain_text("Sam Lee");
+        let id = block_on(compose.add_signature(account, "Work".to_owned(), body.clone())).unwrap();
+        let listed = changed();
+        assert_eq!(listed[0].body, body);
+        assert!(listed[0].default_new && listed[0].default_reply);
+
+        block_on(compose.set_default_signature(account, MessageKind::Reply, None)).unwrap();
+        let listed = changed();
+        assert!(listed[0].is_default(MessageKind::New));
+        assert!(!listed[0].is_default(MessageKind::Reply));
+
+        block_on(compose.update_signature(id, "Office".to_owned(), body.clone())).unwrap();
+        assert_eq!(changed()[0].name, "Office");
+
+        block_on(compose.delete_signature(id)).unwrap();
+        assert_eq!(changed(), []);
+        assert_eq!(
+            block_on(compose.update_signature(id, "Office".to_owned(), body)),
+            Err(CoreError::NotFound("signature"))
+        );
+    }
+
+    #[test]
+    fn the_provider_signature_is_read_but_not_stored() {
+        let fixture = Fixture::new();
+        let account = signed_in(&fixture);
+        let compose = fixture.core.compose();
+        assert_eq!(block_on(compose.provider_signature(account)), Ok(None));
+        fixture.mail_provider.set_signature("<b>Sam</b>");
+        assert_eq!(
+            block_on(compose.provider_signature(account)),
+            Ok(Some("<b>Sam</b>".to_owned()))
+        );
+        assert_eq!(block_on(compose.signatures()), Ok(Vec::new()));
     }
 
     #[test]

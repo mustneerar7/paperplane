@@ -167,6 +167,13 @@ pub trait MailProvider: Send + Sync {
         remote_id: String,
     ) -> ProviderFuture<Option<MessageBody>>;
 
+    /// The HTML of the signature the user has set up at the provider, or `None` without one.
+    fn signature(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+    ) -> ProviderFuture<Option<String>>;
+
     /// Does `action` to a thread. It and its newest message are named by remote id. Fails
     /// with `AuthError::MissingScope` if the user only allowed reading, and with
     /// `CoreError::NotFound` if the thread no longer exists.

@@ -22,12 +22,12 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, EntityInputHandler, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement, Pixels, Point, Render, ScrollEvent, Styled, Subscription, Task,
-    UTF16Selection, Window, actions, div, point, px, size,
+    App, Bounds, ClipboardItem, Context, CursorStyle, EntityInputHandler, EventEmitter,
+    FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Point, Render,
+    ScrollEvent, Styled, Subscription, Task, UTF16Selection, Window, actions, div, point, px, size,
 };
-use paperplane_core::{BlockKind, Marks};
+use paperplane_core::{BlockKind, Marks, RichDoc};
 
 use body::Body;
 use element::EditorElement;
@@ -90,6 +90,14 @@ actions!(
         ShowCharacterPalette,
     ]
 );
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RichEditorEvent {
+    /// The text or its formatting changed, other than through `set_doc`.
+    Changed,
+}
+
+impl EventEmitter<RichEditorEvent> for RichEditor {}
 
 pub(crate) struct RichEditor {
     focus_handle: FocusHandle,
@@ -196,9 +204,27 @@ impl RichEditor {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn doc(&self) -> &paperplane_core::RichDoc {
+    pub(crate) fn doc(&self) -> &RichDoc {
         self.body.doc()
+    }
+
+    /// Starts over with another document, and forgets the undo history of the old one.
+    pub(crate) fn set_doc(&mut self, doc: RichDoc, window: &mut Window, cx: &mut Context<Self>) {
+        self.body = Body::new(doc);
+        self.scroll_y = px(0.);
+        self.goal_x = None;
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.notify();
+    }
+
+    /// Swaps the signature in the message, which can be undone.
+    pub(crate) fn set_signature(
+        &mut self,
+        signature: Option<&RichDoc>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.edit(window, cx, |body, now| body.set_signature(signature, now));
     }
 
     fn restart_blink(&mut self, cx: &mut Context<Self>) {
@@ -225,6 +251,7 @@ impl RichEditor {
     /// Call after anything that moves the caret or changes the text.
     fn changed(&mut self, text_changed: bool, window: &mut Window, cx: &mut Context<Self>) {
         if text_changed {
+            cx.emit(RichEditorEvent::Changed);
             window.notify_text_input_changed(&self.focus_handle);
         } else {
             window.notify_text_selection_changed(&self.focus_handle);
@@ -656,6 +683,9 @@ impl RichEditor {
                 self.is_selecting = true;
                 if event.modifiers.shift {
                     self.select_to(offset, window, cx);
+                } else if self.is_below_text(event.position) {
+                    let end = self.body.message_end();
+                    self.move_to(end, window, cx);
                 } else {
                     self.move_to(offset, window, cx);
                 }
@@ -705,6 +735,13 @@ impl RichEditor {
             position.x - bounds.left(),
             position.y - bounds.top() + self.scroll_y,
         ))
+    }
+
+    fn is_below_text(&self, position: Point<Pixels>) -> bool {
+        match (&self.last_layout, self.to_content(position)) {
+            (Some(layout), Some(at)) => layout.is_below_text(at),
+            _ => false,
+        }
     }
 
     fn offset_at(&self, position: Point<Pixels>) -> usize {

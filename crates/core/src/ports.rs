@@ -7,8 +7,9 @@
 use crate::error::CoreResult;
 use crate::model::{
     Account, AccountId, AccountStatus, Contact, ContactUse, Draft, DraftId, Label, LabelId,
-    MessageBatch, MessageBody, MessageHeader, NewAccount, NewLabel, SavedDraft, Secret, SettingKey,
-    SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId, ThreadSummary,
+    MessageBatch, MessageBody, MessageHeader, MessageKind, NewAccount, NewLabel, RichDoc,
+    SavedDraft, Secret, SettingKey, Signature, SignatureId, SyncState, SystemLabel, Thread,
+    ThreadAction, ThreadCursor, ThreadId, ThreadSummary,
 };
 
 /// Key-value storage for app settings.
@@ -85,7 +86,7 @@ pub trait MailRepository: Send + Sync {
     fn set_body(&self, account: AccountId, message: &str, body: &MessageBody) -> CoreResult<()>;
 }
 
-/// Storage for messages being written and for the contacts autocomplete suggests.
+/// Storage for messages being written, signatures, and the contacts autocomplete suggests.
 pub trait ComposeRepository: Send + Sync {
     /// Stores a new draft, or replaces the one with this id. Fails with `CoreError::NotFound`
     /// if `id` names a draft that was deleted.
@@ -95,6 +96,29 @@ pub trait ComposeRepository: Send + Sync {
     fn list_drafts(&self, account: AccountId) -> CoreResult<Vec<SavedDraft>>;
     /// Succeeds even if no draft has this id.
     fn delete_draft(&self, id: DraftId) -> CoreResult<()>;
+
+    /// Every signature, by account and then in the order they were added.
+    fn list_signatures(&self) -> CoreResult<Vec<Signature>>;
+    /// Stores a new signature. An account's first one becomes its default for every kind of
+    /// message.
+    fn add_signature(
+        &self,
+        account: AccountId,
+        name: &str,
+        body: &RichDoc,
+    ) -> CoreResult<SignatureId>;
+    /// Fails with `CoreError::NotFound` if the signature was deleted.
+    fn update_signature(&self, id: SignatureId, name: &str, body: &RichDoc) -> CoreResult<()>;
+    /// Makes `signature` the account's only default for this kind of message, or leaves the
+    /// account without one for `None`.
+    fn set_default_signature(
+        &self,
+        account: AccountId,
+        kind: MessageKind,
+        signature: Option<SignatureId>,
+    ) -> CoreResult<()>;
+    /// Succeeds even if no signature has this id.
+    fn delete_signature(&self, id: SignatureId) -> CoreResult<()>;
 
     /// Counts each use, and keeps the newest display name and time seen.
     fn record_contacts(&self, account: AccountId, uses: &[ContactUse]) -> CoreResult<()>;

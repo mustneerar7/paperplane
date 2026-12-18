@@ -369,6 +369,12 @@ impl AccountSync {
         .await
     }
 
+    pub(crate) async fn signature(&self) -> CoreResult<Option<String>> {
+        self.provider
+            .signature(self.account, self.tokens.clone())
+            .await
+    }
+
     pub(crate) async fn change_thread(
         &self,
         thread: Thread,

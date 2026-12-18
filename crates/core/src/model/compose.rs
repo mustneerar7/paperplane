@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use super::{AccountId, RichDoc, SystemLabel, Timestamp};
+use super::{AccountId, RichDoc, SignatureId, SystemLabel, Timestamp};
 
 /// One mailbox, such as `Ana Ruiz <ana@example.com>`. The address is kept as typed, valid or
 /// not, so a draft can hold a half-typed recipient until the user fixes it.
@@ -162,6 +162,8 @@ pub struct Draft {
     pub bcc: Vec<Address>,
     pub subject: String,
     pub body: RichDoc,
+    /// The signature last put into the body, whose blocks are tagged there.
+    pub signature: Option<SignatureId>,
     /// Set for a reply or forward, so the sent message joins the original's thread.
     pub reply: Option<ReplyContext>,
 }
@@ -175,6 +177,7 @@ impl Draft {
             bcc: Vec::new(),
             subject: String::new(),
             body: RichDoc::default(),
+            signature: None,
             reply: None,
         }
     }
@@ -193,13 +196,14 @@ impl Draft {
         }
     }
 
-    /// Nothing typed yet: closing such a draft keeps nothing.
+    /// Nothing typed yet, so closing such a draft keeps nothing. A signature is there without
+    /// any typing.
     pub fn is_empty(&self) -> bool {
         self.to.is_empty()
             && self.cc.is_empty()
             && self.bcc.is_empty()
             && self.subject.trim().is_empty()
-            && self.body.is_empty()
+            && self.body.is_unwritten()
     }
 }
 
@@ -394,6 +398,9 @@ mod tests {
         let mut draft = Draft::new(AccountId::new(1));
         assert!(draft.is_empty());
         draft.subject = "  ".to_owned();
+        draft
+            .body
+            .set_signature(Some(&RichDoc::from_plain_text("Sam")));
         assert!(draft.is_empty());
         draft.bcc.push(bare("bo@example.com"));
         assert!(!draft.is_empty());

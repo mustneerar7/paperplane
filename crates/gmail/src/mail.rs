@@ -8,7 +8,7 @@ use paperplane_core::{
     ThreadAction, Timestamp,
 };
 
-use crate::api::{GmailApi, GmailLabel, GmailMessage, History, Mailbox};
+use crate::api::{GmailApi, GmailLabel, GmailMessage, History, Mailbox, SendAs};
 use crate::body;
 
 impl MailProvider for GmailApi {
@@ -87,6 +87,15 @@ impl MailProvider for GmailApi {
             let message = mailbox.raw_message(&remote_id).await?;
             message.map(|message| body::parse(&message.raw)).transpose()
         })
+    }
+
+    fn signature(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+    ) -> ProviderFuture<Option<String>> {
+        let mailbox = self.mailbox(account, tokens);
+        Box::pin(async move { Ok(signature(mailbox.send_as().await?)) })
     }
 
     fn change_thread(
@@ -195,6 +204,15 @@ fn changes(history: History) -> MailChanges {
     changes
 }
 
+/// The signature of the account's own address, or else of one it can also send as.
+fn signature(mut addresses: Vec<SendAs>) -> Option<String> {
+    addresses.sort_by_key(|address| !address.is_primary);
+    addresses
+        .into_iter()
+        .map(|address| address.signature)
+        .find(|html| !html.trim().is_empty())
+}
+
 fn new_message(message: GmailMessage) -> NewMessage {
     let header = |name| message.header(name).unwrap_or_default().to_owned();
     let reply_headers = ReplyHeaders {
@@ -300,6 +318,38 @@ mod tests {
         mount(&server, "GET", "/me/labels", 200, "{}").await;
         let result = list(&server).await;
         assert!(matches!(result, Err(CoreError::Network(_))), "{result:?}");
+    }
+
+    #[tokio::test]
+    async fn the_signature_is_the_accounts_own_if_it_has_one() {
+        let address = |signature: &str, primary: bool| {
+            format!(
+                r#"{{"sendAsEmail":"a@example.com","signature":"{signature}","isPrimary":{primary}}}"#
+            )
+        };
+        for (addresses, expected) in [
+            (
+                vec![address("Alias", false), address("Own", true)],
+                Some("Own"),
+            ),
+            (
+                vec![address(" ", true), address("Alias", false)],
+                Some("Alias"),
+            ),
+            (
+                vec![r#"{"sendAsEmail":"a@example.com","isPrimary":true}"#.to_owned()],
+                None,
+            ),
+            (vec![], None),
+        ] {
+            let server = MockServer::start().await;
+            let body = format!(r#"{{"sendAs":[{}]}}"#, addresses.join(","));
+            mount(&server, "GET", "/me/settings/sendAs", 200, &body).await;
+            let found = api_for(&server)
+                .signature(AccountId::new(1), tokens())
+                .await;
+            assert_eq!(found, Ok(expected.map(str::to_owned)));
+        }
     }
 
     fn tokens() -> Arc<FakeTokens> {

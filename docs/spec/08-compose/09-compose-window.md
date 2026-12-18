@@ -21,7 +21,7 @@
 ### 2. Format bar
 - Show H1, H2, Bold, Italic, Underline, Strikethrough, bulleted list, numbered list, Quote and Link.
 - Show each button as active when the caret or whole selection has that format.
-- Show the signature dropdown from step 06 at the right end.
+- Move the signature dropdown from step 06 to the right end, from its own row above the body.
 
 ### 3. Shortcuts
 - Cmd-Enter sends, and Tab and Shift-Tab move between fields.
@@ -36,6 +36,7 @@
 
 ### 5. Autosave
 - Save the open draft 2 seconds after the last edit, and when the window closes with Save chosen.
+- Save the id of the signature in the body with the draft, so reopening it shows the right name.
 - Delete the draft once the message is sent or discarded.
 
 ### 6. Errors

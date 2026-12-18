@@ -1,19 +1,20 @@
-//! Drafts and contacts. A draft's addresses are stored as header text and its formatted body
-//! as JSON; the JSON shapes below are part of the schema, so change them only in ways old
+//! Drafts, signatures and contacts. A draft's addresses are stored as header text, and its
+//! formatted body as JSON, like a signature's; the JSON shapes below are part of the schema, so change them only in ways old
 //! rows still read.
 
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
 use paperplane_core::{
     AccountId, Address, Block, BlockKind, ComposeRepository, Contact, ContactUse, CoreError,
-    CoreResult, Draft, DraftId, Marks, ReplyContext, RichDoc, Run, SavedDraft, Timestamp,
+    CoreResult, Draft, DraftId, Marks, MessageKind, ReplyContext, RichDoc, Run, SavedDraft,
+    Signature, SignatureId, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::error::DbError;
-use crate::models::{ContactRow, DraftRow, NewDraftRow};
+use crate::models::{ContactRow, DraftRow, NewDraftRow, NewSignatureRow, SignatureRow};
 use crate::pool::DbPool;
-use crate::schema::drafts;
+use crate::schema::{drafts, signatures};
 
 pub(crate) struct DieselCompose {
     pool: DbPool,
@@ -44,6 +45,7 @@ impl DieselCompose {
             in_reply_to: draft.reply.as_ref().map(|r| r.in_reply_to.as_str()),
             references_header: references.as_deref(),
             updated_at: Timestamp::now().as_millis(),
+            signature_id: draft.signature.map(SignatureId::get),
         };
         let mut conn = self.pool.get()?;
         let id = match id {
@@ -89,6 +91,114 @@ impl DieselCompose {
     fn remove_draft(&self, id: DraftId) -> Result<(), DbError> {
         let mut conn = self.pool.get()?;
         diesel::delete(drafts::table.find(id.get())).execute(&mut conn)?;
+        Ok(())
+    }
+
+    fn read_signatures(&self) -> Result<Vec<Signature>, DbError> {
+        let mut conn = self.pool.get()?;
+        signatures::table
+            .order((signatures::account_id, signatures::id))
+            .select(SignatureRow::as_select())
+            .load(&mut conn)?
+            .into_iter()
+            .map(|row| {
+                let body: DocJson = serde_json::from_str(&row.body_json)?;
+                Ok(Signature {
+                    id: SignatureId::new(row.id),
+                    account: AccountId::new(row.account_id),
+                    name: row.name,
+                    body: body.into(),
+                    default_new: row.default_new,
+                    default_reply: row.default_reply,
+                })
+            })
+            .collect()
+    }
+
+    fn insert_signature(
+        &self,
+        account: AccountId,
+        name: &str,
+        body: &RichDoc,
+    ) -> Result<SignatureId, DbError> {
+        let body_json = serde_json::to_string(&DocJson::from(body))?;
+        let mut conn = self.pool.get()?;
+        conn.immediate_transaction(|conn| {
+            let others: i64 = signatures::table
+                .filter(signatures::account_id.eq(account.get()))
+                .count()
+                .get_result(conn)?;
+            let row = NewSignatureRow {
+                account_id: account.get(),
+                name,
+                body_json: &body_json,
+                default_new: others == 0,
+                default_reply: others == 0,
+                updated_at: Timestamp::now().as_millis(),
+            };
+            let id = diesel::insert_into(signatures::table)
+                .values(&row)
+                .returning(signatures::id)
+                .get_result(conn)?;
+            Ok(SignatureId::new(id))
+        })
+    }
+
+    // False when `id` names no signature.
+    fn write_signature(
+        &self,
+        id: SignatureId,
+        name: &str,
+        body: &RichDoc,
+    ) -> Result<bool, DbError> {
+        let body_json = serde_json::to_string(&DocJson::from(body))?;
+        let mut conn = self.pool.get()?;
+        let changed = diesel::update(signatures::table.find(id.get()))
+            .set((
+                signatures::name.eq(name),
+                signatures::body_json.eq(body_json),
+                signatures::updated_at.eq(Timestamp::now().as_millis()),
+            ))
+            .execute(&mut conn)?;
+        Ok(changed > 0)
+    }
+
+    fn choose_signature(
+        &self,
+        account: AccountId,
+        kind: MessageKind,
+        signature: Option<SignatureId>,
+    ) -> Result<(), DbError> {
+        let mut conn = self.pool.get()?;
+        conn.immediate_transaction(|conn| {
+            let of_account = signatures::account_id.eq(account.get());
+            // The old default goes first, since there can only be one at a time.
+            let all = diesel::update(signatures::table.filter(of_account));
+            match kind {
+                MessageKind::New => all.set(signatures::default_new.eq(false)).execute(conn)?,
+                MessageKind::Reply => all.set(signatures::default_reply.eq(false)).execute(conn)?,
+            };
+            if let Some(id) = signature {
+                let chosen = signatures::table
+                    .filter(of_account)
+                    .filter(signatures::id.eq(id.get()));
+                let chosen = diesel::update(chosen);
+                match kind {
+                    MessageKind::New => {
+                        chosen.set(signatures::default_new.eq(true)).execute(conn)?
+                    }
+                    MessageKind::Reply => chosen
+                        .set(signatures::default_reply.eq(true))
+                        .execute(conn)?,
+                };
+            }
+            Ok(())
+        })
+    }
+
+    fn remove_signature(&self, id: SignatureId) -> Result<(), DbError> {
+        let mut conn = self.pool.get()?;
+        diesel::delete(signatures::table.find(id.get())).execute(&mut conn)?;
         Ok(())
     }
 
@@ -153,6 +263,38 @@ impl ComposeRepository for DieselCompose {
 
     fn delete_draft(&self, id: DraftId) -> CoreResult<()> {
         Ok(self.remove_draft(id)?)
+    }
+
+    fn list_signatures(&self) -> CoreResult<Vec<Signature>> {
+        Ok(self.read_signatures()?)
+    }
+
+    fn add_signature(
+        &self,
+        account: AccountId,
+        name: &str,
+        body: &RichDoc,
+    ) -> CoreResult<SignatureId> {
+        Ok(self.insert_signature(account, name, body)?)
+    }
+
+    fn update_signature(&self, id: SignatureId, name: &str, body: &RichDoc) -> CoreResult<()> {
+        self.write_signature(id, name, body)?
+            .then_some(())
+            .ok_or(CoreError::NotFound("signature"))
+    }
+
+    fn set_default_signature(
+        &self,
+        account: AccountId,
+        kind: MessageKind,
+        signature: Option<SignatureId>,
+    ) -> CoreResult<()> {
+        Ok(self.choose_signature(account, kind, signature)?)
+    }
+
+    fn delete_signature(&self, id: SignatureId) -> CoreResult<()> {
+        Ok(self.remove_signature(id)?)
     }
 
     fn record_contacts(&self, account: AccountId, uses: &[ContactUse]) -> CoreResult<()> {
@@ -263,6 +405,7 @@ fn row_to_draft(row: DraftRow) -> Result<SavedDraft, DbError> {
             bcc: Address::parse_list(&row.bcc_addrs),
             subject: row.subject,
             body: body.into(),
+            signature: row.signature_id.map(SignatureId::new),
             reply,
         },
     })
@@ -400,6 +543,7 @@ mod tests {
             body: RichDoc {
                 blocks: vec![heading, item, signature],
             },
+            signature: None,
             reply: Some(ReplyContext {
                 thread_remote_id: "t1".to_owned(),
                 in_reply_to: "<b@example.com>".to_owned(),
@@ -464,6 +608,74 @@ mod tests {
             compose.save_draft(Some(first), &Draft::new(account)),
             Err(CoreError::NotFound("draft"))
         );
+    }
+
+    #[test]
+    fn each_account_has_one_default_signature_per_kind() {
+        let db = Database::open_in_memory().unwrap();
+        let compose = db.compose();
+        let (ada, bob) = (
+            add_account(&db, "ada@example.com"),
+            add_account(&db, "bob@example.com"),
+        );
+        let body = draft(ada).body;
+        let work = compose.add_signature(ada, "Work", &body).unwrap();
+        let short = compose
+            .add_signature(ada, "Short", &RichDoc::from_plain_text("A."))
+            .unwrap();
+        let other = compose.add_signature(bob, "Bob", &body).unwrap();
+        let defaults = || {
+            let listed = compose.list_signatures().unwrap();
+            let of = |kind| {
+                let chosen = listed.iter().filter(move |s| s.is_default(kind));
+                chosen.map(|s| s.id).collect::<Vec<_>>()
+            };
+            (of(MessageKind::New), of(MessageKind::Reply))
+        };
+
+        assert_eq!(compose.list_signatures().unwrap()[0].body, body);
+        assert_eq!(defaults(), (vec![work, other], vec![work, other]));
+
+        compose
+            .set_default_signature(ada, MessageKind::Reply, Some(short))
+            .unwrap();
+        assert_eq!(defaults(), (vec![work, other], vec![short, other]));
+        compose
+            .set_default_signature(ada, MessageKind::New, None)
+            .unwrap();
+        assert_eq!(defaults(), (vec![other], vec![short, other]));
+        // Another account's signature cannot become the default.
+        compose
+            .set_default_signature(ada, MessageKind::New, Some(other))
+            .unwrap();
+        assert_eq!(defaults(), (vec![other], vec![short, other]));
+
+        compose.update_signature(short, "Brief", &body).unwrap();
+        compose.delete_signature(work).unwrap();
+        let left = compose.list_signatures().unwrap();
+        assert_eq!(left[0].name, "Brief");
+        assert!(left[0].default_reply);
+        assert_eq!(
+            compose.update_signature(work, "Work", &body),
+            Err(CoreError::NotFound("signature"))
+        );
+    }
+
+    #[test]
+    fn a_draft_outlives_its_signature() {
+        let db = Database::open_in_memory().unwrap();
+        let compose = db.compose();
+        let account = add_account(&db, "ada@example.com");
+        let body = RichDoc::from_plain_text("Sam");
+        let signature = compose.add_signature(account, "Work", &body).unwrap();
+        let mut draft = draft(account);
+        draft.signature = Some(signature);
+        let id = compose.save_draft(None, &draft).unwrap();
+        assert_eq!(compose.get_draft(id).unwrap().unwrap().draft, draft);
+
+        compose.delete_signature(signature).unwrap();
+        draft.signature = None;
+        assert_eq!(compose.get_draft(id).unwrap().unwrap().draft, draft);
     }
 
     #[test]

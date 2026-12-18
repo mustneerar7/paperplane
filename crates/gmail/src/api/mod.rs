@@ -18,9 +18,9 @@ use crate::token::error_chain;
 
 pub use types::{
     GmailLabel, GmailMessage, GmailProfile, History, HistoryRecord, LabelChange, MessageChange,
-    MessageRef, RawMessage,
+    MessageRef, RawMessage, SendAs,
 };
-use types::{HistoryPage, LabelEdit, LabelList, MessagePage};
+use types::{HistoryPage, LabelEdit, LabelList, MessagePage, SendAsList};
 
 const MAILBOX_URL: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 
@@ -193,6 +193,13 @@ impl Mailbox {
                 }));
             }
         }
+    }
+
+    /// Every address the account can send from, with its signature.
+    pub async fn send_as(&self) -> CoreResult<Vec<SendAs>> {
+        let path = ["settings", "sendAs"];
+        let list: SendAsList = self.get(&path, &[], "signature").await?;
+        Ok(list.send_as)
     }
 
     pub async fn trash_thread(&self, id: &str) -> CoreResult<()> {

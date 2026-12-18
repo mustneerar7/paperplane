@@ -79,14 +79,15 @@ impl RichDoc {
     }
 
     /// Adds an empty block before `index`, as Enter does at the start of a block. A heading
-    /// stays where it is and the new block above it is a paragraph.
+    /// stays where it is and the new block above it is a paragraph. Above a signature, the
+    /// new block belongs to the message.
     pub fn insert_block_before(&mut self, index: usize) {
         self.ensure_block();
         let next = &self.blocks[index];
         let block = Block {
             kind: continuation(next.kind),
             runs: Vec::new(),
-            signature: next.signature,
+            signature: next.signature && index > 0 && self.blocks[index - 1].signature,
         };
         self.blocks.insert(index, block);
     }
@@ -193,8 +194,7 @@ impl RichDoc {
 
     fn ensure_block(&mut self) {
         if self.blocks.is_empty() {
-            self.blocks.push(Block::paragraph(""));
-            self.blocks[0].runs.clear();
+            self.blocks.push(Block::empty());
         }
     }
 
@@ -420,6 +420,17 @@ mod tests {
         doc.insert_block_before(0);
         assert_eq!(doc.plain_text(), "\nTitle");
         assert_eq!(kinds(&doc), [BlockKind::Paragraph, BlockKind::Heading2]);
+    }
+
+    #[test]
+    fn enter_above_a_signature_adds_a_line_to_the_message() {
+        let mut doc = doc("Hi");
+        doc.set_signature(Some(&RichDoc::from_plain_text("Sam\nExample Ltd")));
+        doc.insert_block_before(2);
+        doc.insert_block_before(1);
+        let signature: Vec<_> = doc.blocks.iter().map(|b| b.signature).collect();
+        assert_eq!(doc.plain_text(), "Hi\n\nSam\n\nExample Ltd");
+        assert_eq!(signature, [false, false, true, true, true]);
     }
 
     #[test]

@@ -9,7 +9,7 @@ use gpui::{App, KeyBinding, actions};
 
 use crate::store::AppStore;
 use crate::theme::Theme;
-use crate::views::{ComposeView, RecipientInput, RichEditor, TextInput};
+use crate::views::{ComposeView, RecipientInput, RichEditor, SettingsView, TextInput};
 
 actions!(
     paperplane,
@@ -22,6 +22,7 @@ actions!(
         ShowDrafts,
         ToggleTheme,
         Compose,
+        OpenSettings,
         Refresh,
     ]
 );
@@ -37,6 +38,7 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("cmd-shift-l", ToggleTheme, None),
         KeyBinding::new("cmd-n", Compose, None),
         KeyBinding::new("cmd-r", Refresh, None),
+        KeyBinding::new("cmd-,", OpenSettings, None),
     ]);
 
     TextInput::init(cx);
@@ -46,6 +48,7 @@ pub(crate) fn init(cx: &mut App) {
 
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &Compose, cx| ComposeView::open(cx));
+    cx.on_action(|_: &OpenSettings, cx| SettingsView::open(cx));
     cx.on_action(|_: &ToggleTheme, cx| {
         let appearance = Theme::toggle(cx);
         AppStore::global(cx).update(cx, |store, cx| store.save_appearance(appearance, cx));

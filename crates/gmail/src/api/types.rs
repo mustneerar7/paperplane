@@ -116,6 +116,24 @@ pub struct LabelChange {
     pub label_ids: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendAs {
+    /// HTML, and empty when the user set none.
+    #[serde(default)]
+    pub signature: String,
+    /// The address the account signs in with.
+    #[serde(default)]
+    pub is_primary: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SendAsList {
+    #[serde(default)]
+    pub(super) send_as: Vec<SendAs>,
+}
+
 #[derive(Deserialize)]
 pub(super) struct LabelList {
     // No default: every mailbox has system labels, and reading a reply without any as "no

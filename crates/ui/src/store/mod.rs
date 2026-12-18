@@ -9,7 +9,8 @@ use std::collections::{HashMap, HashSet};
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task, WindowId};
 use paperplane_core::{
     Account, AccountId, AccountStatus, Appearance, Contact, Core, CoreError, CoreEvent, CoreResult,
-    CoreTask, MessageBody, ProviderKind, SignOutOutcome, Thread, ThreadId,
+    CoreTask, MessageBody, MessageKind, ProviderKind, RichDoc, SignOutOutcome, Signature,
+    SignatureId, Thread, ThreadId,
 };
 
 use self::mail::MailState;
@@ -58,6 +59,11 @@ pub(crate) struct AppStore {
     accounts: Loadable<Vec<Account>>,
     mail: MailState,
     shows_previews: bool,
+    /// None until they are loaded.
+    signatures: Option<Vec<Signature>>,
+    /// The signatures being saved, each with its newer name and body if it changed again
+    /// meanwhile. Saving one at a time keeps an older text from landing last.
+    signature_saves: HashMap<SignatureId, Option<(String, RichDoc)>>,
     sync: HashMap<AccountId, SyncStatus>,
     read_only: HashSet<AccountId>,
     active_window: Option<WindowId>,
@@ -119,6 +125,8 @@ impl AppStore {
             accounts: Loadable::Loading,
             mail: MailState::new(None),
             shows_previews,
+            signatures: None,
+            signature_saves: HashMap::new(),
             sync: HashMap::new(),
             read_only: HashSet::new(),
             active_window: None,
@@ -134,7 +142,13 @@ impl AppStore {
     pub(crate) fn reload(&mut self, cx: &mut Context<Self>) {
         self.reload_accounts(cx);
         self.reload_mail(cx);
+        self.reload_signatures(cx);
         cx.emit(StoreEvent::MailChanged);
+    }
+
+    fn reload_signatures(&self, cx: &mut Context<Self>) {
+        let load = self.core.compose().signatures();
+        bridge::run_core(cx, load, Self::apply_signatures);
     }
 
     fn reload_accounts(&self, cx: &mut Context<Self>) {
@@ -151,6 +165,14 @@ impl AppStore {
 
     pub(crate) fn accounts_state(&self) -> &Loadable<Vec<Account>> {
         &self.accounts
+    }
+
+    /// The signed-in accounts, or none while they are not known.
+    pub(crate) fn accounts(&self) -> &[Account] {
+        match &self.accounts {
+            Loadable::Ready(accounts) => accounts,
+            Loadable::Loading | Loadable::Failed(_) => &[],
+        }
     }
 
     // A thread belongs to the window showing it, so these hand the answer to the caller.
@@ -175,6 +197,26 @@ impl AppStore {
         limit: u32,
     ) -> CoreTask<Vec<Contact>> {
         self.core.compose().contacts(account, query, limit)
+    }
+
+    /// Every account's signatures, or `None` until they are loaded.
+    pub(crate) fn signatures(&self) -> Option<&[Signature]> {
+        self.signatures.as_deref()
+    }
+
+    /// The new signature shows up in `signatures` a moment after the answer, or before it.
+    pub(crate) fn add_signature(
+        &self,
+        account: AccountId,
+        name: String,
+        body: RichDoc,
+    ) -> CoreTask<SignatureId> {
+        self.core.compose().add_signature(account, name, body)
+    }
+
+    /// The HTML of the signature the account has in Gmail.
+    pub(crate) fn provider_signature(&self, account: AccountId) -> CoreTask<Option<String>> {
+        self.core.compose().provider_signature(account)
     }
 
     pub(crate) fn login_state(&self) -> &LoginState {
@@ -260,6 +302,41 @@ impl AppStore {
         cx.notify();
     }
 
+    pub(crate) fn save_signature(
+        &mut self,
+        id: SignatureId,
+        name: String,
+        body: RichDoc,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(next) = self.signature_saves.get_mut(&id) {
+            *next = Some((name, body));
+            return;
+        }
+        self.signature_saves.insert(id, None);
+        let save = self.core.compose().update_signature(id, name, body);
+        bridge::run_core_with(cx, save, move |store, result, cx| {
+            store.apply_signature_saved(id, result, cx);
+        })
+        .detach();
+    }
+
+    pub(crate) fn set_default_signature(
+        &self,
+        account: AccountId,
+        kind: MessageKind,
+        signature: Option<SignatureId>,
+        cx: &mut Context<Self>,
+    ) {
+        let compose = self.core.compose();
+        let choice = compose.set_default_signature(account, kind, signature);
+        bridge::run_core(cx, choice, |_, (), _| {});
+    }
+
+    pub(crate) fn delete_signature(&self, id: SignatureId, cx: &mut Context<Self>) {
+        bridge::run_core(cx, self.core.compose().delete_signature(id), |_, (), _| {});
+    }
+
     pub(crate) fn save_appearance(&mut self, appearance: Appearance, cx: &mut Context<Self>) {
         bridge::run_core(
             cx,
@@ -293,6 +370,7 @@ impl AppStore {
                 }
                 cx.emit(StoreEvent::MailChanged);
             }
+            CoreEvent::SignaturesChanged => self.reload_signatures(cx),
             CoreEvent::SyncStarted(id) => self.apply_sync(id, cx, |status| status.running = true),
             CoreEvent::SyncProgress { .. } | CoreEvent::CounterChanged(_) => {}
             CoreEvent::SyncFinished(id) => {
@@ -311,6 +389,25 @@ impl AppStore {
         self.accounts = Loadable::Ready(accounts);
         self.apply_mail_account(cx);
         cx.notify();
+    }
+
+    fn apply_signatures(&mut self, signatures: Vec<Signature>, cx: &mut Context<Self>) {
+        self.signatures = Some(signatures);
+        cx.notify();
+    }
+
+    fn apply_signature_saved(
+        &mut self,
+        id: SignatureId,
+        result: CoreResult<()>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(e) = result {
+            self.apply_error(e.user_message().to_owned(), cx);
+        }
+        if let Some(Some((name, body))) = self.signature_saves.remove(&id) {
+            self.save_signature(id, name, body, cx);
+        }
     }
 
     fn apply_sync(

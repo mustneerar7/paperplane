@@ -48,6 +48,7 @@ diesel::table! {
         in_reply_to -> Nullable<Text>,
         references_header -> Nullable<Text>,
         updated_at -> BigInt,
+        signature_id -> Nullable<BigInt>,
     }
 }
 
@@ -98,6 +99,18 @@ diesel::table! {
 }
 
 diesel::table! {
+    signatures (id) {
+        id -> BigInt,
+        account_id -> BigInt,
+        name -> Text,
+        body_json -> Text,
+        default_new -> Bool,
+        default_reply -> Bool,
+        updated_at -> BigInt,
+    }
+}
+
+diesel::table! {
     sync_state (account_id) {
         account_id -> BigInt,
         history_id -> Nullable<Text>,
@@ -123,11 +136,13 @@ diesel::table! {
 diesel::joinable!(bodies -> messages (message_id));
 diesel::joinable!(contacts -> accounts (account_id));
 diesel::joinable!(drafts -> accounts (account_id));
+diesel::joinable!(drafts -> signatures (signature_id));
 diesel::joinable!(labels -> accounts (account_id));
 diesel::joinable!(message_labels -> labels (label_id));
 diesel::joinable!(message_labels -> messages (message_id));
 diesel::joinable!(messages -> accounts (account_id));
 diesel::joinable!(messages -> threads (thread_id));
+diesel::joinable!(signatures -> accounts (account_id));
 diesel::joinable!(sync_state -> accounts (account_id));
 diesel::joinable!(threads -> accounts (account_id));
 
@@ -140,6 +155,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     message_labels,
     messages,
     settings,
+    signatures,
     sync_state,
     threads,
 );
