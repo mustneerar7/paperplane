@@ -10,13 +10,20 @@ use crate::views::layout::v_flex;
 
 type Part = Box<dyn Fn(&mut Context<Dropdown>) -> AnyElement>;
 
+#[derive(Debug, Clone, Copy)]
+enum Place {
+    Above,
+    BelowLeft,
+    BelowRight,
+}
+
 /// Something to click, with a menu that opens next to it: below, unless told otherwise.
 pub(crate) struct Dropdown {
     id: SharedString,
     trigger: Part,
     width: Pixels,
     content: Part,
-    above: bool,
+    place: Place,
     open: bool,
     focus_handle: FocusHandle,
     /// What had focus when the menu opened, which gets it back.
@@ -40,7 +47,7 @@ impl Dropdown {
             trigger: Box::new(trigger),
             width,
             content: Box::new(content),
-            above: false,
+            place: Place::BelowRight,
             open: false,
             focus_handle,
             focused_before: None,
@@ -50,7 +57,13 @@ impl Dropdown {
 
     /// For the bottom left of the window: the menu opens upwards, towards the right.
     pub(crate) fn above(mut self) -> Self {
-        self.above = true;
+        self.place = Place::Above;
+        self
+    }
+
+    /// For a field in a form: the menu opens just below it, towards the right.
+    pub(crate) fn below_left(mut self) -> Self {
+        self.place = Place::BelowLeft;
         self
     }
 
@@ -77,13 +90,11 @@ impl Dropdown {
         let selector = format!("{}-menu", self.id);
         v_flex()
             .absolute()
-            .map(|this| {
-                if self.above {
-                    this.bottom(px(40.)).left_0()
-                } else {
-                    // Just below the app bar.
-                    this.top(px(44.)).right_0()
-                }
+            .map(|this| match self.place {
+                Place::Above => this.bottom(px(40.)).left_0(),
+                // Just below the app bar.
+                Place::BelowRight => this.top(px(44.)).right_0(),
+                Place::BelowLeft => this.top(px(30.)).left_0(),
             })
             .w(self.width)
             .track_focus(&self.focus_handle)

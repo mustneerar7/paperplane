@@ -4,6 +4,7 @@
 //! ports and hands back core domain types.
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
+mod data_steps;
 mod error;
 mod migrations;
 mod models;
@@ -34,13 +35,17 @@ pub struct Database {
 impl Database {
     pub fn open(path: &Path) -> CoreResult<Self> {
         let pool = pool::open_file(path)?;
-        migrations::run(&mut *pool.get().map_err(DbError::from)?, Some(path))?;
+        let mut conn = pool.get().map_err(DbError::from)?;
+        migrations::run(&mut conn, Some(path))?;
+        data_steps::run(&mut conn)?;
         Ok(Self { pool })
     }
 
     pub fn open_in_memory() -> CoreResult<Self> {
         let pool = pool::open_in_memory()?;
-        migrations::run(&mut *pool.get().map_err(DbError::from)?, None)?;
+        let mut conn = pool.get().map_err(DbError::from)?;
+        migrations::run(&mut conn, None)?;
+        data_steps::run(&mut conn)?;
         Ok(Self { pool })
     }
 

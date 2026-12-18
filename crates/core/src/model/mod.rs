@@ -14,7 +14,9 @@ mod setting;
 mod time;
 
 pub use account::{Account, AccountId, AccountStatus, Avatar, NewAccount, ProviderKind};
-pub use compose::{Address, Contact, ContactUse, Draft, DraftId, ReplyContext, SavedDraft};
+pub use compose::{
+    Address, Contact, ContactUse, Draft, DraftId, ReplyContext, SavedDraft, SendCheck,
+};
 pub use mail::{
     Label, LabelId, LabelKind, MailChanges, MessageBatch, MessageBody, MessageHeader, MessageId,
     NewLabel, NewMessage, ReplyHeaders, SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor,

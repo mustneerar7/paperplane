@@ -9,7 +9,7 @@ use gpui::{App, KeyBinding, actions};
 
 use crate::store::AppStore;
 use crate::theme::Theme;
-use crate::views::{ComposeView, RichEditor, TextInput};
+use crate::views::{ComposeView, RecipientInput, RichEditor, TextInput};
 
 actions!(
     paperplane,
@@ -41,6 +41,8 @@ pub(crate) fn init(cx: &mut App) {
 
     TextInput::init(cx);
     RichEditor::init(cx);
+    RecipientInput::init(cx);
+    ComposeView::init(cx);
 
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &Compose, cx| ComposeView::open(cx));

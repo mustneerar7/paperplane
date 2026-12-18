@@ -1,9 +1,7 @@
 //! Saves and loads drafts, and finds contacts for autocomplete. Sending comes in a later step.
 
 use crate::Inner;
-use crate::model::{
-    AccountId, Address, Contact, ContactUse, Draft, DraftId, NewMessage, SavedDraft, SystemLabel,
-};
+use crate::model::{AccountId, Contact, ContactUse, Draft, DraftId, NewMessage, SavedDraft};
 use crate::runtime::CoreTask;
 
 #[derive(Debug, Clone, Copy)]
@@ -64,35 +62,14 @@ impl<'a> ComposeService<'a> {
     }
 }
 
-/// Who a synced message says the user has mail with: the people the user sent it to, or else
-/// its sender. Drafts count for no one, since nothing was sent yet.
 pub(crate) fn contact_uses(message: &NewMessage) -> Vec<ContactUse> {
-    let has = |label: SystemLabel| {
-        message
-            .label_remote_ids
-            .iter()
-            .any(|id| id == label.remote_id())
-    };
-    if has(SystemLabel::Draft) {
-        return Vec::new();
-    }
-    let sent = has(SystemLabel::Sent);
-    let addresses = if sent {
-        let mut addresses = Address::parse_list(&message.to_addrs);
-        addresses.extend(Address::parse_list(&message.reply_headers.cc_addrs));
-        addresses
-    } else {
-        Address::parse_list(&message.from_addr)
-    };
-    addresses
-        .into_iter()
-        .filter(Address::is_valid)
-        .map(|address| ContactUse {
-            address,
-            sent,
-            at: message.date,
-        })
-        .collect()
+    ContactUse::of_message(
+        &message.from_addr,
+        &message.to_addrs,
+        &message.reply_headers.cc_addrs,
+        message.date,
+        &message.label_remote_ids,
+    )
 }
 
 #[cfg(test)]
@@ -100,7 +77,7 @@ mod tests {
     use futures::executor::block_on;
 
     use super::*;
-    use crate::model::{ReplyHeaders, RichDoc, Timestamp};
+    use crate::model::{Address, ReplyHeaders, RichDoc, Timestamp};
     use crate::services::fixture::Fixture;
 
     fn message(labels: &[&str]) -> NewMessage {

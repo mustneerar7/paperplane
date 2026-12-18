@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task, WindowId};
 use paperplane_core::{
-    Account, AccountId, AccountStatus, Appearance, Core, CoreError, CoreEvent, CoreResult,
+    Account, AccountId, AccountStatus, Appearance, Contact, Core, CoreError, CoreEvent, CoreResult,
     CoreTask, MessageBody, ProviderKind, SignOutOutcome, Thread, ThreadId,
 };
 
@@ -165,6 +165,16 @@ impl AppStore {
         message: String,
     ) -> CoreTask<MessageBody> {
         self.core.mail().body(account, message)
+    }
+
+    /// Up to `limit` people the account has mail with who match what the user typed.
+    pub(crate) fn contacts(
+        &self,
+        account: AccountId,
+        query: String,
+        limit: u32,
+    ) -> CoreTask<Vec<Contact>> {
+        self.core.compose().contacts(account, query, limit)
     }
 
     pub(crate) fn login_state(&self) -> &LoginState {

@@ -1,9 +1,10 @@
 //! What the compose window works with: email addresses, drafts and the contacts that
 //! autocomplete suggests.
 
+use std::collections::HashSet;
 use std::fmt;
 
-use super::{AccountId, RichDoc, Timestamp};
+use super::{AccountId, RichDoc, SystemLabel, Timestamp};
 
 /// One mailbox, such as `Ana Ruiz <ana@example.com>`. The address is kept as typed, valid or
 /// not, so a draft can hold a half-typed recipient until the user fixes it.
@@ -43,6 +44,14 @@ impl Address {
     /// Reads a header such as To, where commas or semicolons separate mailboxes. Separators
     /// inside quotes or angle brackets belong to the mailbox.
     pub fn parse_list(text: &str) -> Vec<Self> {
+        let (mut found, rest) = Self::split_typed(text);
+        found.extend(Self::parse(rest));
+        found
+    }
+
+    /// The mailboxes that a separator already ends, and the text still being typed after the
+    /// last one.
+    pub fn split_typed(text: &str) -> (Vec<Self>, &str) {
         let mut found = Vec::new();
         let (mut start, mut quoted, mut bracketed, mut escaped) = (0, false, false, false);
         for (index, c) in text.char_indices() {
@@ -59,8 +68,15 @@ impl Address {
                 _ => {}
             }
         }
-        found.extend(Self::parse(&text[start..]));
-        found
+        (found, &text[start..])
+    }
+
+    /// Keeps only the first copy of each mailbox across these lists, in this order.
+    pub fn drop_repeats<'a>(lists: impl IntoIterator<Item = &'a mut Vec<Self>>) {
+        let mut seen = HashSet::new();
+        for list in lists {
+            list.retain(|address| seen.insert(address.key()));
+        }
     }
 
     pub fn format_list(addresses: &[Self]) -> String {
@@ -163,6 +179,20 @@ impl Draft {
         }
     }
 
+    /// Whether the message may be sent as it is.
+    pub fn send_check(&self) -> SendCheck {
+        let mut recipients = self.to.iter().chain(&self.cc).chain(&self.bcc).peekable();
+        if recipients.peek().is_none() {
+            SendCheck::NoRecipients
+        } else if !recipients.all(Address::is_valid) {
+            SendCheck::InvalidAddress
+        } else if self.subject.trim().is_empty() {
+            SendCheck::NoSubject
+        } else {
+            SendCheck::Ready
+        }
+    }
+
     /// Nothing typed yet: closing such a draft keeps nothing.
     pub fn is_empty(&self) -> bool {
         self.to.is_empty()
@@ -171,6 +201,15 @@ impl Draft {
             && self.subject.trim().is_empty()
             && self.body.is_empty()
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SendCheck {
+    Ready,
+    NoRecipients,
+    InvalidAddress,
+    /// Can be sent once the user confirms that they meant to leave the subject out.
+    NoSubject,
 }
 
 /// What a reply needs from the message it answers. The ids are Message-ID values, angle
@@ -208,6 +247,37 @@ pub struct ContactUse {
     /// The user sent this message to them.
     pub sent: bool,
     pub at: Timestamp,
+}
+
+impl ContactUse {
+    /// Who a message says the user has mail with: the people the user sent it to, or else its
+    /// sender. `labels` are the provider's ids. Drafts count for no one, since nothing was
+    /// sent yet.
+    pub fn of_message<L: AsRef<str>>(
+        from: &str,
+        to: &str,
+        cc: &str,
+        at: Timestamp,
+        labels: &[L],
+    ) -> Vec<Self> {
+        let has = |label: SystemLabel| labels.iter().any(|id| id.as_ref() == label.remote_id());
+        if has(SystemLabel::Draft) {
+            return Vec::new();
+        }
+        let sent = has(SystemLabel::Sent);
+        let addresses = if sent {
+            let mut addresses = Address::parse_list(to);
+            addresses.extend(Address::parse_list(cc));
+            addresses
+        } else {
+            Address::parse_list(from)
+        };
+        addresses
+            .into_iter()
+            .filter(Address::is_valid)
+            .map(|address| Self { address, sent, at })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -252,6 +322,37 @@ mod tests {
                 named("Lee \"LP\" Park", "lee@example.com"),
             ]
         );
+    }
+
+    #[test]
+    fn typed_text_gives_up_only_the_mailboxes_a_separator_ends() {
+        let typed = r#""Ruiz, Ana" <ana@example.com>, bo@exa"#;
+        assert_eq!(
+            Address::split_typed(typed),
+            (vec![named("Ruiz, Ana", "ana@example.com")], " bo@exa")
+        );
+        assert_eq!(Address::split_typed(r#""Ruiz, A"#), (vec![], r#""Ruiz, A"#));
+    }
+
+    #[test]
+    fn only_the_first_copy_of_an_address_is_kept() {
+        let mut to = Address::parse_list("ana@example.com, bo@example.com, Ana@Example.com");
+        let mut cc = Address::parse_list("Bo <BO@example.com>, cy@example.com");
+        Address::drop_repeats([&mut to, &mut cc]);
+        assert_eq!(to, [bare("ana@example.com"), bare("bo@example.com")]);
+        assert_eq!(cc, [bare("cy@example.com")]);
+    }
+
+    #[test]
+    fn sending_needs_recipients_that_are_all_valid() {
+        let mut draft = Draft::new(AccountId::new(1));
+        assert_eq!(draft.send_check(), SendCheck::NoRecipients);
+        draft.bcc.push(bare("bo@example.com"));
+        assert_eq!(draft.send_check(), SendCheck::NoSubject);
+        draft.subject = "Hi".to_owned();
+        assert_eq!(draft.send_check(), SendCheck::Ready);
+        draft.cc.push(bare("ana"));
+        assert_eq!(draft.send_check(), SendCheck::InvalidAddress);
     }
 
     #[test]

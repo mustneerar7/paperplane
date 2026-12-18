@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnimationExt, App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Render, RenderOnce, SharedString, SpringAnimation, SpringConfig,
+    ParentElement, Pixels, Render, RenderOnce, SharedString, SpringAnimation,
     StatefulInteractiveElement, Styled, Subscription, Task, UniformListScrollHandle, Window, div,
     px, uniform_list,
 };
@@ -15,7 +15,7 @@ use crate::store::{AppStore, Loadable};
 use crate::theme::Theme;
 use crate::views::components::{Button, ButtonVariant, Dropdown, IconName, icon};
 use crate::views::compose::ComposeView;
-use crate::views::layout::{h_flex, page_layout, v_flex};
+use crate::views::layout::{SLIDE, h_flex, page_layout, v_flex};
 use crate::views::list_options::list_options;
 use crate::views::navigation::label_look;
 use crate::views::pull_to_refresh::{PullToRefresh, pull_to_refresh};
@@ -32,12 +32,6 @@ const ACTION_SIZE: Pixels = px(28.);
 const ACTIONS_GAP: Pixels = px(8.);
 
 const SCROLL_END: Duration = Duration::from_millis(120);
-
-const SLIDE: SpringConfig = SpringConfig {
-    stiffness: 900.,
-    damping: 60.,
-    mass: 1.,
-};
 
 /// The threads of the selected label.
 pub(crate) struct MailPage {

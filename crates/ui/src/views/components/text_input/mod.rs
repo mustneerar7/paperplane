@@ -44,6 +44,8 @@ actions!(
         Right,
         WordLeft,
         WordRight,
+        Up,
+        Down,
         Home,
         End,
         SelectLeft,
@@ -101,11 +103,11 @@ impl TextInput {
             KeyBinding::new("alt-right", WordRight, context),
             KeyBinding::new("home", Home, context),
             KeyBinding::new("cmd-left", Home, context),
-            KeyBinding::new("up", Home, context),
+            KeyBinding::new("up", Up, context),
             KeyBinding::new("ctrl-a", Home, context),
             KeyBinding::new("end", End, context),
             KeyBinding::new("cmd-right", End, context),
-            KeyBinding::new("down", End, context),
+            KeyBinding::new("down", Down, context),
             KeyBinding::new("ctrl-e", End, context),
             KeyBinding::new("shift-left", SelectLeft, context),
             KeyBinding::new("shift-right", SelectRight, context),
@@ -156,8 +158,26 @@ impl TextInput {
         self
     }
 
+    pub(crate) fn set_placeholder(&mut self, placeholder: SharedString, cx: &mut Context<Self>) {
+        self.placeholder = placeholder;
+        cx.notify();
+    }
+
     pub(crate) fn text(&self) -> &str {
         self.editing.text()
+    }
+
+    /// Replaces the text and puts the caret at its end, without a `Changed` event.
+    pub(crate) fn set_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        let end = text.len();
+        self.editing.reset(text, end..end, false);
+        window.notify_text_input_changed(&self.focus_handle);
+        cx.notify();
+    }
+
+    /// Whether an input method is still composing part of the text.
+    pub(crate) fn is_composing(&self) -> bool {
+        self.editing.marked().is_some()
     }
 
     fn restart_blink(&mut self, cx: &mut Context<Self>) {
@@ -298,6 +318,16 @@ impl TextInput {
     fn word_right(&mut self, _: &WordRight, window: &mut Window, cx: &mut Context<Self>) {
         let offset = self.editing.next_word(self.editing.selection().end);
         self.move_to(offset, window, cx);
+    }
+
+    // On one line, Up and Down go to its ends. They are actions of their own so that a list
+    // of suggestions can take them over.
+    fn up(&mut self, _: &Up, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(0, window, cx);
+    }
+
+    fn down(&mut self, _: &Down, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_to(self.editing.text().len(), window, cx);
     }
 
     fn home(&mut self, _: &Home, window: &mut Window, cx: &mut Context<Self>) {
@@ -584,6 +614,8 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::right))
             .on_action(cx.listener(Self::word_left))
             .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::up))
+            .on_action(cx.listener(Self::down))
             .on_action(cx.listener(Self::home))
             .on_action(cx.listener(Self::end))
             .on_action(cx.listener(Self::select_left))

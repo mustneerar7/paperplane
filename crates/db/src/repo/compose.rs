@@ -94,32 +94,7 @@ impl DieselCompose {
 
     fn count_uses(&self, account: AccountId, uses: &[ContactUse]) -> Result<(), DbError> {
         let mut conn = self.pool.get()?;
-        conn.immediate_transaction(|conn| {
-            for used in uses {
-                // SQLite reads every column on the right as it was before this update, so the
-                // name and address change only when this use is at least as new as the last.
-                diesel::sql_query(
-                    "INSERT INTO contacts
-                         (account_id, email_key, email, name, use_count, sent_count, last_used_at)
-                     VALUES (?, ?, ?, ?, 1, ?, ?)
-                     ON CONFLICT (account_id, email_key) DO UPDATE SET
-                         use_count = use_count + 1,
-                         sent_count = sent_count + excluded.sent_count,
-                         email = iif(excluded.last_used_at >= last_used_at, excluded.email, email),
-                         name = iif(excluded.last_used_at >= last_used_at,
-                                    coalesce(excluded.name, name), name),
-                         last_used_at = max(last_used_at, excluded.last_used_at)",
-                )
-                .bind::<BigInt, _>(account.get())
-                .bind::<Text, _>(used.address.key())
-                .bind::<Text, _>(&used.address.email)
-                .bind::<Nullable<Text>, _>(used.address.name.as_deref())
-                .bind::<BigInt, _>(i64::from(used.sent))
-                .bind::<BigInt, _>(used.at.as_millis())
-                .execute(conn)?;
-            }
-            Ok(())
-        })
+        conn.immediate_transaction(|conn| add_uses(conn, account, uses))
     }
 
     fn find_contacts(
@@ -192,6 +167,78 @@ impl ComposeRepository for DieselCompose {
     ) -> CoreResult<Vec<Contact>> {
         Ok(self.find_contacts(account, query, limit)?)
     }
+}
+
+fn add_uses(
+    conn: &mut SqliteConnection,
+    account: AccountId,
+    uses: &[ContactUse],
+) -> Result<(), DbError> {
+    for used in uses {
+        // SQLite reads every column on the right as it was before this update, so the
+        // name and address change only when this use is at least as new as the last.
+        diesel::sql_query(
+            "INSERT INTO contacts
+                 (account_id, email_key, email, name, use_count, sent_count, last_used_at)
+             VALUES (?, ?, ?, ?, 1, ?, ?)
+             ON CONFLICT (account_id, email_key) DO UPDATE SET
+                 use_count = use_count + 1,
+                 sent_count = sent_count + excluded.sent_count,
+                 email = iif(excluded.last_used_at >= last_used_at, excluded.email, email),
+                 name = iif(excluded.last_used_at >= last_used_at,
+                            coalesce(excluded.name, name), name),
+                 last_used_at = max(last_used_at, excluded.last_used_at)",
+        )
+        .bind::<BigInt, _>(account.get())
+        .bind::<Text, _>(used.address.key())
+        .bind::<Text, _>(&used.address.email)
+        .bind::<Nullable<Text>, _>(used.address.name.as_deref())
+        .bind::<BigInt, _>(i64::from(used.sent))
+        .bind::<BigInt, _>(used.at.as_millis())
+        .execute(conn)?;
+    }
+    Ok(())
+}
+
+/// Counts the contacts of every stored message again, from nothing.
+pub(crate) fn recount_contacts(conn: &mut SqliteConnection) -> Result<(), DbError> {
+    diesel::sql_query("DELETE FROM contacts").execute(conn)?;
+    let messages = diesel::sql_query(
+        "SELECT account_id, from_addr, to_addrs, coalesce(cc_addrs, '') AS cc_addrs, date,
+                coalesce((SELECT group_concat(remote_id, char(10)) FROM message_labels
+                          JOIN labels ON labels.id = label_id
+                          WHERE message_id = messages.id), '') AS labels
+         FROM messages",
+    )
+    .load::<ContactSource>(conn)?;
+    for message in messages {
+        let labels: Vec<_> = message.labels.lines().collect();
+        let uses = ContactUse::of_message(
+            &message.from_addr,
+            &message.to_addrs,
+            &message.cc_addrs,
+            Timestamp::from_millis(message.date),
+            &labels,
+        );
+        add_uses(conn, AccountId::new(message.account_id), &uses)?;
+    }
+    Ok(())
+}
+
+#[derive(QueryableByName)]
+struct ContactSource {
+    #[diesel(sql_type = BigInt)]
+    account_id: i64,
+    #[diesel(sql_type = Text)]
+    from_addr: String,
+    #[diesel(sql_type = Text)]
+    to_addrs: String,
+    #[diesel(sql_type = Text)]
+    cc_addrs: String,
+    #[diesel(sql_type = BigInt)]
+    date: i64,
+    #[diesel(sql_type = Text)]
+    labels: String,
 }
 
 fn row_to_draft(row: DraftRow) -> Result<SavedDraft, DbError> {

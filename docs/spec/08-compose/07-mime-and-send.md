@@ -32,6 +32,7 @@
 - Encode non-ASCII names and subjects per RFC 2047.
 
 ### 4. Send flow
+- Turn text still typed in To, Cc or Bcc into chips first, so none of it is left out.
 - Check the send gate from step 05, then save the draft once more.
 - Build the message, then call `send_message` on core's runtime.
 - On success, delete the draft, update `contacts` for every recipient, and close the window.
