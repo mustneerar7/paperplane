@@ -26,6 +26,7 @@
 ### 3. MIME builder
 - Add the `mail-builder` crate to the workspace, a sibling of the `mail-parser` crate already used.
 - Build `multipart/alternative` with `text/plain` first and `text/html` second, from step 04.
+- Mark the plain part `format=flowed`, and keep the spaces at the ends of its lines.
 - Set From, To, Cc, Bcc, Subject, Date and a new Message-ID.
 - Set In-Reply-To and References from `ReplyContext` when there is one.
 - Encode non-ASCII names and subjects per RFC 2047.

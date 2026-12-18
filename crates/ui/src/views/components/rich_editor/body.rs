@@ -7,14 +7,13 @@
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use paperplane_core::{Block, BlockKind, Marks, RichDoc, RunStyle, is_link_target};
+use paperplane_core::{Block, BlockKind, MAX_LIST_DEPTH, Marks, RichDoc, RunStyle, is_link_target};
 
 use crate::views::components::text_input::editing::Editing;
 
 /// How long typing can pause and still undo as one step.
 const TYPING_PAUSE: Duration = Duration::from_secs(1);
 const MAX_UNDO: usize = 200;
-pub(super) const MAX_DEPTH: u8 = 3;
 
 /// Typed at the start of a paragraph, each turns it into another kind of block.
 const TYPED_SHORTCUTS: [(&str, BlockKind); 6] = [
@@ -253,7 +252,7 @@ impl Body {
         }
     }
 
-    /// Moves the list items in the selection `delta` levels deeper, from 0 to `MAX_DEPTH`.
+    /// Moves the list items in the selection `delta` levels deeper, from 0 to `MAX_LIST_DEPTH`.
     /// False when the selection has no list item, so Tab can do something else.
     pub(super) fn indent(&mut self, delta: i8, now: Instant) -> bool {
         let blocks = self.doc.blocks_in(&self.editing.selection());
@@ -266,7 +265,7 @@ impl Body {
         self.record(EditKind::Step, now);
         for block in &mut self.doc.blocks[blocks] {
             if let BlockKind::ListItem { depth, .. } = &mut block.kind {
-                *depth = depth.saturating_add_signed(delta).min(MAX_DEPTH);
+                *depth = depth.saturating_add_signed(delta).min(MAX_LIST_DEPTH);
             }
         }
         true
@@ -572,7 +571,7 @@ mod tests {
         body.toggle_kind(numbered, clock.tick(50));
         let deepest = BlockKind::ListItem {
             ordered: true,
-            depth: MAX_DEPTH,
+            depth: MAX_LIST_DEPTH,
         };
         assert_eq!(kinds(&body), [deepest]);
         body.toggle_kind(numbered, clock.tick(50));

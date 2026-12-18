@@ -11,9 +11,8 @@ use gpui::{
     Bounds, Font, FontStyle, FontWeight, Hsla, Pixels, Point, ShapedLine, SharedString,
     StrikethroughStyle, TextRun, UnderlineStyle, Window, WrappedLine, point, px, size,
 };
-use paperplane_core::{Block, BlockKind, Marks, RichDoc};
+use paperplane_core::{Block, BlockKind, ListCounter, MAX_LIST_DEPTH, Marks, RichDoc};
 
-use super::body::MAX_DEPTH;
 use crate::html::MARKER_WIDTH;
 use crate::theme::{BODY_FONT, Theme};
 
@@ -89,12 +88,12 @@ impl Layout {
         window: &mut Window,
     ) -> Self {
         let mut blocks = Vec::with_capacity(doc.blocks.len());
-        let mut numbers = [0u32; MAX_DEPTH as usize + 1];
+        let mut counter = ListCounter::default();
         let mut top = PADDING_TOP;
         let mut start = 0;
         for block in &doc.blocks {
             let look = Look::of(block.kind, colors);
-            let marker = marker(block.kind, &mut numbers).map(|text| {
+            let marker = marker(block.kind, &mut counter).map(|text| {
                 let line = shape_marker(text, colors.muted, window);
                 let x = look.left - MARKER_GAP - line.width;
                 (line, point(x, top))
@@ -261,7 +260,7 @@ impl Look {
                 ..body
             },
             BlockKind::ListItem { depth, .. } => Self {
-                left: px(MARKER_WIDTH) * (f32::from(depth.min(MAX_DEPTH)) + 1.),
+                left: px(MARKER_WIDTH) * (f32::from(depth.min(MAX_LIST_DEPTH)) + 1.),
                 ..body
             },
             BlockKind::Quote => Self {
@@ -273,20 +272,16 @@ impl Look {
     }
 }
 
-/// The bullet or number of a list item. `numbers` counts items at each depth so far.
-fn marker(kind: BlockKind, numbers: &mut [u32]) -> Option<SharedString> {
+/// The bullet or number of a list item.
+fn marker(kind: BlockKind, counter: &mut ListCounter) -> Option<SharedString> {
+    let number = counter.next(kind);
     let BlockKind::ListItem { ordered, depth } = kind else {
-        numbers.fill(0);
         return None;
     };
-    let depth = usize::from(depth.min(MAX_DEPTH));
-    numbers[depth + 1..].fill(0);
-    if !ordered {
-        numbers[depth] = 0;
-        return Some(["•", "◦", "▪", "▪"][depth].into());
+    if ordered {
+        return Some(format!("{number}.").into());
     }
-    numbers[depth] += 1;
-    Some(format!("{}.", numbers[depth]).into())
+    Some(["•", "◦", "▪", "▪"][usize::from(depth.min(MAX_LIST_DEPTH))].into())
 }
 
 fn shape_marker(text: SharedString, color: Hsla, window: &mut Window) -> ShapedLine {

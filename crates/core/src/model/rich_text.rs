@@ -1,5 +1,9 @@
 //! The formatted text of a message body or signature: a list of blocks, each a run of styled
-//! text. Only the data lives here; `rich_edit.rs` holds the editing rules.
+//! text. Only the data lives here; `rich_edit.rs` holds the editing rules and `rich_output.rs`
+//! writes it as HTML and plain text.
+
+/// The deepest level of a list, counting from 0.
+pub const MAX_LIST_DEPTH: u8 = 3;
 
 /// A body as blocks, top to bottom. An empty document has no blocks.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

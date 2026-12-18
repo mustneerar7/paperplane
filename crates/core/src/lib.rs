@@ -23,11 +23,11 @@ pub use error::{AuthError, CoreError, CoreResult};
 pub use events::{CoreEvent, EventBus, EventReceiver, EventRecvError};
 pub use model::{
     Account, AccountId, AccountStatus, Address, Appearance, Avatar, Block, BlockKind, Contact,
-    ContactUse, Draft, DraftId, Label, LabelId, LabelKind, MailChanges, Marks, MessageBatch,
-    MessageBody, MessageHeader, MessageId, NewAccount, NewLabel, NewMessage, ProviderKind,
-    ReplyContext, ReplyHeaders, RichDoc, Run, RunStyle, SavedDraft, Secret, SettingKey, SyncState,
-    SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
-    is_link_target,
+    ContactUse, Draft, DraftId, Label, LabelId, LabelKind, ListCounter, MAX_LIST_DEPTH,
+    MailChanges, Marks, MessageBatch, MessageBody, MessageHeader, MessageId, NewAccount, NewLabel,
+    NewMessage, ProviderKind, ReplyContext, ReplyHeaders, RichDoc, Run, RunStyle, SavedDraft,
+    Secret, SettingKey, SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId,
+    ThreadSummary, Timestamp, is_link_target,
 };
 pub use ports::{
     AccountRepository, ComposeRepository, MailRepository, SecretStore, SettingsRepository,

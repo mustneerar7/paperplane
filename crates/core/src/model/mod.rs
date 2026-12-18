@@ -7,6 +7,7 @@ mod account;
 mod compose;
 mod mail;
 mod rich_edit;
+mod rich_output;
 mod rich_text;
 mod secret;
 mod setting;
@@ -20,7 +21,8 @@ pub use mail::{
     ThreadId, ThreadSummary,
 };
 pub use rich_edit::{RunStyle, is_link_target};
-pub use rich_text::{Block, BlockKind, Marks, RichDoc, Run};
+pub use rich_output::ListCounter;
+pub use rich_text::{Block, BlockKind, MAX_LIST_DEPTH, Marks, RichDoc, Run};
 pub use secret::Secret;
 pub use setting::{Appearance, SettingKey};
 pub use time::Timestamp;
