@@ -21,7 +21,7 @@
 ### 2. File parts
 - Change `mime::build` to take the files as `&[(DraftAttachment, Vec<u8>)]`, next to the draft.
 - Build each part with `MimePart::new(mime_type, bytes).attachment(name)`.
-- `mail-builder` encodes binary content as base64 and wraps it at 76 columns.
+- `mail-builder` picks base64, or a lighter encoding for text files, and either way the bytes arrive unchanged.
 - It also writes `Content-Disposition: attachment` with the file name.
 - Add no Content-ID, since nothing in the body refers to a file.
 
@@ -33,12 +33,13 @@
 
 ### 4. Types
 - Use the type stored with the file in step 02.
-- Fall back to `application/octet-stream` if `mail-builder` cannot parse the stored type.
+- Fall back to `application/octet-stream` for a type that is not two plain tokens, since `mail-builder` writes it unchecked.
+- Do the same for `message/*` and `multipart/*`, such as a saved `.eml`, since RFC 2046 forbids base64 for them.
 - Send text files as attachments too, and never merge them into the body.
 
 ### 5. Send
 - In `ComposeService::send`, read the files with `draft_attachment_contents` in the same blocking call as the draft.
-- Run `mime::build` with `spawn_blocking`, since encoding 25 MB takes long enough to stall a runtime thread.
+- Run `mime::build` in that call too, since encoding 25 MB takes long enough to stall a runtime thread.
 - Pass the raw bytes to `MailProvider::send_message` unchanged, whose signature stays as it is.
 - Log the number of files and the raw size with the existing "sent a message" line, and no names.
 - Fail with `CoreError::AttachmentMissing` before anything is sent if a file's copy is gone.

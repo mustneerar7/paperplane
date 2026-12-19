@@ -489,6 +489,11 @@ impl InMemoryCompose {
         Self::default()
     }
 
+    /// Loses the content of a file on a draft, as when its copy was deleted from the disk.
+    pub fn lose_attachment(&self, id: DraftAttachmentId) {
+        lock(&self.state).contents.remove(&id);
+    }
+
     /// Every contact of the account, in the order first seen.
     pub fn contacts(&self, account: AccountId) -> Vec<Contact> {
         lock(&self.state)
@@ -607,10 +612,13 @@ impl ComposeRepository for InMemoryCompose {
     ) -> CoreResult<Vec<(DraftAttachment, Vec<u8>)>> {
         let state = lock(&self.state);
         let attachments = state.drafts.iter().filter(|d| d.id == draft);
-        Ok(attachments
+        attachments
             .flat_map(|d| &d.draft.attachments)
-            .map(|a| (a.clone(), state.contents[&a.id].clone()))
-            .collect())
+            .map(|a| {
+                let content = state.contents.get(&a.id).cloned();
+                Ok((a.clone(), content.ok_or(CoreError::AttachmentMissing)?))
+            })
+            .collect()
     }
 
     fn list_signatures(&self) -> CoreResult<Vec<Signature>> {

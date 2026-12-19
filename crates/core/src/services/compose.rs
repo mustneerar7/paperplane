@@ -106,32 +106,36 @@ impl<'a> ComposeService<'a> {
         })
     }
 
-    /// Sends the stored draft and then deletes it. When it fails, the draft is still there to
-    /// send again.
+    /// Sends the stored draft with its files and then deletes it. When it fails, the draft is
+    /// still there to send again. Fails with `CoreError::AttachmentMissing`, without sending
+    /// anything, if the copy of a file is gone.
     pub fn send(&self, id: DraftId) -> CoreTask<()> {
         let compose = self.inner.compose.clone();
         let sync = SyncPorts::new(self.inner);
         let (scheduler, bus) = (self.inner.scheduler.clone(), self.inner.bus.clone());
         self.inner.runtime.spawn(async move {
             let (drafts, accounts) = (compose.clone(), sync.accounts.clone());
-            let (draft, sender) = blocking(move || {
+            let now = Timestamp::now();
+            let (draft, sender, raw) = blocking(move || {
                 let draft = drafts.get_draft(id)?.ok_or(CoreError::NotFound("draft"))?;
+                let draft = draft.draft;
                 let sender = accounts
-                    .get(draft.draft.account)?
+                    .get(draft.account)?
                     .ok_or(CoreError::NotFound("account"))?;
-                Ok((draft.draft, sender))
+                let files = drafts.draft_attachment_contents(id)?;
+                // Encoding big files takes a while, so it is done here too.
+                let raw = mime::build(&draft, &files, &sender, now);
+                Ok((draft, sender, raw))
             })
             .await?;
 
-            let now = Timestamp::now();
-            let raw = mime::build(&draft, &sender, now);
-            let size = raw.len();
+            let (size, files) = (raw.len(), draft.attachments.len());
             let thread = draft
                 .reply
                 .as_ref()
                 .and_then(|r| r.thread_remote_id.clone());
             sync.prepare(sender.id).await?.send(raw, thread).await?;
-            tracing::info!(account = sender.id.get(), size, "sent a message");
+            tracing::info!(account = sender.id.get(), size, files, "sent a message");
 
             // It is out, so from here on nothing may look like a failed send.
             let stored = blocking(move || {
@@ -523,6 +527,51 @@ mod tests {
             block_on(compose.send(id)),
             Err(CoreError::NotFound("draft"))
         );
+    }
+
+    #[test]
+    fn a_draft_is_sent_with_its_files_or_not_at_all() {
+        let f = Fixture::new();
+        let account = signed_in(&f);
+        let compose = f.core.compose();
+        let draft = Draft {
+            to: Address::parse_list("bo@example.com"),
+            subject: "Report".to_owned(),
+            ..Draft::new(account)
+        };
+        let id = block_on(compose.save_draft(None, draft)).unwrap();
+        let file = Attachment {
+            name: "report.pdf".to_owned(),
+            mime_type: "application/pdf".to_owned(),
+            size: 0,
+        };
+        let attach = |content: &[u8]| {
+            block_on(compose.attach_bytes(id, file.clone(), content.to_vec())).unwrap()
+        };
+        let lost = attach(b"lost");
+        f.compose.lose_attachment(lost.id);
+        assert_eq!(
+            block_on(compose.send(id)),
+            Err(CoreError::AttachmentMissing)
+        );
+        assert_eq!(f.mail_provider.take_calls(), []);
+        assert!(block_on(compose.draft(id)).unwrap().is_some());
+
+        block_on(compose.detach(lost.id)).unwrap();
+        attach(b"%PDF one");
+        attach(b"%PDF two");
+        block_on(compose.send(id)).unwrap();
+        let calls = f.mail_provider.take_calls();
+        let [MailCall::Send(raw, None)] = calls.as_slice() else {
+            panic!("not one send: {calls:?}");
+        };
+        let message = mail_parser::MessageParser::default().parse(raw).unwrap();
+        let sent: Vec<_> = message
+            .attachments()
+            .map(|p| p.decoded().into_owned())
+            .collect();
+        assert_eq!(sent, [b"%PDF one", b"%PDF two"]);
+        assert_eq!(block_on(compose.draft(id)), Ok(None));
     }
 
     fn one_message(f: &Fixture) -> (AccountId, NewMessage) {

@@ -5,9 +5,8 @@ use std::io::{self, Read as _};
 use std::path::Path;
 
 use crate::error::{CoreError, CoreResult};
+use crate::mime::UNKNOWN_TYPE;
 use crate::model::Attachment;
-
-const UNKNOWN_TYPE: &str = "application/octet-stream";
 
 /// The file at `path` and its content. Fails with `CoreError::TooLarge` if that is more than
 /// `room` bytes, without reading more than those.
