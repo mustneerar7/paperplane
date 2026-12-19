@@ -21,20 +21,27 @@
 ### 2. Format bar
 - Show H1, H2, Bold, Italic, Underline, Strikethrough, bulleted list, numbered list, Quote and Link.
 - Show each button as active when the caret or whole selection has that format.
+- A click on a button also puts the caret in the body, and its tooltip names the shortcut.
 - Move the signature dropdown from step 06 to the right end, from its own row above the body.
 
 ### 3. Shortcuts
-- Tab and Shift-Tab move between fields, and Cmd-Enter already sends since step 07.
-- Cmd-Z and Cmd-Shift-Z undo and redo in the focused field.
+- Tab and Shift-Tab go round the fields that are shown, and Cmd-Enter already sends since step 07.
+- In a list Tab still indents, and with an address half typed it first makes a chip.
+- Cmd-Z and Cmd-Shift-Z undo and redo in the focused field, so `TextInput` gets a history too.
 - Cmd-W closes, asking Save draft, Discard or Cancel if anything was typed.
 - Close silently when nothing was typed, and delete the empty draft.
+- Choosing a sender or a signature does not count as typing, and a reply's prefilled fields do not either.
 
 ### 4. Opening
 - Keep `ComposeView::open` for a new message and `open_reply` from step 08 for the others.
 - Focus To for a new message or a forward, and the body for a reply.
-- Reopen a saved draft when its row in the Drafts list is opened.
+- List the drafts saved here at the top of Drafts, above the ones at Gmail.
+- Reopen a saved draft when its row is opened, or bring forward the window that has it.
+- Let a draft's row delete it, after asking, since it does not go to the Trash.
 
 ### 5. Autosave
+- Run one save at a time, because a second one before the draft has its id would make another draft.
+- Also save when the app quits, and emit `CoreEvent::DraftsChanged` so the list follows.
 - Save the open draft 2 seconds after the last edit, and when the window closes with Save chosen.
 - Save the id of the signature in the body with the draft, so reopening it shows the right name.
 - Use the draft id step 07 keeps in the window, and delete the draft once it is discarded.

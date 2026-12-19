@@ -6,7 +6,7 @@
 - Reply, reply all and forward from a thread.
 
 ## Why
-- Today Cmd-N opens an empty placeholder window, so the app can read mail but not answer it.
+- Before this module Cmd-N opened an empty window, so the app could read mail but not answer it.
 - Sending is the first item on the launch list in `todo.md`.
 
 ## What we want
@@ -22,7 +22,7 @@
 - Paste is plain text only.
 
 ## What already exists
-- `ComposeView` in `crates/ui/src/views/compose.rs` opens a 720×560 placeholder window.
+- `ComposeView` in `crates/ui/src/views/compose/` first opened a 720×560 placeholder window.
 - Cmd-N, the sidebar Compose button, the New Message menu item and the mail page all open it.
 - The app already asks for `gmail.modify`, which allows `messages.send`, so no new consent is needed.
 - `ui/src/html` can read HTML mail, which imported signatures and quoted text reuse.

@@ -123,6 +123,7 @@ pub(crate) struct Button {
     variant: ButtonVariant,
     size: ButtonSize,
     pill: bool,
+    selected: bool,
     disabled: bool,
     tooltip: Option<SharedString>,
     on_click: Option<ClickHandler>,
@@ -137,6 +138,7 @@ impl Button {
             variant: ButtonVariant::default(),
             size: ButtonSize::default(),
             pill: false,
+            selected: false,
             disabled: false,
             tooltip: None,
             on_click: None,
@@ -165,6 +167,12 @@ impl Button {
 
     pub(crate) fn pill(mut self) -> Self {
         self.pill = true;
+        self
+    }
+
+    /// For a button that turns something on: shows that it is on.
+    pub(crate) fn selected(mut self, selected: bool) -> Self {
+        self.selected = selected;
         self
     }
 
@@ -215,7 +223,10 @@ impl RenderOnce for Button {
                     this.rounded(px(6.))
                 }
             })
-            .when_some(colors.bg, |this, bg| this.bg(bg))
+            .when_some(
+                self.selected.then_some(colors.pressed).or(colors.bg),
+                |this, bg| this.bg(bg),
+            )
             .when(enabled, |this| {
                 this.hover(|style| style.bg(colors.hover))
                     .active(|style| style.bg(colors.pressed))

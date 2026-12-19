@@ -41,6 +41,8 @@
 - Cmd-Enter with a valid draft calls the fake provider once and closes the window.
 - A failed send keeps the message and its draft, and Retry sends it.
 - While a message is being sent, typing changes nothing and the window does not close.
+- A pause in the writing saves one draft, and each way to close the window keeps or deletes it.
+- A saved draft opens with its recipients and signature, and is saved in its place.
 
 ### 7. Manual check
 - Send one message with every format to Gmail, Outlook web and Apple Mail, and compare each with the composer.

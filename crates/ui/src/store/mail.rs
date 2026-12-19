@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use gpui::{Context, Task};
 use paperplane_core::{
     Account, AccountId, AccountStatus, AuthError, CoreError, CoreResult, Label, LabelId,
-    SystemLabel, ThreadAction, ThreadId, ThreadSummary,
+    SavedDraft, SystemLabel, ThreadAction, ThreadId, ThreadSummary,
 };
 
 use super::{AppStore, Loadable};
@@ -20,6 +20,8 @@ pub(super) struct MailState {
     labels: Loadable<Vec<Label>>,
     label: Option<LabelId>,
     threads: Loadable<Vec<ThreadSummary>>,
+    /// The drafts saved here, which the provider does not know about.
+    drafts: Vec<SavedDraft>,
     /// Whether older threads may follow the loaded ones.
     has_more: bool,
     loading_more: bool,
@@ -27,6 +29,7 @@ pub(super) struct MailState {
     // The newest load of each; replacing one drops an older load that is still running.
     labels_task: Task<()>,
     threads_task: Task<()>,
+    drafts_task: Task<()>,
 }
 
 impl MailState {
@@ -36,11 +39,13 @@ impl MailState {
             labels: Loadable::Loading,
             label: None,
             threads: Loadable::Loading,
+            drafts: Vec::new(),
             has_more: false,
             loading_more: false,
             changing: HashMap::new(),
             labels_task: Task::ready(()),
             threads_task: Task::ready(()),
+            drafts_task: Task::ready(()),
         }
     }
 }
@@ -95,6 +100,14 @@ impl AppStore {
 
     pub(crate) fn threads_state(&self) -> &Loadable<Vec<ThreadSummary>> {
         &self.mail.threads
+    }
+
+    /// The saved drafts, which go above the threads, or none when another label is selected.
+    pub(crate) fn listed_drafts(&self) -> &[SavedDraft] {
+        match self.selected_label().and_then(Label::system) {
+            Some(SystemLabel::Draft) => &self.mail.drafts,
+            _ => &[],
+        }
     }
 
     /// Whether the selected account is being synced right now.
@@ -176,6 +189,22 @@ impl AppStore {
         let labels = self.core.mail().labels(account);
         self.mail.labels_task = bridge::run_core_with(cx, labels, Self::apply_labels);
         self.reload_threads(cx);
+        self.reload_drafts(cx);
+    }
+
+    pub(super) fn reload_drafts(&mut self, cx: &mut Context<Self>) {
+        let Some(account) = self.mail.account else {
+            return;
+        };
+        let drafts = self.core.compose().drafts(account);
+        self.mail.drafts_task =
+            bridge::run_core_with(cx, drafts, |store: &mut Self, result, cx| match result {
+                Ok(drafts) => {
+                    store.mail.drafts = drafts;
+                    cx.notify();
+                }
+                Err(e) => store.apply_error(e.user_message().to_owned(), cx),
+            });
     }
 
     // As many threads as are loaded, so a list that was scrolled down keeps its place.

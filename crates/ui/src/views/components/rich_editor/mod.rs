@@ -9,12 +9,15 @@
 //!   `Body`, and keeps the caret blinking.
 //! - `element.rs` draws the editor and scrolls it.
 //!
+//! `format_bar.rs` is the row of buttons that goes with it, for windows that want one.
+//!
 //! Key bindings live in `RichEditor::init` and only apply inside the "RichEditor" key
 //! context. Positions are byte offsets into the document's plain text, the blocks joined by
 //! `\n`, except in the `EntityInputHandler` methods, where macOS speaks UTF-16.
 
 mod body;
 mod element;
+mod format_bar;
 mod layout;
 
 use std::ops::Range;
@@ -31,6 +34,7 @@ use paperplane_core::{BlockKind, Marks, RichDoc};
 
 use body::Body;
 use element::EditorElement;
+pub(crate) use format_bar::format_bar;
 use layout::Layout;
 
 const CONTEXT: &str = "RichEditor";
@@ -98,6 +102,14 @@ pub(crate) enum RichEditorEvent {
 }
 
 impl EventEmitter<RichEditorEvent> for RichEditor {}
+
+/// Something a piece of text has or has not, and that a button can turn on and off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Format {
+    Mark(Marks),
+    Kind(BlockKind),
+    Link,
+}
 
 pub(crate) struct RichEditor {
     focus_handle: FocusHandle,
@@ -552,6 +564,24 @@ impl RichEditor {
             self.changed(true, window, cx);
         } else {
             cx.propagate();
+        }
+    }
+
+    /// Whether the caret, or all of the selection, has this format.
+    pub(crate) fn has_format(&self, format: Format) -> bool {
+        self.body.has_format(format)
+    }
+
+    pub(crate) fn toggle_format(
+        &mut self,
+        format: Format,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match format {
+            Format::Mark(mark) => self.toggle_mark(mark, window, cx),
+            Format::Kind(kind) => self.toggle_kind(kind, window, cx),
+            Format::Link => self.link(&Link, window, cx),
         }
     }
 

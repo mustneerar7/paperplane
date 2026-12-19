@@ -3,12 +3,15 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnimationExt, App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Render, RenderOnce, SharedString, SpringAnimation,
+    ParentElement, Pixels, PromptLevel, Render, RenderOnce, SharedString, SpringAnimation,
     StatefulInteractiveElement, Styled, Subscription, Task, UniformListScrollHandle, Window, div,
     px, uniform_list,
 };
 use jiff::ZonedDateTime;
-use paperplane_core::{Label, ReplyKind, SystemLabel, ThreadAction, ThreadId, ThreadSummary};
+use paperplane_core::{
+    Block, BlockRole, Draft, DraftId, Label, ReplyKind, SavedDraft, SystemLabel, ThreadAction,
+    ThreadId, ThreadSummary, Timestamp,
+};
 
 use crate::dates;
 use crate::store::{AppStore, Loadable};
@@ -33,7 +36,7 @@ const ACTIONS_GAP: Pixels = px(8.);
 
 const SCROLL_END: Duration = Duration::from_millis(120);
 
-/// The threads of the selected label.
+/// The threads of the selected label. Drafts saved here go above those of the provider.
 pub(crate) struct MailPage {
     store: Entity<AppStore>,
     warning: Entity<SyncWarning>,
@@ -67,8 +70,9 @@ impl Render for MailPage {
         let look = store.selected_label().map(label_look);
         let (name, icon) = look.map_or(("Inbox".into(), IconName::Tray), |l| (l.name, l.icon));
 
+        let drafts = store.listed_drafts().len();
         let content = match store.threads_state() {
-            Loadable::Ready(threads) if !threads.is_empty() => {
+            Loadable::Ready(threads) if drafts + threads.len() > 0 => {
                 // An id for each label gives each its own scroll position.
                 let label = store.selected_label().map_or(0, |l| l.id.get());
                 let list = ThreadList {
@@ -76,7 +80,7 @@ impl Render for MailPage {
                     store: self.store.clone(),
                     refresh: self.refresh.clone(),
                     label: store.selected_label().and_then(Label::system),
-                    count: threads.len(),
+                    count: drafts + threads.len(),
                     previews: 1.,
                 };
                 let previews = if store.shows_previews() { 1. } else { 0. };
@@ -136,16 +140,32 @@ struct ThreadList {
     previews: f32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowId {
+    Thread(ThreadId),
+    Draft(DraftId),
+}
+
+impl RowId {
+    /// Tells the parts of this row from those of the others.
+    fn name(self) -> String {
+        match self {
+            Self::Thread(id) => id.get().to_string(),
+            Self::Draft(id) => format!("draft-{}", id.get()),
+        }
+    }
+}
+
 struct ListState {
     handle: UniformListScrollHandle,
     row_height: Pixels,
-    hovered: Option<ThreadId>,
+    hovered: Option<RowId>,
     /// Running while the list scrolls, when rows only pass under the pointer.
     scrolling: Option<Task<()>>,
 }
 
 impl ListState {
-    fn hover(&mut self, id: ThreadId, is_hovered: bool, cx: &mut Context<Self>) {
+    fn hover(&mut self, id: RowId, is_hovered: bool, cx: &mut Context<Self>) {
         // Moving between rows, the new one can report before the old one.
         if is_hovered {
             self.hovered = Some(id);
@@ -211,26 +231,30 @@ impl RenderOnce for ThreadList {
                 let store = store.clone();
                 cx.defer(move |cx| store.update(cx, |store, cx| store.load_more(cx)));
             }
+            let drafts = store.read(cx).listed_drafts().iter().cloned();
             let Loadable::Ready(threads) = store.read(cx).threads_state() else {
                 return vec![];
             };
             let now = ZonedDateTime::now();
-            let visible = threads.get(range).unwrap_or_default();
-            visible
-                .iter()
-                .map(|thread| {
-                    let row = ThreadRow {
-                        thread: thread.clone(),
+            let threads = threads.iter().cloned();
+            let items = drafts.map(Item::Draft).chain(threads.map(Item::Thread));
+            items
+                .skip(range.start)
+                .take(range.len())
+                .map(|item| {
+                    let id = item.id();
+                    let row = Row {
+                        date: dates::short(item.date(), &now).into(),
+                        item,
                         label,
-                        date: dates::short(thread.last_message_at, &now).into(),
                         previews,
                         actions: 0.,
                         list: list.clone(),
                     };
-                    let actions = if active == Some(thread.id) { 1. } else { 0. };
+                    let actions = if active == Some(id) { 1. } else { 0. };
                     let slide = SpringAnimation::new(SLIDE).to(actions).with_epsilon(0.001);
-                    let id = SharedString::from(format!("actions-{}", thread.id.get()));
-                    row.with_spring(id, slide, |row, actions| ThreadRow { actions, ..row })
+                    let id = SharedString::from(format!("actions-{}", id.name()));
+                    row.with_spring(id, slide, |row, actions| Row { actions, ..row })
                 })
                 .collect()
         })
@@ -247,9 +271,60 @@ impl RenderOnce for ThreadList {
     }
 }
 
+enum Item {
+    Thread(ThreadSummary),
+    Draft(SavedDraft),
+}
+
+impl Item {
+    fn id(&self) -> RowId {
+        match self {
+            Self::Thread(thread) => RowId::Thread(thread.id),
+            Self::Draft(draft) => RowId::Draft(draft.id),
+        }
+    }
+
+    fn date(&self) -> Timestamp {
+        match self {
+            Self::Thread(thread) => thread.last_message_at,
+            Self::Draft(draft) => draft.updated_at,
+        }
+    }
+
+    fn subject(&self) -> &str {
+        match self {
+            Self::Thread(thread) => &thread.subject,
+            Self::Draft(draft) => &draft.draft.subject,
+        }
+    }
+
+    fn preview(&self) -> SharedString {
+        match self {
+            Self::Thread(thread) => thread.snippet.clone().into(),
+            Self::Draft(draft) => draft_preview(&draft.draft).into(),
+        }
+    }
+}
+
+/// Who a draft is to, and what the user wrote in it.
+fn draft_preview(draft: &Draft) -> String {
+    let people = draft.to.iter().chain(&draft.cc).chain(&draft.bcc);
+    let people = people.map(|a| a.name.as_deref().unwrap_or(&a.email));
+    let people = people.collect::<Vec<_>>().join(", ");
+    let blocks = draft.body.blocks.iter();
+    let written = blocks.filter(|block| block.role == BlockRole::Written);
+    let lines = written.map(Block::text).filter(|line| !line.is_empty());
+    let text = lines.collect::<Vec<_>>().join(" ");
+    match (people.is_empty(), text.is_empty()) {
+        (true, _) => text,
+        (false, true) => format!("To {people}"),
+        (false, false) => format!("To {people}: {text}"),
+    }
+}
+
 #[derive(IntoElement)]
-struct ThreadRow {
-    thread: ThreadSummary,
+struct Row {
+    item: Item,
     label: Option<SystemLabel>,
     date: SharedString,
     previews: f32,
@@ -257,27 +332,38 @@ struct ThreadRow {
     list: Entity<ListState>,
 }
 
-impl RenderOnce for ThreadRow {
+impl RenderOnce for Row {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = *Theme::get(cx);
         let Self {
-            thread,
+            item,
             label,
             date,
             previews,
             actions,
             list,
         } = self;
-        let id = thread.id;
-        let selector = format!("thread-{}", id.get());
-        let actions = (actions > 0.).then(|| thread_actions(&thread, label, actions));
-        let subject = subject_label(&thread.subject);
-        // An unread thread's subject is bold too, so a star can take over its dot.
-        let dot = if thread.starred {
-            Some(theme.star)
-        } else {
-            thread.unread.then_some(theme.text)
+        let id = item.id();
+        let name = id.name();
+        let selector = match id {
+            RowId::Thread(_) => format!("thread-{name}"),
+            RowId::Draft(_) => name.clone(),
         };
+        let actions = (actions > 0.).then(|| {
+            let buttons = match &item {
+                Item::Thread(thread) => thread_actions(thread, label),
+                Item::Draft(draft) => vec![delete_draft_button(draft.id)],
+            };
+            sliding_actions(buttons, actions)
+        });
+        let subject = subject_label(item.subject());
+        let unread = matches!(&item, Item::Thread(thread) if thread.unread);
+        // An unread thread's subject is bold too, so a star can take over its dot.
+        let dot = match &item {
+            Item::Thread(thread) if thread.starred => Some(theme.star),
+            _ => unread.then_some(theme.text),
+        };
+        let preview = (previews > 0.).then(|| preview(&name, item.preview(), previews, &theme));
         let text = h_flex()
             .flex_1()
             .min_w_0()
@@ -291,7 +377,7 @@ impl RenderOnce for ThreadRow {
             )
             .child(
                 v_flex()
-                    .debug_selector(|| format!("text-{}", id.get()))
+                    .debug_selector(|| format!("text-{name}"))
                     .flex_1()
                     .min_w_0()
                     .child(
@@ -303,9 +389,7 @@ impl RenderOnce for ThreadRow {
                                     .min_w_0()
                                     .truncate()
                                     .text_sm()
-                                    .when(thread.unread, |text| {
-                                        text.font_weight(FontWeight::SEMIBOLD)
-                                    })
+                                    .when(unread, |text| text.font_weight(FontWeight::SEMIBOLD))
                                     .child(subject),
                             )
                             .child(
@@ -316,7 +400,7 @@ impl RenderOnce for ThreadRow {
                                     .child(date),
                             ),
                     )
-                    .children((previews > 0.).then(|| preview(&thread, previews, &theme))),
+                    .children(preview),
             );
         h_flex()
             .id(selector.clone())
@@ -330,14 +414,22 @@ impl RenderOnce for ThreadRow {
             .on_hover(move |is_hovered, _, cx| {
                 list.update(cx, |list, cx| list.hover(id, *is_hovered, cx));
             })
-            .on_click(move |_, _, cx| ThreadView::open(id, &thread.subject, cx))
+            .on_click(move |event, _, cx| match &item {
+                Item::Thread(thread) => ThreadView::open(thread.id, &thread.subject, cx),
+                // A second click can come before the first one's window.
+                Item::Draft(draft) if event.click_count() == 1 => {
+                    let opening = ComposeView::open_draft(draft.id, cx);
+                    let store = AppStore::global(cx);
+                    store.update(cx, |store, cx| store.show_failure(opening, cx));
+                }
+                Item::Draft(_) => {}
+            })
             .child(text)
             .children(actions)
     }
 }
 
-fn preview(thread: &ThreadSummary, shown: f32, theme: &Theme) -> gpui::Div {
-    let id = thread.id.get();
+fn preview(name: &str, text: SharedString, shown: f32, theme: &Theme) -> gpui::Div {
     // Held at the bottom, so the text slides out from under the subject as this grows.
     div()
         .relative()
@@ -346,7 +438,7 @@ fn preview(thread: &ThreadSummary, shown: f32, theme: &Theme) -> gpui::Div {
         .opacity(shown)
         .child(
             div()
-                .debug_selector(|| format!("preview-{id}"))
+                .debug_selector(|| format!("preview-{name}"))
                 .absolute()
                 .bottom_0()
                 .w_full()
@@ -354,11 +446,35 @@ fn preview(thread: &ThreadSummary, shown: f32, theme: &Theme) -> gpui::Div {
                 .text_xs()
                 .line_height(px(18.))
                 .text_color(theme.text_muted)
-                .child(thread.snippet.clone()),
+                .child(text),
         )
 }
 
-fn thread_actions(thread: &ThreadSummary, label: Option<SystemLabel>, shown: f32) -> gpui::Div {
+fn delete_draft_button(id: DraftId) -> Button {
+    Button::new(format!("delete-draft-{}", id.get()))
+        .icon(IconName::Trash)
+        .variant(ButtonVariant::Destructive)
+        .tooltip("Delete")
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            // Unlike a thread, it does not go to the Trash.
+            let answer = window.prompt(
+                PromptLevel::Warning,
+                "Delete this draft?",
+                Some("It can't be brought back."),
+                &["Delete", "Cancel"],
+                cx,
+            );
+            cx.spawn(async move |cx| {
+                if answer.await == Ok(0) {
+                    cx.update(|cx| ComposeView::delete_draft(id, cx));
+                }
+            })
+            .detach();
+        })
+}
+
+fn thread_actions(thread: &ThreadSummary, label: Option<SystemLabel>) -> Vec<Button> {
     let id = thread.id;
     let button = |name: &str, tooltip: &'static str, icon: IconName| {
         Button::new(format!("{name}-{}", id.get()))
@@ -411,7 +527,7 @@ fn thread_actions(thread: &ThreadSummary, label: Option<SystemLabel>, shown: f32
         let read = button("read", "Mark as unread", IconName::EnvelopeSimple);
         change(read, ThreadAction::MarkUnread)
     };
-    let buttons: Vec<Button> = [
+    [
         Some(delete_or_restore),
         Some(reply),
         (label == Some(SystemLabel::Inbox)).then(|| change(archive, ThreadAction::Archive)),
@@ -420,8 +536,10 @@ fn thread_actions(thread: &ThreadSummary, label: Option<SystemLabel>, shown: f32
     ]
     .into_iter()
     .flatten()
-    .collect();
+    .collect()
+}
 
+fn sliding_actions(buttons: Vec<Button>, shown: f32) -> gpui::Div {
     let width = buttons.iter().map(|_| ACTION_SIZE).sum::<Pixels>();
     div()
         .relative()
@@ -445,9 +563,10 @@ mod tests {
     use std::time::Instant;
 
     use futures::StreamExt as _;
+    use futures::executor::block_on;
     use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point};
     use paperplane_core::test_support::{FakeMailProvider, MailCall};
-    use paperplane_core::{AuthError, CoreError, MessageBody};
+    use paperplane_core::{AccountId, Address, AuthError, CoreError, MessageBody, RichDoc};
 
     use super::*;
     use crate::store::{LoginState, StoreEvent, SyncProblem};
@@ -630,6 +749,52 @@ mod tests {
             assert!(Instant::now() < deadline, "no reply opened");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[gpui::test]
+    async fn saved_drafts_are_in_drafts_and_can_be_opened_and_deleted(cx: &mut TestAppContext) {
+        let messages = vec![inbox_message("m1", "t1", "Hello")];
+        let (core, _provider) = core_with_mail(&["ada@example.com"], messages);
+        let draft = Draft {
+            to: Address::parse_list("Bo <bo@example.com>"),
+            body: RichDoc::from_plain_text("Noon?\n\nAda"),
+            ..Draft::new(AccountId::new(1))
+        };
+        assert_eq!(draft_preview(&draft), "To Bo: Noon? Ada");
+        block_on(core.compose().save_draft(None, draft.clone())).unwrap();
+        let store = start(cx, core.clone());
+        let (_root, cx) = cx.add_window_view(RootView::new);
+        wait_for_threads(cx, &store, 1).await;
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("draft-1").is_none(), "only in Drafts");
+
+        cx.simulate_keystrokes("cmd-4");
+        wait_for_threads(cx, &store, 0).await;
+        // One saved later shows up by itself.
+        block_on(core.compose().save_draft(None, draft)).unwrap();
+        cx.condition(&store, |store, _| store.listed_drafts().len() == 2)
+            .await;
+        cx.run_until_parked();
+        let (first, second) = ("draft-2", "draft-1");
+        let top = |cx: &mut VisualTestContext, row| cx.debug_bounds(row).unwrap().top();
+        assert!(top(cx, first) < top(cx, second));
+
+        click(cx, first);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while cx.cx.update(|cx| cx.windows()).len() < 2 {
+            assert!(Instant::now() < deadline, "the draft never opened");
+            cx.background_executor.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        point_at(cx, second);
+        click(cx, "delete-draft-1");
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        click(cx, "delete-draft-1");
+        cx.simulate_prompt_answer("Delete");
+        cx.condition(&store, |store, _| store.listed_drafts().len() == 1)
+            .await;
     }
 
     #[gpui::test]

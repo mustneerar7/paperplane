@@ -10,7 +10,7 @@ use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task, WindowI
 use paperplane_core::{
     Account, AccountId, AccountStatus, Appearance, Contact, Core, CoreError, CoreEvent, CoreResult,
     CoreTask, Draft, DraftId, MessageBody, MessageId, MessageKind, ProviderKind, ReplyKind,
-    RichDoc, SignOutOutcome, Signature, SignatureId, Thread, ThreadId,
+    RichDoc, SavedDraft, SignOutOutcome, Signature, SignatureId, Thread, ThreadId,
 };
 
 use self::mail::MailState;
@@ -205,6 +205,14 @@ impl AppStore {
         self.core.compose().save_draft(id, draft)
     }
 
+    pub(crate) fn draft(&self, id: DraftId) -> CoreTask<Option<SavedDraft>> {
+        self.core.compose().draft(id)
+    }
+
+    pub(crate) fn delete_draft(&self, id: DraftId) -> CoreTask<()> {
+        self.core.compose().discard_draft(id)
+    }
+
     pub(crate) fn send_draft(&self, id: DraftId) -> CoreTask<()> {
         self.core.compose().send(id)
     }
@@ -393,6 +401,7 @@ impl AppStore {
                 cx.emit(StoreEvent::MailChanged);
             }
             CoreEvent::SignaturesChanged => self.reload_signatures(cx),
+            CoreEvent::DraftsChanged => self.reload_drafts(cx),
             CoreEvent::SyncStarted(id) => self.apply_sync(id, cx, |status| status.running = true),
             CoreEvent::SyncProgress { .. } | CoreEvent::CounterChanged(_) => {}
             CoreEvent::SyncFinished(id) => {

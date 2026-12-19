@@ -130,7 +130,7 @@ pub(crate) fn choice(
     label: impl Into<SharedString>,
     theme: &Theme,
 ) -> Div {
-    let hover = theme.surface;
+    let hover = theme.surface_hover;
     h_flex()
         .debug_selector(|| selector.into())
         .h(px(24.))

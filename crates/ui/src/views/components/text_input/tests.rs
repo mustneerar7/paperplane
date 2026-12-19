@@ -70,6 +70,27 @@ fn record_events(
 }
 
 #[gpui::test]
+fn undo_takes_back_a_run_of_typing_and_redo_brings_it_again(cx: &mut TestAppContext) {
+    let (input, _, cx) = focused_input(cx);
+    cx.simulate_input("hello");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.simulate_input(" world");
+    cx.simulate_keystrokes("alt-backspace");
+    assert_eq!(text(&input, cx), "hello ");
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(text(&input, cx), "hello world");
+    cx.simulate_keystrokes("cmd-z");
+    assert_eq!(text(&input, cx), "hello");
+    cx.simulate_keystrokes("cmd-z cmd-z");
+    assert_eq!(text(&input, cx), "");
+    cx.simulate_keystrokes("cmd-shift-z");
+    assert_eq!(text(&input, cx), "hello");
+    cx.simulate_input("!");
+    cx.simulate_keystrokes("cmd-shift-z");
+    assert_eq!(text(&input, cx), "hello!", "typing ends what can be redone");
+}
+
+#[gpui::test]
 fn typed_text_lands_at_the_caret(cx: &mut TestAppContext) {
     let (input, _, cx) = focused_input(cx);
     cx.simulate_input("hello world");

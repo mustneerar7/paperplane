@@ -26,10 +26,9 @@ impl<'a> ComposeService<'a> {
 
     /// Stores the draft under `id`, or as a new one when `id` is `None`, and returns its id.
     pub fn save_draft(&self, id: Option<DraftId>, draft: Draft) -> CoreTask<DraftId> {
-        let compose = self.inner.compose.clone();
-        self.inner
-            .runtime
-            .spawn_blocking(move || compose.save_draft(id, &draft))
+        self.change(CoreEvent::DraftsChanged, move |compose| {
+            compose.save_draft(id, &draft)
+        })
     }
 
     pub fn draft(&self, id: DraftId) -> CoreTask<Option<SavedDraft>> {
@@ -48,10 +47,9 @@ impl<'a> ComposeService<'a> {
     }
 
     pub fn discard_draft(&self, id: DraftId) -> CoreTask<()> {
-        let compose = self.inner.compose.clone();
-        self.inner
-            .runtime
-            .spawn_blocking(move || compose.delete_draft(id))
+        self.change(CoreEvent::DraftsChanged, move |compose| {
+            compose.delete_draft(id)
+        })
     }
 
     /// Sends the stored draft and then deletes it. When it fails, the draft is still there to
@@ -59,7 +57,7 @@ impl<'a> ComposeService<'a> {
     pub fn send(&self, id: DraftId) -> CoreTask<()> {
         let compose = self.inner.compose.clone();
         let sync = SyncPorts::new(self.inner);
-        let scheduler = self.inner.scheduler.clone();
+        let (scheduler, bus) = (self.inner.scheduler.clone(), self.inner.bus.clone());
         self.inner.runtime.spawn(async move {
             let (drafts, accounts) = (compose.clone(), sync.accounts.clone());
             let (draft, sender) = blocking(move || {
@@ -84,6 +82,7 @@ impl<'a> ComposeService<'a> {
             // It is out, so from here on nothing may look like a failed send.
             let stored = blocking(move || {
                 compose.delete_draft(id)?;
+                bus.emit(CoreEvent::DraftsChanged);
                 compose.record_contacts(sender.id, &uses_sync_misses(&draft, now))
             });
             if let Err(error) = stored.await {
@@ -178,11 +177,20 @@ impl<'a> ComposeService<'a> {
         &self,
         change: impl FnOnce(&dyn ComposeRepository) -> CoreResult<T> + Send + 'static,
     ) -> CoreTask<T> {
+        self.change(CoreEvent::SignaturesChanged, change)
+    }
+
+    /// Makes the change and then says so with `event`.
+    fn change<T: Send + 'static>(
+        &self,
+        event: CoreEvent,
+        change: impl FnOnce(&dyn ComposeRepository) -> CoreResult<T> + Send + 'static,
+    ) -> CoreTask<T> {
         let compose = self.inner.compose.clone();
         let bus = self.inner.bus.clone();
         self.inner.runtime.spawn_blocking(move || {
             let result = change(&*compose)?;
-            bus.emit(CoreEvent::SignaturesChanged);
+            bus.emit(event);
             Ok(result)
         })
     }
@@ -315,7 +323,9 @@ mod tests {
         draft.subject = "Launch notes".to_owned();
         draft.body = RichDoc::from_plain_text("Monday works.");
 
+        let mut events = fixture.core.events();
         let id = block_on(compose.save_draft(None, draft.clone())).unwrap();
+        assert_eq!(block_on(events.recv()), Ok(CoreEvent::DraftsChanged));
         draft.to = Address::parse_list("ana@example.com");
         assert_eq!(
             block_on(compose.save_draft(Some(id), draft.clone())),
@@ -326,7 +336,9 @@ mod tests {
         assert_eq!(saved.draft, draft);
         assert_eq!(block_on(compose.drafts(account)).unwrap().len(), 1);
 
+        let mut events = fixture.core.events();
         block_on(compose.discard_draft(id)).unwrap();
+        assert_eq!(block_on(events.recv()), Ok(CoreEvent::DraftsChanged));
         assert_eq!(block_on(compose.draft(id)), Ok(None));
     }
 
@@ -359,7 +371,9 @@ mod tests {
         assert_eq!(f.compose.contacts(account), []);
 
         f.mail_provider.take_calls();
+        let mut events = f.core.events();
         block_on(compose.send(id)).unwrap();
+        assert_eq!(block_on(events.recv()), Ok(CoreEvent::DraftsChanged));
         let calls = f.mail_provider.take_calls();
         let [MailCall::Send(raw, thread)] = calls.as_slice() else {
             panic!("not one send: {calls:?}");

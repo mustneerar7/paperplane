@@ -5,17 +5,15 @@
 //! plain text is the blocks joined by `\n`, and both use the same byte offsets.
 
 use std::ops::Range;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use paperplane_core::{
     Block, BlockKind, BlockRole, MAX_LIST_DEPTH, Marks, RichDoc, RunStyle, is_link_target,
 };
 
+use super::Format;
 use crate::views::components::text_input::editing::Editing;
-
-/// How long typing can pause and still undo as one step.
-const TYPING_PAUSE: Duration = Duration::from_secs(1);
-const MAX_UNDO: usize = 200;
+use crate::views::components::text_input::history::{EditKind, History};
 
 /// Typed at the start of a paragraph, each turns it into another kind of block.
 const TYPED_SHORTCUTS: [(&str, BlockKind); 6] = [
@@ -45,20 +43,21 @@ const TYPED_SHORTCUTS: [(&str, BlockKind); 6] = [
     ("> ", BlockKind::Quote),
 ];
 
-/// What an edit was, to decide whether it joins the last undo step.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum EditKind {
-    Typing,
-    Deleting,
-    /// Always an undo step of its own.
-    Step,
-}
-
 #[derive(Debug, Clone)]
 struct Snapshot {
     doc: RichDoc,
     selection: Range<usize>,
     reversed: bool,
+}
+
+impl Snapshot {
+    fn of(doc: &RichDoc, editing: &Editing) -> Self {
+        Self {
+            doc: doc.clone(),
+            selection: editing.selection(),
+            reversed: editing.is_reversed(),
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -67,10 +66,7 @@ pub(super) struct Body {
     editing: Editing,
     /// Set by a mark shortcut with nothing selected, and used by the next typed text.
     pending: Option<RunStyle>,
-    undo: Vec<Snapshot>,
-    redo: Vec<Snapshot>,
-    /// The kind and time of the last edit, while later ones may still join its undo step.
-    group: Option<(EditKind, Instant)>,
+    history: History<Snapshot>,
 }
 
 impl Default for Body {
@@ -91,9 +87,7 @@ impl Body {
             doc,
             editing,
             pending: None,
-            undo: Vec::new(),
-            redo: Vec::new(),
-            group: None,
+            history: History::default(),
         }
     }
 
@@ -119,7 +113,7 @@ impl Body {
     pub(super) fn select_with(&mut self, change: impl FnOnce(&mut Editing)) {
         change(&mut self.editing);
         self.pending = None;
-        self.group = None;
+        self.history.end_step();
     }
 
     /// Types `text` over `range`, or the marked text, or the selection.
@@ -226,7 +220,7 @@ impl Body {
             self.doc.replace(selection.clone(), &text, &style);
             self.editing.replace(Some(selection), &text);
         }
-        self.group = None;
+        self.history.end_step();
     }
 
     /// Adds `mark` to the selection, or removes it if all of it has it. With nothing
@@ -313,6 +307,23 @@ impl Body {
         }
     }
 
+    /// Whether the caret, or all of the selection, has this format.
+    pub(super) fn has_format(&self, format: Format) -> bool {
+        let selection = self.editing.selection();
+        match format {
+            Format::Mark(mark) if selection.is_empty() => {
+                self.style_for(&selection).marks.contains(mark)
+            }
+            Format::Mark(mark) => self.doc.has_mark(&selection, mark),
+            Format::Kind(kind) => self
+                .doc
+                .blocks_in(&selection)
+                .all(|index| same_kind(self.doc.blocks[index].kind, kind)),
+            Format::Link if selection.is_empty() => self.doc.link_at(selection.start).is_some(),
+            Format::Link => self.doc.has_link(&selection),
+        }
+    }
+
     pub(super) fn clear_formatting(&mut self, now: Instant) {
         let selection = self.editing.selection();
         if selection.is_empty() {
@@ -332,7 +343,7 @@ impl Body {
             return;
         }
         // A signature that was there before anything was typed is not a step to undo.
-        if !self.undo.is_empty() || !self.redo.is_empty() {
+        if !self.history.is_empty() {
             self.record(EditKind::Step, now);
         }
         let moved = |offset| {
@@ -362,19 +373,17 @@ impl Body {
     }
 
     pub(super) fn undo(&mut self) -> bool {
-        let Some(snapshot) = self.undo.pop() else {
+        let Some(snapshot) = self.history.undo(self.snapshot()) else {
             return false;
         };
-        self.redo.push(self.snapshot());
         self.restore(snapshot);
         true
     }
 
     pub(super) fn redo(&mut self) -> bool {
-        let Some(snapshot) = self.redo.pop() else {
+        let Some(snapshot) = self.history.redo(self.snapshot()) else {
             return false;
         };
-        self.undo.push(self.snapshot());
         self.restore(snapshot);
         true
     }
@@ -382,28 +391,13 @@ impl Body {
     /// Saves the state before an edit as an undo step, unless the edit continues a burst of
     /// typing or deleting.
     fn record(&mut self, kind: EditKind, now: Instant) {
-        let joins = matches!(
-            self.group,
-            Some((last, at)) if last == kind
-                && kind != EditKind::Step
-                && now.saturating_duration_since(at) < TYPING_PAUSE
-        );
-        if !joins {
-            if self.undo.len() == MAX_UNDO {
-                self.undo.remove(0);
-            }
-            self.undo.push(self.snapshot());
-        }
-        self.redo.clear();
-        self.group = (kind != EditKind::Step).then_some((kind, now));
+        let (doc, editing) = (&self.doc, &self.editing);
+        self.history
+            .record(kind, now, || Snapshot::of(doc, editing));
     }
 
     fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            doc: self.doc.clone(),
-            selection: self.editing.selection(),
-            reversed: self.editing.is_reversed(),
-        }
+        Snapshot::of(&self.doc, &self.editing)
     }
 
     fn restore(&mut self, snapshot: Snapshot) {
@@ -412,7 +406,6 @@ impl Body {
         self.editing
             .reset(text, snapshot.selection, snapshot.reversed);
         self.pending = None;
-        self.group = None;
     }
 
     fn style_for(&self, range: &Range<usize>) -> RunStyle {
@@ -470,6 +463,8 @@ fn outside_signature(block: &Block) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::*;
 
     struct Clock(Instant);

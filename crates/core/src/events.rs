@@ -20,6 +20,8 @@ pub enum CoreEvent {
     MailChanged(AccountId),
     /// A signature was added, changed or deleted, or became a default.
     SignaturesChanged,
+    /// A draft was saved or deleted.
+    DraftsChanged,
     SyncStarted(AccountId),
     /// How many of the messages a full sync covers are stored so far.
     SyncProgress {

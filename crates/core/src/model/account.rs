@@ -8,7 +8,7 @@ use super::Timestamp;
 pub struct AccountId(i64);
 
 impl AccountId {
-    pub fn new(id: i64) -> Self {
+    pub const fn new(id: i64) -> Self {
         Self(id)
     }
 

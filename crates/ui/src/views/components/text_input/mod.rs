@@ -1,9 +1,10 @@
 //! A single-line text field, used for addresses and the subject in the compose window.
 //!
-//! The work is split in three:
+//! The work is split in four:
 //! - `editing.rs` holds the text, the selection and the caret rules, with no GPUI in it.
 //! - This file is the GPUI view: it turns keys, mouse and input-method calls into changes to
 //!   that state, and tells the owner through `TextInputEvent`.
+//! - `history.rs` keeps the steps for undo and redo.
 //! - `element.rs` draws the field: the text, the selection, the caret and the sideways scroll.
 //!
 //! Key bindings live in `TextInput::init` and only apply inside the "TextInput" key context,
@@ -14,6 +15,7 @@
 
 pub(super) mod editing;
 mod element;
+pub(super) mod history;
 
 use std::ops::Range;
 use std::time::Duration;
@@ -27,6 +29,7 @@ use gpui::{
 
 use editing::Editing;
 use element::TextElement;
+use history::{EditKind, History};
 
 const CONTEXT: &str = "TextInput";
 const BLINK_INTERVAL: Duration = Duration::from_millis(500);
@@ -58,6 +61,8 @@ actions!(
         Copy,
         Cut,
         Paste,
+        Undo,
+        Redo,
         Submit,
         ShowCharacterPalette,
     ]
@@ -73,6 +78,7 @@ pub(crate) enum TextInputEvent {
 pub(crate) struct TextInput {
     focus_handle: FocusHandle,
     editing: Editing,
+    history: History<Editing>,
     placeholder: SharedString,
     scroll_x: Pixels,
     is_selecting: bool,
@@ -123,6 +129,8 @@ impl TextInput {
             KeyBinding::new("cmd-c", Copy, context),
             KeyBinding::new("cmd-x", Cut, context),
             KeyBinding::new("cmd-v", Paste, context),
+            KeyBinding::new("cmd-z", Undo, context),
+            KeyBinding::new("cmd-shift-z", Redo, context),
             KeyBinding::new("enter", Submit, context),
             KeyBinding::new("ctrl-cmd-space", ShowCharacterPalette, context),
         ]);
@@ -142,6 +150,7 @@ impl TextInput {
         Self {
             focus_handle,
             editing: Editing::default(),
+            history: History::default(),
             placeholder: SharedString::default(),
             scroll_x: px(0.),
             is_selecting: false,
@@ -167,10 +176,12 @@ impl TextInput {
         self.editing.text()
     }
 
-    /// Replaces the text and puts the caret at its end, without a `Changed` event.
+    /// Replaces the text and puts the caret at its end, without a `Changed` event or a way to
+    /// undo it.
     pub(crate) fn set_text(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let end = text.len();
         self.editing.reset(text, end..end, false);
+        self.history = History::default();
         window.notify_text_input_changed(&self.focus_handle);
         cx.notify();
     }
@@ -198,6 +209,7 @@ impl TextInput {
     }
 
     fn selection_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.history.end_step();
         window.notify_text_selection_changed(&self.focus_handle);
         if self.focus_handle.is_focused(window) {
             self.restart_blink(cx);
@@ -205,13 +217,38 @@ impl TextInput {
         cx.notify();
     }
 
+    fn record(&mut self, kind: EditKind, cx: &App) {
+        let now = cx.background_executor().now();
+        self.history.record(kind, now, || self.editing.clone());
+    }
+
+    fn restore(&mut self, editing: Editing, window: &mut Window, cx: &mut Context<Self>) {
+        self.editing = editing;
+        self.editing.unmark();
+        self.text_changed(window, cx);
+    }
+
+    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(before) = self.history.undo(self.editing.clone()) {
+            self.restore(before, window, cx);
+        }
+    }
+
+    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(after) = self.history.redo(self.editing.clone()) {
+            self.restore(after, window, cx);
+        }
+    }
+
     fn edit(
         &mut self,
+        kind: EditKind,
         range: Option<Range<usize>>,
         new_text: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.record(kind, cx);
         self.editing.replace(range, new_text);
         self.text_changed(window, cx);
     }
@@ -248,7 +285,7 @@ impl TextInput {
     fn delete_to(&mut self, offset: usize, window: &mut Window, cx: &mut Context<Self>) {
         let range = self.deletion(offset);
         if !range.is_empty() {
-            self.edit(Some(range), "", window, cx);
+            self.edit(EditKind::Deleting, Some(range), "", window, cx);
         }
     }
 
@@ -392,14 +429,14 @@ impl TextInput {
         let selected = self.editing.selected_text();
         if !selected.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(selected.to_owned()));
-            self.edit(None, "", window, cx);
+            self.edit(EditKind::Step, None, "", window, cx);
         }
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             let one_line = text.lines().collect::<Vec<_>>().join(" ");
-            self.edit(None, &one_line, window, cx);
+            self.edit(EditKind::Step, None, &one_line, window, cx);
         }
     }
 
@@ -548,7 +585,7 @@ impl EntityInputHandler for TextInput {
         cx: &mut Context<Self>,
     ) {
         let range = range_utf16.map(|range| self.editing.range_from_utf16(&range));
-        self.edit(range, new_text, window, cx);
+        self.edit(EditKind::Typing, range, new_text, window, cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -560,6 +597,7 @@ impl EntityInputHandler for TextInput {
         cx: &mut Context<Self>,
     ) {
         let range = range_utf16.map(|range| self.editing.range_from_utf16(&range));
+        self.record(EditKind::Typing, cx);
         self.editing
             .replace_and_mark(range, new_text, new_selected_range_utf16);
         self.text_changed(window, cx);
@@ -628,6 +666,8 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
             .on_action(cx.listener(Self::submit))
             .on_action(cx.listener(Self::show_character_palette))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))

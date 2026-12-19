@@ -25,7 +25,7 @@ use crate::actions::{Compose, OpenSettings, Quit, Refresh, SignIn};
 use crate::assets::Assets;
 use crate::store::AppStore;
 use crate::theme::Theme;
-use crate::views::RootView;
+use crate::views::{ComposeView, RootView};
 
 pub fn init(cx: &mut App, core: Core) {
     assets::load_fonts(cx);
@@ -83,6 +83,7 @@ pub fn run(core: Core) {
             // last `Core` clone once GPUI drops the windows, and the runtime's drop then gives
             // in-flight writes up to its timeout to finish.
             cx.on_app_quit(|cx| {
+                ComposeView::save_all(cx);
                 AppStore::release(cx);
                 async {}
             })
