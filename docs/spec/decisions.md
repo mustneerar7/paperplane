@@ -68,6 +68,8 @@
 - Gmail's help gives 25 MB as the attachment limit for personal accounts, and Workspace admins set their own.
 - `format=metadata` returns ids, labels and headers only, so sync cannot see whether a message has files.
 - Received files are read from the `format=raw` download by position, so no attachment ids are stored.
+- mail-parser 1.0 leaves pictures in the text of mail without HTML out of `attachments()`, so they are added to the list.
+- mail-parser parses at most 10,000 parts of a message by default.
 - A draft's files are copies in a folder beside the database, and SQLite holds only their details.
 - BLOBs in SQLite were rejected, since the database file would grow with every big draft and not shrink by itself.
 - mime_guess 2.0 guesses a picked file's type from its extension.

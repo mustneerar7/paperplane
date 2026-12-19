@@ -10,8 +10,8 @@ use crate::Inner;
 use crate::error::{CoreError, CoreResult};
 use crate::events::{CoreEvent, EventBus};
 use crate::model::{
-    AccountId, MailChanges, MessageBatch, MessageBody, ProviderKind, SyncState, SystemLabel,
-    Thread, ThreadAction,
+    AccountId, MailChanges, MessageAttachment, MessageBatch, MessageBody, ProviderKind, SyncState,
+    SystemLabel, Thread, ThreadAction,
 };
 use crate::ports::{AccountRepository, ComposeRepository, MailRepository, SyncStateRepository};
 use crate::provider::{AccessTokens, MailProvider, MessageFilter};
@@ -134,6 +134,22 @@ impl SyncPorts {
             return Ok(body);
         }
         self.prepare(account).await?.fetch_body(remote_id).await
+    }
+
+    /// The stored list of a message's files, or else the one in the downloaded message, which is
+    /// then stored.
+    pub(crate) async fn attachments(
+        self,
+        account: AccountId,
+        remote_id: String,
+    ) -> CoreResult<Vec<MessageAttachment>> {
+        let (mail, id) = (self.mail.clone(), remote_id.clone());
+        let stored = blocking(move || mail.get_body(account, &id)).await?;
+        if let Some(files) = stored.and_then(|body| body.attachments) {
+            return Ok(files);
+        }
+        let body = self.prepare(account).await?.fetch_body(remote_id).await?;
+        Ok(body.attachments.unwrap_or_default())
     }
 
     pub(crate) async fn prepare(self, account: AccountId) -> CoreResult<AccountSync> {

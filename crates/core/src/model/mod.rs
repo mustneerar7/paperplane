@@ -20,6 +20,7 @@ pub use account::{Account, AccountId, AccountStatus, Avatar, NewAccount, Provide
 pub use attachment::{
     Attachment, DraftAttachment, DraftAttachmentId, MAX_ATTACHMENTS_SIZE, MessageAttachment,
 };
+pub(crate) use attachment::{UNKNOWN_TYPE, is_mime_type, plain_name};
 pub use compose::{
     Address, Contact, ContactUse, Draft, DraftId, ReplyContext, SavedDraft, SendCheck,
 };

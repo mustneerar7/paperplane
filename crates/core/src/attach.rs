@@ -5,8 +5,7 @@ use std::io::{self, Read as _};
 use std::path::Path;
 
 use crate::error::{CoreError, CoreResult};
-use crate::mime::UNKNOWN_TYPE;
-use crate::model::Attachment;
+use crate::model::{Attachment, UNKNOWN_TYPE};
 
 /// The file at `path` and its content. Fails with `CoreError::TooLarge` if that is more than
 /// `room` bytes, without reading more than those.

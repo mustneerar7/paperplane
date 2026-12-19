@@ -21,7 +21,7 @@
 
 ### 2. Gmail
 - Download the message with `raw_message`, as `fetch_body` does, and parse it with `mail-parser`.
-- Take the parts from `message.attachments()` by index, which matches the positions step 06 stored.
+- Take the parts from the `files` list of step 06 by index, which matches the positions it stored.
 - Do not use `messages.attachments.get`, which needs `format=full` first to learn its ids.
 - The cost is downloading the whole message for one file, which Gmail caps at tens of megabytes.
 

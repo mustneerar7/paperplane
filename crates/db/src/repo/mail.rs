@@ -1121,7 +1121,9 @@ mod tests {
             }
         );
 
-        for list in [vec![file(0, "c.png", false)], vec![]] {
+        // As many as the parser finds in one message.
+        let many = (0..10_000).map(|n| file(n, "x.png", false)).collect();
+        for list in [many, vec![file(0, "c.png", false)], vec![]] {
             mail.set_body(account, "1", &with("cafe", Some(list.clone())))
                 .unwrap();
             assert_eq!(stored().attachments, Some(list));

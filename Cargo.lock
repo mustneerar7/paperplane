@@ -4314,6 +4314,7 @@ dependencies = [
  "oauth2",
  "paperplane-core",
  "paperplane-db",
+ "percent-encoding",
  "reqwest",
  "serde",
  "serde_json",

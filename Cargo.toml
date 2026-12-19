@@ -56,6 +56,8 @@ jiff = "1"
 base64 = "0.22"
 # full_encoding: charsets such as ISO-2022-JP and GB18030, which older mail still uses.
 mail-parser = { version = "1.0", features = ["full_encoding"] }
+# Reads the links from a message's HTML to the pictures it carries.
+percent-encoding = "2.3"
 # Builds the messages Paperplane sends. Default features off, so the computer's name cannot end
 # up in a Message-ID.
 mail-builder = { version = "2.0", default-features = false }

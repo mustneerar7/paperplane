@@ -6,9 +6,10 @@ use mail_builder::headers::content_type::ContentType;
 use mail_builder::headers::message_id::MessageId;
 use mail_builder::mime::{MimePart, make_boundary};
 
-use crate::model::{Account, Address, Attachment, Draft, DraftAttachment, Timestamp};
-
-pub(crate) const UNKNOWN_TYPE: &str = "application/octet-stream";
+use crate::model::{
+    Account, Address, Attachment, Draft, DraftAttachment, Timestamp, UNKNOWN_TYPE, is_mime_type,
+    plain_name,
+};
 
 /// A whole RFC 5322 message with a new Message-ID, carrying `files` in their order. It has a
 /// Bcc header, which the provider must remove before delivery.
@@ -71,34 +72,21 @@ fn mailbox(address: &Address) -> Mailbox<'_> {
 
 /// The file's type, or the general one when it cannot go into a header as it is.
 fn part_type(file: &Attachment) -> &str {
-    let is_token = |text: &str| {
-        !text.is_empty()
-            && text
-                .chars()
-                .all(|c| c.is_ascii_graphic() && !"()<>@,;:\\\"/[]?=".contains(c))
-    };
-    match file.mime_type.split_once('/') {
-        // Saved mail: RFC 2046 forbids base64 for these two, and the builder uses it.
-        Some((kind, _))
-            if ["message", "multipart"]
-                .iter()
-                .any(|k| kind.eq_ignore_ascii_case(k)) =>
-        {
-            UNKNOWN_TYPE
-        }
-        Some((kind, subtype)) if is_token(kind) && is_token(subtype) => &file.mime_type,
-        _ => UNKNOWN_TYPE,
+    let kind = file.mime_type.split('/').next().unwrap_or_default();
+    // Saved mail: RFC 2046 forbids base64 for these two, and the builder uses it.
+    let is_mail = ["message", "multipart"]
+        .iter()
+        .any(|k| kind.eq_ignore_ascii_case(k));
+    if is_mail || !is_mime_type(&file.mime_type) {
+        UNKNOWN_TYPE
+    } else {
+        &file.mime_type
     }
 }
 
 /// The file's name without anything that a receiver could take for a path or a new header.
 fn part_name(file: &Attachment) -> String {
-    let name: String = file
-        .name
-        .chars()
-        .filter(|c| !c.is_control())
-        .map(|c| if "/\\".contains(c) { '_' } else { c })
-        .collect();
+    let name = plain_name(&file.name);
     if name.trim().is_empty() {
         "attachment".to_owned()
     } else {

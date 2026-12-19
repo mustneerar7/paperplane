@@ -3,8 +3,8 @@
 use crate::Inner;
 use crate::error::CoreError;
 use crate::model::{
-    AccountId, Label, LabelId, MessageBody, Thread, ThreadAction, ThreadCursor, ThreadId,
-    ThreadSummary,
+    AccountId, Label, LabelId, MessageAttachment, MessageBody, Thread, ThreadAction, ThreadCursor,
+    ThreadId, ThreadSummary,
 };
 use crate::runtime::{CoreTask, blocking};
 use crate::services::sync::SyncPorts;
@@ -57,6 +57,18 @@ impl<'a> MailService<'a> {
         self.inner.runtime.spawn(sync.body(account, message))
     }
 
+    /// The files of the message with this remote id. A message opened before Paperplane looked
+    /// for files has no stored list, so it is downloaded once more, which can take a while.
+    /// Its text does not wait for that: [`Self::body`] answers with what is stored.
+    pub fn attachments(
+        &self,
+        account: AccountId,
+        message: String,
+    ) -> CoreTask<Vec<MessageAttachment>> {
+        let sync = SyncPorts::new(self.inner);
+        self.inner.runtime.spawn(sync.attachments(account, message))
+    }
+
     /// Does `action` at the provider, and in storage once that worked. Storage never gets
     /// ahead, or a change that failed would show until the next full sync.
     pub fn change(&self, thread: ThreadId, action: ThreadAction) -> CoreTask<()> {
@@ -83,7 +95,7 @@ mod tests {
     use super::*;
     use crate::error::AuthError;
     use crate::events::CoreEvent;
-    use crate::model::{LabelKind, NewLabel};
+    use crate::model::{Attachment, LabelKind, NewLabel};
     use crate::ports::MailRepository;
     use crate::services::fixture::{Fixture, mailbox, signed_in};
     use crate::test_support::MailCall;
@@ -111,6 +123,41 @@ mod tests {
             f.mail_provider.take_calls(),
             [MailCall::Body("m0".to_owned())]
         );
+    }
+
+    #[test]
+    fn a_body_stored_without_its_files_gets_them_when_asked() {
+        let f = Fixture::new();
+        let account = signed_in(&f);
+        f.store(account, mailbox(1));
+        f.mail.set_body(account, "m0", &body("Hello")).unwrap();
+        let read = || block_on(f.core.mail().body(account, "m0".to_owned()));
+        let files = || block_on(f.core.mail().attachments(account, "m0".to_owned()));
+
+        assert_eq!(read(), Ok(body("Hello")));
+        assert_eq!(f.mail_provider.take_calls(), [], "the text does not wait");
+
+        // Nothing serves the message yet, and the text is still there after that.
+        assert_eq!(files(), Err(CoreError::NotFound("message")));
+        assert_eq!(read(), Ok(body("Hello")));
+
+        let file = MessageAttachment {
+            position: 0,
+            file: Attachment::received(Some("a.pdf"), "application/pdf", 3),
+            inline: false,
+        };
+        let whole = MessageBody {
+            attachments: Some(vec![file.clone()]),
+            ..body("Hello")
+        };
+        f.mail_provider.set_body("m0", whole.clone());
+        f.mail_provider.take_calls();
+        for _ in 0..2 {
+            assert_eq!(files().as_deref(), Ok([file.clone()].as_slice()));
+        }
+        let calls = f.mail_provider.take_calls();
+        assert_eq!(calls, [MailCall::Body("m0".to_owned())], "downloaded once");
+        assert_eq!(read(), Ok(whole));
     }
 
     #[test]

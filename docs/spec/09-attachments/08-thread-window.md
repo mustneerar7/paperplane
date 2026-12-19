@@ -14,9 +14,10 @@
 
 ### 1. Row of files
 - Under each message's body, show one chip per file from `MessageBody::attachments`.
-- Show nothing for an empty list, and nothing while the list is `None`.
+- Show nothing for an empty list.
+- Ask `MailService::attachments` when the list is `None`, and show nothing until it answers.
 - Reuse the chip from step 05 without its ×, and the same `format_size`.
-- Put inline parts after the others, as step 06 sorts them.
+- Put inline parts after the others, and keep the message's order within each group.
 - Let the chips wrap, since a message can carry many files.
 
 ### 2. Open
@@ -44,7 +45,6 @@
 - A file that is gone at the provider says so, and has no Retry.
 
 ### 6. Reloading
-- The window already reloads on `MailChanged`, which brings in a list stored by step 06.
 - Keep a download running when the thread reloads, and drop it when the window closes.
 
 ### 7. Look
