@@ -134,6 +134,14 @@ pub(super) struct SendAsList {
     pub(super) send_as: Vec<SendAs>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Outgoing<'a> {
+    pub(super) raw: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) thread_id: Option<&'a str>,
+}
+
 #[derive(Deserialize)]
 pub(super) struct LabelList {
     // No default: every mailbox has system labels, and reading a reply without any as "no

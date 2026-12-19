@@ -16,7 +16,8 @@ mod views;
 mod window;
 
 use gpui::{
-    App, AppContext, Bounds, Menu, MenuItem, TaskExt as _, WindowBounds, WindowOptions, px, size,
+    App, AppContext, Application, Bounds, Menu, MenuItem, TaskExt as _, WindowBounds,
+    WindowOptions, px, size,
 };
 use paperplane_core::{Appearance, Core};
 
@@ -48,7 +49,9 @@ fn saved_appearance(core: &Core) -> Option<Appearance> {
 
 /// Starts GPUI, opens the main window and blocks until the user quits.
 pub fn run(core: Core) {
-    gpui_platform::application()
+    // With accessibility on, GPUI 0.3 crashes the app in AppKit when a window closes itself, as
+    // the compose window does after sending. See docs/spec/decisions.md.
+    Application::new_inaccessible(gpui_platform::current_platform(false))
         .with_assets(Assets)
         .run(move |cx: &mut App| {
             init(cx, core);

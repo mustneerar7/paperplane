@@ -1,31 +1,38 @@
 //! The window for writing a message: who it is from and to, its subject and its body.
+//!
+//! Sending saves the draft, sends it and closes the window. Until that is done the window is
+//! locked, and it cannot be closed either: if the message does not go out, what the user wrote
+//! is still here, under a bar with the error and a Retry button.
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnimationExt, AnyElement, App, AppContext, Bounds, Context, Entity, Focusable,
-    InteractiveElement, IntoElement, KeyBinding, ParentElement, Render, SharedString,
-    SpringAnimation, StatefulInteractiveElement, Styled, Subscription, TaskExt as _, WeakEntity,
-    Window, WindowBounds, WindowOptions, actions, div, px, size,
+    AnimationExt, AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, KeyBinding, ParentElement, PromptLevel, Render, SharedString,
+    SpringAnimation, StatefulInteractiveElement, Styled, Subscription, Task, TaskExt as _,
+    WeakEntity, Window, WindowBounds, WindowOptions, actions, div, px, size,
 };
-use paperplane_core::{AccountId, Address, Block, MessageKind, Signature, SignatureId};
+use paperplane_core::{
+    AccountId, Address, Block, CoreError, CoreResult, Draft, DraftId, MessageKind, SendCheck,
+    Signature, SignatureId,
+};
 
 use crate::actions::OpenSettings;
 use crate::store::AppStore;
 use crate::theme::{BODY_FONT, Theme};
 use crate::views::components::{
-    Button, ButtonSize, ButtonVariant, Dropdown, RecipientInput, RecipientInputEvent, RichEditor,
-    TextInput, TextInputEvent, choice, menu_entry,
+    Button, ButtonSize, ButtonVariant, Dropdown, IconName, RecipientInput, RecipientInputEvent,
+    RichEditor, TextInput, TextInputEvent, choice, icon, menu_entry,
 };
 use crate::views::layout::{SLIDE, h_flex, v_flex};
 use crate::views::settings::shown_name;
-use crate::window::{TITLE_BAR_HEIGHT, report_focus, titlebar};
+use crate::window::{TITLE_BAR_HEIGHT, moves_window, report_focus, titlebar};
 
 const UNTITLED: &str = "New Message";
 const NO_SIGNATURE: &str = "No signature";
 const CONTEXT: &str = "Compose";
 const ROW_HEIGHT: f32 = 32.;
 
-actions!(compose, [ShowCc, ShowBcc]);
+actions!(compose, [ShowCc, ShowBcc, SendMessage]);
 
 pub(crate) struct ComposeView {
     /// The sender. None only while no account is signed in.
@@ -44,7 +51,24 @@ pub(crate) struct ComposeView {
     placed: Vec<Placed>,
     /// The sender changed, and their default signature is not in the body yet.
     awaits_default: bool,
+    /// Where the draft is stored, once it has been.
+    draft: Option<DraftId>,
+    sending: Sending,
+    /// Asks whether to send without a subject.
+    _question: Option<Task<()>>,
+    /// Has the focus while a message is being sent, so that no key changes it.
+    locked: FocusHandle,
     _subscriptions: Vec<Subscription>,
+}
+
+enum Sending {
+    Idle,
+    Running {
+        _task: Task<()>,
+        /// What had the focus before, and gets it back if sending fails.
+        focus: Option<FocusHandle>,
+    },
+    Failed(&'static str),
 }
 
 struct Placed {
@@ -60,6 +84,7 @@ impl ComposeView {
         cx.bind_keys([
             KeyBinding::new("cmd-shift-c", ShowCc, context),
             KeyBinding::new("cmd-shift-b", ShowBcc, context),
+            KeyBinding::new("cmd-enter", SendMessage, context),
         ]);
     }
 
@@ -72,6 +97,7 @@ impl ComposeView {
             ))),
             window_min_size: Some(size(px(480.), px(360.))),
             titlebar: Some(titlebar(UNTITLED)),
+            app_owns_titlebar_drag: true,
             ..Default::default()
         };
         cx.open_window(options, |window, cx| {
@@ -131,6 +157,11 @@ impl ComposeView {
                 RecipientInputEvent::Changed => this.recipients_changed(cx),
             }));
         }
+        let this = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            this.read_with(cx, |this, _| !this.is_sending())
+                .unwrap_or(true)
+        });
         window.focus(&to.read(cx).focus_handle(cx), cx);
         let mut view = Self {
             account: None,
@@ -145,6 +176,10 @@ impl ComposeView {
             signature,
             placed: Vec::new(),
             awaits_default: false,
+            draft: None,
+            sending: Sending::Idle,
+            _question: None,
+            locked: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
         view.check_account(window, cx);
@@ -260,6 +295,165 @@ impl ComposeView {
             });
         }
         cx.notify();
+    }
+
+    fn is_sending(&self) -> bool {
+        matches!(self.sending, Sending::Running { .. })
+    }
+
+    /// The message without its body, with addresses still being typed. `None` while no account
+    /// is signed in.
+    fn headers(&self, cx: &App) -> Option<Draft> {
+        let [to, cc, bcc] = self
+            .recipient_fields()
+            .map(|field| field.read(cx).addresses(cx));
+        Some(Draft {
+            to,
+            cc,
+            bcc,
+            subject: self.subject.read(cx).text().to_owned(),
+            ..Draft::new(self.account?)
+        })
+    }
+
+    fn can_send(&self, cx: &App) -> bool {
+        let check = self.headers(cx).map(|draft| draft.send_check());
+        !self.is_sending() && matches!(check, Some(SendCheck::Ready | SendCheck::NoSubject))
+    }
+
+    fn send(&mut self, _: &SendMessage, window: &mut Window, cx: &mut Context<Self>) {
+        for field in self.recipient_fields() {
+            field.update(cx, |field, cx| field.commit(window, cx));
+        }
+        self.recipients_changed(cx);
+        let Some(headers) = self.headers(cx) else {
+            return;
+        };
+        let draft = Draft {
+            body: self.body.read(cx).doc().clone(),
+            signature: self.shown_signature(cx).and_then(|placed| placed.id),
+            ..headers
+        };
+        match draft.send_check() {
+            SendCheck::Ready => self.deliver(draft, window, cx),
+            SendCheck::NoSubject => self.ask_about_subject(draft, window, cx),
+            SendCheck::NoRecipients => window.focus(&self.to.focus_handle(cx), cx),
+            // Its chip is red.
+            SendCheck::InvalidAddress => {}
+        }
+    }
+
+    fn ask_about_subject(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "Send this message without a subject?",
+            None,
+            &["Send", "Cancel"],
+            cx,
+        );
+        self._question = Some(cx.spawn_in(window, async move |this, cx| {
+            let send = answer.await == Ok(0);
+            let _ = this.update_in(cx, |this, window, cx| {
+                if send {
+                    this.deliver(draft, window, cx);
+                } else {
+                    window.focus(&this.subject.focus_handle(cx), cx);
+                }
+            });
+        }));
+    }
+
+    fn deliver(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = AppStore::global(cx).read(cx).save_draft(self.draft, draft);
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let sent = async {
+                let id = saved.await?;
+                this.update(cx, |this, cx| {
+                    this.draft = Some(id);
+                    AppStore::global(cx).read(cx).send_draft(id)
+                })
+                .map_err(|_| CoreError::Cancelled)?
+                .await
+            };
+            let sent = sent.await;
+            let _ = this.update_in(cx, |this, window, cx| this.delivered(sent, window, cx));
+        });
+        self.lock(task, window, cx);
+    }
+
+    fn lock(&mut self, task: Task<()>, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = window.focused(cx);
+        self.sending = Sending::Running { _task: task, focus };
+        window.focus(&self.locked, cx);
+        cx.notify();
+    }
+
+    fn delivered(&mut self, sent: CoreResult<()>, window: &mut Window, cx: &mut Context<Self>) {
+        let Err(error) = sent else {
+            self.sending = Sending::Idle;
+            window.remove_window();
+            return;
+        };
+        let before = std::mem::replace(&mut self.sending, Sending::Failed(error.user_message()));
+        if let Sending::Running {
+            focus: Some(focus), ..
+        } = before
+        {
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let label = if self.is_sending() {
+            "Sending…"
+        } else {
+            "Send"
+        };
+        let send = Button::new("send")
+            .label(label)
+            .variant(ButtonVariant::Primary)
+            .disabled(!self.can_send(cx))
+            .on_click(cx.listener(|this, _, window, cx| this.send(&SendMessage, window, cx)));
+        moves_window(h_flex())
+            .flex_none()
+            .h(TITLE_BAR_HEIGHT)
+            .px_4()
+            .justify_end()
+            // Keeps a click on the button from moving the window.
+            .child(div().occlude().child(send))
+    }
+
+    fn error_bar(
+        &self,
+        message: &'static str,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        h_flex()
+            .debug_selector(|| "send-error".to_owned())
+            .flex_none()
+            .mx_4()
+            .mb_2()
+            .pl_3()
+            .pr_1p5()
+            .py_1p5()
+            .gap_2()
+            .rounded(px(8.))
+            .bg(theme.danger.opacity(0.1))
+            .text_color(theme.danger)
+            .child(icon(IconName::Warning, px(16.), theme.danger))
+            .child(div().flex_1().min_w_0().child(message))
+            .child(
+                Button::new("retry")
+                    .label("Retry")
+                    .variant(ButtonVariant::Destructive)
+                    .size(ButtonSize::Small)
+                    .disabled(!self.can_send(cx))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.send(&SendMessage, window, cx)),
+                    ),
+            )
     }
 
     fn show_cc(&mut self, _: &ShowCc, window: &mut Window, cx: &mut Context<Self>) {
@@ -448,16 +642,15 @@ impl Render for ComposeView {
         let theme = *Theme::get(cx);
         let shows_from = AppStore::global(cx).read(cx).accounts().len() > 1;
         let more = self.more_recipients(&theme, cx);
-        v_flex()
-            .key_context(CONTEXT)
-            .on_action(cx.listener(Self::show_cc))
-            .on_action(cx.listener(Self::show_bcc))
-            .size_full()
-            .pt(TITLE_BAR_HEIGHT)
-            .bg(theme.background)
-            .font_family(BODY_FONT)
-            .text_sm()
-            .text_color(theme.text)
+        let error = match self.sending {
+            Sending::Failed(message) => Some(self.error_bar(message, &theme, cx)),
+            _ => None,
+        };
+        let sending = self.is_sending();
+        let content = v_flex()
+            .relative()
+            .flex_1()
+            .min_h_0()
             .when(shows_from, |this| {
                 this.child(row("From", self.from.clone(), &theme))
             })
@@ -478,14 +671,43 @@ impl Render for ComposeView {
                     .px_2()
                     .child(self.signature.clone()),
             )
-            .child(div().flex_1().min_h_0().child(self.body.clone()))
+            .child(
+                div()
+                    .debug_selector(|| "body".to_owned())
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.body.clone()),
+            )
+            .when(sending, |this| {
+                let lock = div().absolute().inset_0().occlude();
+                this.opacity(0.5).child(lock.track_focus(&self.locked))
+            });
+        v_flex()
+            .key_context(CONTEXT)
+            .when(!sending, |this| {
+                this.on_action(cx.listener(Self::show_cc))
+                    .on_action(cx.listener(Self::show_bcc))
+                    .on_action(cx.listener(Self::send))
+            })
+            .size_full()
+            .bg(theme.background)
+            .font_family(BODY_FONT)
+            .text_sm()
+            .text_color(theme.text)
+            .child(self.title_bar(cx))
+            .children(error)
+            .child(content)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
     use futures::executor::block_on;
-    use gpui::{TestAppContext, VisualTestContext};
+    use gpui::{TestAppContext, VisualContext, VisualTestContext};
+    use paperplane_core::test_support::{FakeMailProvider, MailCall};
     use paperplane_core::{Core, RichDoc};
 
     use super::*;
@@ -705,5 +927,172 @@ mod tests {
         let doc = body.read_with(cx, |body, _| body.doc().clone());
         assert_eq!(doc.plain_text(), "Agenda");
         assert_eq!(doc.blocks[0].kind, paperplane_core::BlockKind::Heading2);
+    }
+
+    fn network_error() -> CoreError {
+        CoreError::Network("offline".to_owned())
+    }
+
+    /// Opens a message from ada@ and fills in `to` and `subject`.
+    async fn open_filled<'a>(
+        cx: &'a mut TestAppContext,
+        to: &str,
+        subject: &str,
+    ) -> (
+        Entity<ComposeView>,
+        Arc<FakeMailProvider>,
+        Core,
+        &'a mut VisualTestContext,
+    ) {
+        let messages = vec![inbox_message("m1", "t1", "Hi")];
+        let (core, provider) = core_with_mail(&["ada@example.com"], messages);
+        let store = start(cx, core.clone());
+        wait_for_threads(cx, &store, 1).await;
+        let (view, cx) = open_window(cx);
+        cx.simulate_input(to);
+        let field = view.read_with(cx, |view, _| view.subject.clone());
+        cx.update(|window, cx| {
+            field.update(cx, |field, cx| {
+                field.set_text(subject.to_owned(), window, cx)
+            });
+        });
+        cx.run_until_parked();
+        (view, provider, core, cx)
+    }
+
+    fn sent(provider: &FakeMailProvider) -> Vec<String> {
+        let calls = provider.take_calls().into_iter();
+        calls
+            .filter_map(|call| match call {
+                MailCall::Send(raw, _) => Some(String::from_utf8(raw).unwrap()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn is_open(cx: &mut VisualTestContext) -> bool {
+        let window = cx.window_handle();
+        let windows = cx.cx.update(|cx| cx.windows());
+        windows.contains(&window)
+    }
+
+    async fn wait_until_closed(cx: &mut VisualTestContext) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while is_open(cx) {
+            assert!(Instant::now() < deadline, "the window never closed");
+            cx.background_executor.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn drafts(core: &Core) -> usize {
+        block_on(core.compose().drafts(AccountId::new(1)))
+            .unwrap()
+            .len()
+    }
+
+    #[gpui::test]
+    async fn cmd_enter_sends_once_and_closes_the_window(cx: &mut TestAppContext) {
+        // The address has no comma after it, so it is not a chip yet.
+        let (view, provider, core, cx) = open_filled(cx, "bo@example.com", "Lunch").await;
+        write(&view, "Noon?", cx);
+        cx.simulate_keystrokes("cmd-enter");
+        wait_until_closed(cx).await;
+        let sent = sent(&provider);
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].contains("To: <bo@example.com>"), "{}", sent[0]);
+        assert!(sent[0].contains("Subject: Lunch"));
+        assert!(sent[0].contains("Noon?"));
+        assert_eq!(drafts(&core), 0);
+    }
+
+    #[gpui::test]
+    async fn a_failed_send_keeps_the_message_and_retry_sends_it(cx: &mut TestAppContext) {
+        let (view, provider, core, cx) = open_filled(cx, "bo@example.com,", "Lunch").await;
+        write(&view, "Noon?", cx);
+        provider.expect_send(Err(network_error()));
+        click(cx, "send");
+        cx.condition(&view, |view, _| matches!(view.sending, Sending::Failed(_)))
+            .await;
+        cx.simulate_resize(size(px(480.), px(360.)));
+        cx.run_until_parked();
+        let error = cx.debug_bounds("send-error").unwrap();
+        let retry = cx.debug_bounds("retry").unwrap();
+        assert!(retry.right() <= error.right() && error.right() <= px(480.));
+        assert_eq!(drafts(&core), 1);
+        cx.simulate_input(" Or one.");
+        assert_eq!(body_text(&view, cx), "Noon? Or one.", "the focus is back");
+        assert_eq!(sent(&provider).len(), 1);
+
+        click(cx, "retry");
+        wait_until_closed(cx).await;
+        let sent = sent(&provider);
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].contains("Noon? Or one."));
+        assert_eq!(drafts(&core), 0, "the retry used the same draft");
+    }
+
+    #[gpui::test]
+    async fn the_window_is_locked_while_sending(cx: &mut TestAppContext) {
+        let (view, _provider, _core, cx) = open_filled(cx, "bo@example.com,", "Lunch").await;
+        write(&view, "Noon?", cx);
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.lock(Task::ready(()), window, cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.simulate_input("x");
+        cx.simulate_keystrokes("cmd-shift-c");
+        click(cx, "body");
+        cx.simulate_input("x");
+        assert_eq!(body_text(&view, cx), "Noon?");
+        assert!(!view.read_with(cx, |view, _| view.shows_cc));
+        assert!(!cx.simulate_close());
+
+        cx.update(|window, cx| {
+            view.update(cx, |view, cx| {
+                view.delivered(Err(network_error()), window, cx);
+            });
+        });
+        assert!(cx.simulate_close());
+    }
+
+    #[gpui::test]
+    async fn send_needs_valid_recipients(cx: &mut TestAppContext) {
+        let (view, provider, _core, cx) = open_filled(cx, "", "Lunch").await;
+        let can_send =
+            |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.can_send(cx));
+        assert!(!can_send(cx));
+        cx.simulate_input("bo");
+        assert!(!can_send(cx));
+        click(cx, "send");
+        cx.simulate_keystrokes("cmd-enter");
+        let to = view.read_with(cx, |view, _| view.to.clone());
+        assert_eq!(emails(&to, cx), ["bo"], "what is wrong shows as a chip");
+        assert!(!view.read_with(cx, |view, _| view.is_sending()));
+
+        cx.simulate_keystrokes("backspace backspace");
+        cx.simulate_input("bo@example.com");
+        assert!(can_send(cx), "typed addresses count");
+        assert!(sent(&provider).is_empty());
+    }
+
+    #[gpui::test]
+    async fn a_missing_subject_is_asked_about_first(cx: &mut TestAppContext) {
+        let (view, provider, _core, cx) = open_filled(cx, "bo@example.com,", "").await;
+        click(cx, "send");
+        cx.simulate_prompt_answer("Cancel");
+        cx.run_until_parked();
+        assert!(!view.read_with(cx, |view, _| view.is_sending()));
+        cx.simulate_input("Lunch");
+        let subject = view.read_with(cx, |view, cx| view.subject.read(cx).text().to_owned());
+        assert_eq!(subject, "Lunch", "the subject has the focus");
+
+        cx.simulate_keystrokes("cmd-a backspace cmd-enter");
+        assert!(sent(&provider).is_empty());
+        cx.simulate_prompt_answer("Send");
+        wait_until_closed(cx).await;
+        assert_eq!(sent(&provider).len(), 1);
     }
 }

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use futures::future::try_join_all;
 use paperplane_core::{AccessTokens, AccountId, AuthError, CoreError, CoreResult, SystemLabel};
-use reqwest::{RequestBuilder, StatusCode, Url};
+use reqwest::{RequestBuilder, Response, StatusCode, Url};
 use serde::Serialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 use tokio::sync::Semaphore;
@@ -20,7 +20,7 @@ pub use types::{
     GmailLabel, GmailMessage, GmailProfile, History, HistoryRecord, LabelChange, MessageChange,
     MessageRef, RawMessage, SendAs,
 };
-use types::{HistoryPage, LabelEdit, LabelList, MessagePage, SendAsList};
+use types::{HistoryPage, LabelEdit, LabelList, MessagePage, Outgoing, SendAsList};
 
 const MAILBOX_URL: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 
@@ -39,6 +39,15 @@ const FIRST_DELAY: Duration = Duration::from_secs(1);
 
 /// Six doublings from the first delay: 1, 2, 4, 8, 16 and 32 seconds.
 const MAX_RETRIES: u32 = 6;
+
+/// Whether Gmail may get the same request twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Repeat {
+    Safe,
+    /// Only when Gmail surely did not act on it. Where that is unknown, the request fails with
+    /// `CoreError::SendUnconfirmed`.
+    OnlyIfUntouched,
+}
 
 /// The Gmail API for every account. Clones share the per-account request limit.
 #[derive(Clone)]
@@ -202,6 +211,28 @@ impl Mailbox {
         Ok(list.send_as)
     }
 
+    /// Sends a whole message, given in base64url. `None` if the thread no longer exists.
+    pub async fn send_message(&self, raw: &str, thread: Option<&str>) -> CoreResult<Option<()>> {
+        let body = Outgoing {
+            raw,
+            thread_id: thread,
+        };
+        let request = |url| self.api.http.post(url).json(&body);
+        let path = ["messages", "send"];
+        // The reply's content is never read: the message is out, even if that failed.
+        let response = self
+            .request(
+                // Enough without attachments, and the compose window waits for it.
+                TIMEOUT,
+                &path,
+                request,
+                "outgoing message",
+                Repeat::OnlyIfUntouched,
+            )
+            .await?;
+        Ok(response.map(|_| ()))
+    }
+
     pub async fn trash_thread(&self, id: &str) -> CoreResult<()> {
         let body = LabelEdit::default();
         self.post(&["threads", id, "trash"], &body, "thread").await
@@ -279,7 +310,6 @@ impl Mailbox {
         self.send(timeout, path, request, what).await
     }
 
-    // `None` when Gmail answers 404. `what` names the request in logs and errors.
     async fn send<T: DeserializeOwned>(
         &self,
         timeout: Duration,
@@ -287,6 +317,29 @@ impl Mailbox {
         request: impl Fn(Url) -> RequestBuilder + Send + Sync,
         what: &'static str,
     ) -> CoreResult<Option<T>> {
+        let response = self
+            .request(timeout, path, request, what, Repeat::Safe)
+            .await?;
+        let Some(response) = response else {
+            return Ok(None);
+        };
+        response.json().await.map(Some).map_err(|e| {
+            // Not the cause: it can quote the mail that failed to parse.
+            let error = e.without_url();
+            tracing::error!(%error, what, "could not read Gmail's reply");
+            CoreError::Network(format!("Gmail's {what} reply could not be read"))
+        })
+    }
+
+    // `None` when Gmail answers 404. `what` names the request in logs and errors.
+    async fn request(
+        &self,
+        timeout: Duration,
+        path: &[&str],
+        request: impl Fn(Url) -> RequestBuilder + Send + Sync,
+        what: &'static str,
+        repeat: Repeat,
+    ) -> CoreResult<Option<Response>> {
         let mut url = self.api.base.clone();
         url.path_segments_mut()
             .expect("the base URL has a path")
@@ -307,16 +360,21 @@ impl Mailbox {
                 .timeout(timeout)
                 .send()
                 .await
-                .map_err(|e| unreachable_error(e, what))?;
+                .map_err(|e| {
+                    let arrived = !e.is_connect();
+                    match unreachable_error(e, what) {
+                        CoreError::Network(detail)
+                            if arrived && repeat == Repeat::OnlyIfUntouched =>
+                        {
+                            CoreError::SendUnconfirmed(detail)
+                        }
+                        error => error,
+                    }
+                })?;
 
             let status = response.status();
             if status.is_success() {
-                return response.json().await.map(Some).map_err(|e| {
-                    // Not the cause: it can quote the mail that failed to parse.
-                    let error = e.without_url();
-                    tracing::error!(%error, what, "could not read Gmail's reply");
-                    CoreError::Network(format!("Gmail's {what} reply could not be read"))
-                });
+                return Ok(Some(response));
             }
             if status == StatusCode::NOT_FOUND {
                 return Ok(None);
@@ -329,8 +387,9 @@ impl Mailbox {
             }
 
             let body = response.json::<ErrorBody>().await.ok();
+            let unconfirmed = status.is_server_error() && repeat == Repeat::OnlyIfUntouched;
             let temporary = is_temporary(status, body.as_ref());
-            if temporary && retries < MAX_RETRIES {
+            if temporary && !unconfirmed && retries < MAX_RETRIES {
                 let delay = delay(self.api.first_delay, retries, fastrand::f64());
                 tracing::debug!(%status, what, ?delay, "Gmail is busy, so waiting to retry");
                 tokio::time::sleep(delay).await;
@@ -344,12 +403,15 @@ impl Mailbox {
                     .is_some_and(|b| b.has_reason("insufficientPermissions"));
             let message = body.map(ErrorBody::message);
             tracing::warn!(%status, message, what, "Gmail refused the request");
+            let detail = format!("Gmail answered the {what} request with {status}");
             return Err(match status {
                 _ if read_only => AuthError::MissingScope.into(),
+                _ if unconfirmed => CoreError::SendUnconfirmed(detail),
                 StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN if !temporary => {
                     AuthError::Rejected.into()
                 }
-                _ => CoreError::Network(format!("Gmail answered the {what} request with {status}")),
+                _ if status.is_client_error() && !temporary => CoreError::Refused(detail),
+                _ => CoreError::Network(detail),
             });
         }
     }

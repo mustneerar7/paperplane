@@ -13,7 +13,7 @@
 ## Algorithm
 
 ### 1. Layout
-- Put Send at the right end of the title bar, in the accent colour.
+- Keep Send at the right end of the title bar, where step 07 put it.
 - Below the title bar, show the header rows from step 05, each 32px tall, with no visible line between them.
 - Below the headers, show the format bar on the theme's tinted background.
 - Fill the rest with the body editor from step 03, which scrolls on its own.
@@ -24,7 +24,7 @@
 - Move the signature dropdown from step 06 to the right end, from its own row above the body.
 
 ### 3. Shortcuts
-- Cmd-Enter sends, and Tab and Shift-Tab move between fields.
+- Tab and Shift-Tab move between fields, and Cmd-Enter already sends since step 07.
 - Cmd-Z and Cmd-Shift-Z undo and redo in the focused field.
 - Cmd-W closes, asking Save draft, Discard or Cancel if anything was typed.
 - Close silently when nothing was typed, and delete the empty draft.
@@ -37,8 +37,8 @@
 ### 5. Autosave
 - Save the open draft 2 seconds after the last edit, and when the window closes with Save chosen.
 - Save the id of the signature in the body with the draft, so reopening it shows the right name.
-- Delete the draft once the message is sent or discarded.
+- Use the draft id step 07 keeps in the window, and delete the draft once it is discarded.
 
 ### 6. Errors
-- Show send failures in a bar under the title bar, with the error and a Retry button.
+- Keep the bar for send failures under the title bar, from step 07.
 - Use no blur and no bounce in any of the window's motion.

@@ -24,6 +24,14 @@ pub enum CoreError {
     #[error("network error: {0}")]
     Network(String),
 
+    /// The provider got the request and said no, so repeating it as it is cannot help.
+    #[error("refused: {0}")]
+    Refused(String),
+
+    /// The connection broke off after a message went out, so it may or may not be sent.
+    #[error("sending was not confirmed: {0}")]
+    SendUnconfirmed(String),
+
     #[error("not found: {0}")]
     NotFound(&'static str),
 
@@ -68,6 +76,10 @@ impl CoreError {
             Self::Secrets(_) => "Paperplane could not access the Keychain.",
             Self::Auth(e) => e.user_message(),
             Self::Network(_) => "Paperplane could not reach the server.",
+            Self::Refused(_) => "The mail server did not accept this.",
+            Self::SendUnconfirmed(_) => {
+                "The connection was lost, so this may already be sent. Check Sent before you retry."
+            }
             Self::NotFound(_) => "The item you asked for no longer exists.",
             Self::ProviderNotConfigured(_) => "Sign-in for this mail provider is not set up yet.",
             Self::Cancelled => "The operation was cancelled.",

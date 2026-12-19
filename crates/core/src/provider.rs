@@ -174,6 +174,18 @@ pub trait MailProvider: Send + Sync {
         tokens: Arc<dyn AccessTokens>,
     ) -> ProviderFuture<Option<String>>;
 
+    /// Sends `raw`, a whole RFC 5322 message with its Bcc header, into the thread with this
+    /// remote id if there is one. Fails with `CoreError::SendUnconfirmed` when the message may
+    /// have gone out anyway, and with `AuthError::MissingScope` if the user did not allow
+    /// sending.
+    fn send_message(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        raw: Vec<u8>,
+        thread_remote_id: Option<String>,
+    ) -> ProviderFuture<()>;
+
     /// Does `action` to a thread. It and its newest message are named by remote id. Fails
     /// with `AuthError::MissingScope` if the user only allowed reading, and with
     /// `CoreError::NotFound` if the thread no longer exists.

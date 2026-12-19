@@ -730,6 +730,7 @@ struct FakeMailbox {
     bodies: HashMap<String, MessageBody>,
     signature: Option<String>,
     changes_made: VecDeque<CoreResult<()>>,
+    sends: VecDeque<CoreResult<()>>,
     fetches_left: Option<usize>,
     tokens_used: Vec<Secret>,
     calls: Vec<MailCall>,
@@ -745,6 +746,8 @@ pub enum MailCall {
     Fetch(Vec<String>),
     Body(String),
     Signature,
+    /// The whole message, and the thread it goes into.
+    Send(Vec<u8>, Option<String>),
     /// The thread, its newest message, and what to do.
     Change(String, String, ThreadAction),
 }
@@ -786,6 +789,11 @@ impl FakeMailProvider {
     /// Queues the answer to the next action on a thread; with nothing queued, it works.
     pub fn expect_change(&self, result: CoreResult<()>) {
         lock(&self.state).changes_made.push_back(result);
+    }
+
+    /// Queues the answer to the next message sent; with nothing queued, it goes out.
+    pub fn expect_send(&self, result: CoreResult<()>) {
+        lock(&self.state).sends.push_back(result);
     }
 
     /// Makes fetches fail as offline after the next `count`, or never for `None`.
@@ -915,6 +923,20 @@ impl MailProvider for FakeMailProvider {
     ) -> ProviderFuture<Option<String>> {
         self.answer(account, tokens, MailCall::Signature, |mailbox| {
             Ok(mailbox.signature.clone())
+        })
+    }
+
+    /// Records the message, but puts nothing in the mailbox.
+    fn send_message(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        raw: Vec<u8>,
+        thread_remote_id: Option<String>,
+    ) -> ProviderFuture<()> {
+        let call = MailCall::Send(raw, thread_remote_id);
+        self.answer(account, tokens, call, |mailbox| {
+            mailbox.sends.pop_front().unwrap_or(Ok(()))
         })
     }
 

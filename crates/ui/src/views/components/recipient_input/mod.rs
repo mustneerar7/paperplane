@@ -99,6 +99,12 @@ impl RecipientInput {
         &self.chips
     }
 
+    /// The chips, and then what is still being typed.
+    pub(crate) fn addresses(&self, cx: &App) -> Vec<Address> {
+        let typed = Address::parse_list(&self.text(cx));
+        self.chips.iter().cloned().chain(typed).collect()
+    }
+
     /// Replaces the chips, without a `Changed` event.
     pub(crate) fn set_chips(&mut self, chips: Vec<Address>, cx: &mut Context<Self>) {
         if chips != self.chips {
@@ -191,7 +197,7 @@ impl RecipientInput {
     }
 
     /// Turns all typed text into chips.
-    fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let typed = Address::parse_list(&self.text(cx));
         self.close_suggestions(cx);
         if !typed.is_empty() {

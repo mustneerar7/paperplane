@@ -11,6 +11,9 @@
 - The macOS backend compiles Metal shaders with `xcrun metal` at build time.
 - We enable `gpui_platform`'s `runtime_shaders` feature so the build works without full Xcode.
 - Dropping `runtime_shaders` once full Xcode is installed gives faster startup for release builds.
+- Start the app with `Application::new_inaccessible`, since GPUI 0.3's accessibility adapter crashes when a window closes itself.
+- The crash is an AppKit `NSRangeException` in `_NSTouchBarFinderObservation`: dropping the adapter resets the view's class while AppKit still observes it.
+- Nothing is lost yet, as no element declares a role, but VoiceOver support needs a GPUI where this is fixed.
 - GPUI's own `examples/testing.rs` is a counter with actions, focus and tests, and it is our reference.
 
 ## UI add-ons: deferred
@@ -52,6 +55,7 @@
 - tokio 1.54, futures 0.3, thiserror 2, anyhow 1, tracing 0.1 and tracing-subscriber.
 - directories 6 resolves the data and config folders.
 - serde and serde_json handle Gmail API payloads, and mail-parser 1.0 handles raw messages.
+- mail-builder 2.0, from the authors of mail-parser, builds the messages core sends.
 - The db crate uses serde_json to store a draft's formatted body, so core keeps no serde derives.
 - unicode-segmentation 1.14 finds grapheme boundaries for text input, and GPUI already depends on it.
 

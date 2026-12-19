@@ -1,11 +1,13 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE;
 use futures::future::try_join_all;
 use paperplane_core::{
-    AccessTokens, AccountId, CoreResult, LabelKind, MailChanges, MailProvider, MessageBody,
-    MessageFilter, NewLabel, NewMessage, ProviderFuture, ProviderKind, ReplyHeaders, SystemLabel,
-    ThreadAction, Timestamp,
+    AccessTokens, AccountId, CoreError, CoreResult, LabelKind, MailChanges, MailProvider,
+    MessageBody, MessageFilter, NewLabel, NewMessage, ProviderFuture, ProviderKind, ReplyHeaders,
+    SystemLabel, ThreadAction, Timestamp,
 };
 
 use crate::api::{GmailApi, GmailLabel, GmailMessage, History, Mailbox, SendAs};
@@ -96,6 +98,27 @@ impl MailProvider for GmailApi {
     ) -> ProviderFuture<Option<String>> {
         let mailbox = self.mailbox(account, tokens);
         Box::pin(async move { Ok(signature(mailbox.send_as().await?)) })
+    }
+
+    fn send_message(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        raw: Vec<u8>,
+        thread_remote_id: Option<String>,
+    ) -> ProviderFuture<()> {
+        let mailbox = self.mailbox(account, tokens);
+        Box::pin(async move {
+            let raw = URL_SAFE.encode(raw);
+            let mut sent = mailbox
+                .send_message(&raw, thread_remote_id.as_deref())
+                .await?;
+            if sent.is_none() && thread_remote_id.is_some() {
+                // Its thread was deleted, and the reply can still go out without it.
+                sent = mailbox.send_message(&raw, None).await?;
+            }
+            sent.ok_or(CoreError::NotFound("mailbox"))
+        })
     }
 
     fn change_thread(
@@ -249,7 +272,6 @@ fn unescape(snippet: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use paperplane_core::CoreError;
     use wiremock::matchers::{path, query_param};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -493,6 +515,47 @@ mod tests {
         .await;
         let cursor = api_for(&server).current_history_id(AccountId::new(1), tokens());
         assert_eq!(cursor.await, Ok("123456".to_owned()));
+    }
+
+    async fn send(server: &MockServer, thread: Option<&str>) -> Vec<serde_json::Value> {
+        let sent = api_for(server).send_message(
+            AccountId::new(1),
+            tokens(),
+            // Encodes to text that differs between base64 and base64url.
+            b"\xfb\xff".to_vec(),
+            thread.map(str::to_owned),
+        );
+        assert_eq!(sent.await, Ok(()));
+        let requests = server.received_requests().await.unwrap();
+        requests.iter().map(|r| r.body_json().unwrap()).collect()
+    }
+
+    #[tokio::test]
+    async fn a_message_goes_out_in_base64url_with_its_thread() {
+        let server = MockServer::start().await;
+        let reply = r#"{"id":"m1","threadId":"t1"}"#;
+        mount(&server, "POST", "/me/messages/send", 200, reply).await;
+        assert_eq!(
+            send(&server, Some("t1")).await,
+            [serde_json::json!({"raw": "-_8=", "threadId": "t1"})]
+        );
+        let sent = send(&server, None).await;
+        assert_eq!(sent[1], serde_json::json!({"raw": "-_8="}));
+    }
+
+    #[tokio::test]
+    async fn a_reply_to_a_deleted_thread_goes_out_without_it() {
+        let server = MockServer::start().await;
+        Mock::given(path("/me/messages/send"))
+            .respond_with(ResponseTemplate::new(404))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        let reply = r#"{"id":"m1","threadId":"t2"}"#;
+        mount(&server, "POST", "/me/messages/send", 200, reply).await;
+        let sent = send(&server, Some("t1")).await;
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1], serde_json::json!({"raw": "-_8="}));
     }
 
     #[tokio::test]

@@ -9,8 +9,8 @@ use std::collections::{HashMap, HashSet};
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task, WindowId};
 use paperplane_core::{
     Account, AccountId, AccountStatus, Appearance, Contact, Core, CoreError, CoreEvent, CoreResult,
-    CoreTask, MessageBody, MessageKind, ProviderKind, RichDoc, SignOutOutcome, Signature,
-    SignatureId, Thread, ThreadId,
+    CoreTask, Draft, DraftId, MessageBody, MessageKind, ProviderKind, RichDoc, SignOutOutcome,
+    Signature, SignatureId, Thread, ThreadId,
 };
 
 use self::mail::MailState;
@@ -197,6 +197,15 @@ impl AppStore {
         limit: u32,
     ) -> CoreTask<Vec<Contact>> {
         self.core.compose().contacts(account, query, limit)
+    }
+
+    /// Stores a draft under `id`, or as a new one for `None`, and answers with its id.
+    pub(crate) fn save_draft(&self, id: Option<DraftId>, draft: Draft) -> CoreTask<DraftId> {
+        self.core.compose().save_draft(id, draft)
+    }
+
+    pub(crate) fn send_draft(&self, id: DraftId) -> CoreTask<()> {
+        self.core.compose().send(id)
     }
 
     /// Every account's signatures, or `None` until they are loaded.

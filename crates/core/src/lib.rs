@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 
 mod error;
 mod events;
+mod mime;
 mod model;
 mod ports;
 mod provider;

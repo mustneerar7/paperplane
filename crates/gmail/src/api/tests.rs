@@ -371,6 +371,83 @@ async fn changing_mail_without_permission_says_so() {
     assert_eq!(gone, Err(CoreError::NotFound("thread")));
 }
 
+async fn send_route(server: &MockServer, reply: ResponseTemplate, times: u64) {
+    Mock::given(method("POST"))
+        .and(path("/me/messages/send"))
+        .respond_with(reply)
+        .up_to_n_times(times)
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn sending_waits_for_a_busy_gmail() {
+    for (status, body) in [(429, "{}"), (403, RATE_LIMITED)] {
+        let server = MockServer::start().await;
+        send_route(&server, json(status, body), 1).await;
+        send_route(&server, json(200, r#"{"id":"m1","threadId":"t1"}"#), 1).await;
+        let sent = mailbox(&server).send_message("cmF3", None).await;
+        assert_eq!(sent, Ok(Some(())), "{status}");
+        assert_eq!(requests(&server).await, 2, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn a_message_that_may_be_out_is_not_sent_again() {
+    let server = MockServer::start().await;
+    send_route(&server, json(503, "oops"), 9).await;
+    let sent = mailbox(&server).send_message("cmF3", None).await;
+    assert!(
+        matches!(sent, Err(CoreError::SendUnconfirmed(_))),
+        "{sent:?}"
+    );
+    assert_eq!(requests(&server).await, 1);
+}
+
+#[tokio::test]
+async fn an_accepted_message_is_sent_even_if_the_reply_is_unreadable() {
+    let server = MockServer::start().await;
+    send_route(&server, json(200, "oops"), 1).await;
+    let sent = mailbox(&server).send_message("cmF3", None).await;
+    assert_eq!(sent, Ok(Some(())));
+}
+
+#[tokio::test]
+async fn a_failed_send_says_whether_gmail_got_the_message() {
+    let send = |address| async move {
+        let base = Url::parse(&format!("http://{address}/me")).unwrap();
+        let api = GmailApi::with_base(reqwest::Client::new(), base, FIRST_DELAY);
+        let mailbox = api.mailbox(account(), Arc::new(FakeTokens::default()));
+        mailbox.send_message("cmF3", None).await
+    };
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let hang_up = async {
+        use tokio::io::AsyncReadExt;
+        let (mut stream, _) = listener.accept().await.unwrap();
+        stream.read_exact(&mut [0; 16]).await.unwrap();
+    };
+    let (cut_off, ()) = tokio::join!(send(address), hang_up);
+    assert!(
+        matches!(cut_off, Err(CoreError::SendUnconfirmed(_))),
+        "{cut_off:?}"
+    );
+
+    drop(listener);
+    let offline = send(address).await;
+    assert!(matches!(offline, Err(CoreError::Network(_))), "{offline:?}");
+}
+
+#[tokio::test]
+async fn a_message_gmail_does_not_accept_is_refused() {
+    let server = MockServer::start().await;
+    let body = r#"{"error":{"code":400,"message":"Invalid To header"}}"#;
+    send_route(&server, json(400, body), 1).await;
+    let sent = mailbox(&server).send_message("cmF3", None).await;
+    assert!(matches!(sent, Err(CoreError::Refused(_))), "{sent:?}");
+}
+
 #[tokio::test]
 async fn an_unreadable_reply_is_a_network_error_without_its_content() {
     let server = MockServer::start().await;

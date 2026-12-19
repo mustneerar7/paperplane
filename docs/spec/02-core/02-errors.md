@@ -17,6 +17,8 @@
 - `Secrets(String)` covers Keychain failures.
 - `Auth(AuthError)` covers sign-in failures.
 - `Network(String)` covers connection or HTTP failures.
+- `Refused(String)` covers requests the provider got and did not accept.
+- `SendUnconfirmed(String)` covers a message that may or may not have gone out.
 - `NotFound(&'static str)` covers missing records.
 - `Cancelled` covers work stopped because the app is shutting down.
 

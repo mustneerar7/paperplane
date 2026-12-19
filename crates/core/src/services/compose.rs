@@ -1,16 +1,17 @@
-//! Saves and loads drafts and signatures, and finds contacts for autocomplete. Sending comes
-//! in a later step.
+//! Saves, loads and sends drafts, keeps signatures, and finds contacts for autocomplete.
 
 use crate::Inner;
-use crate::error::CoreResult;
+use crate::error::{CoreError, CoreResult};
 use crate::events::CoreEvent;
+use crate::mime;
 use crate::model::{
     AccountId, Contact, ContactUse, Draft, DraftId, MessageKind, NewMessage, RichDoc, SavedDraft,
-    Signature, SignatureId,
+    Signature, SignatureId, Timestamp,
 };
 use crate::ports::ComposeRepository;
-use crate::runtime::CoreTask;
+use crate::runtime::{CoreTask, blocking};
 use crate::services::SyncService;
+use crate::services::sync::SyncPorts;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ComposeService<'a> {
@@ -50,6 +51,44 @@ impl<'a> ComposeService<'a> {
         self.inner
             .runtime
             .spawn_blocking(move || compose.delete_draft(id))
+    }
+
+    /// Sends the stored draft and then deletes it. When it fails, the draft is still there to
+    /// send again.
+    pub fn send(&self, id: DraftId) -> CoreTask<()> {
+        let compose = self.inner.compose.clone();
+        let sync = SyncPorts::new(self.inner);
+        let scheduler = self.inner.scheduler.clone();
+        self.inner.runtime.spawn(async move {
+            let (drafts, accounts) = (compose.clone(), sync.accounts.clone());
+            let (draft, sender) = blocking(move || {
+                let draft = drafts.get_draft(id)?.ok_or(CoreError::NotFound("draft"))?;
+                let sender = accounts
+                    .get(draft.draft.account)?
+                    .ok_or(CoreError::NotFound("account"))?;
+                Ok((draft.draft, sender))
+            })
+            .await?;
+
+            let now = Timestamp::now();
+            let raw = mime::build(&draft, &sender, now);
+            let size = raw.len();
+            let thread = draft.reply.as_ref().map(|r| r.thread_remote_id.clone());
+            sync.prepare(sender.id).await?.send(raw, thread).await?;
+            tracing::info!(account = sender.id.get(), size, "sent a message");
+
+            // It is out, so from here on nothing may look like a failed send.
+            let stored = blocking(move || {
+                compose.delete_draft(id)?;
+                compose.record_contacts(sender.id, &uses_sync_misses(&draft, now))
+            });
+            if let Err(error) = stored.await {
+                tracing::warn!(%error, "could not tidy up after sending a message");
+            }
+            // Brings in the sent message.
+            scheduler.refresh();
+            Ok(())
+        })
     }
 
     /// Every account's signatures, in the order they were added.
@@ -129,6 +168,17 @@ impl<'a> ComposeService<'a> {
     }
 }
 
+/// Sync counts the people in To and Cc once it finds the sent message. It never sees Bcc, so
+/// those count here.
+fn uses_sync_misses(sent: &Draft, at: Timestamp) -> Vec<ContactUse> {
+    let uses = sent.bcc.iter().map(|address| ContactUse {
+        address: address.clone(),
+        sent: true,
+        at,
+    });
+    uses.collect()
+}
+
 pub(crate) fn contact_uses(message: &NewMessage) -> Vec<ContactUse> {
     ContactUse::of_message(
         &message.from_addr,
@@ -145,8 +195,9 @@ mod tests {
 
     use super::*;
     use crate::error::CoreError;
-    use crate::model::{Address, ReplyHeaders, Timestamp};
+    use crate::model::{Address, ReplyContext, ReplyHeaders};
     use crate::services::fixture::{Fixture, signed_in};
+    use crate::test_support::MailCall;
 
     fn message(labels: &[&str]) -> NewMessage {
         NewMessage {
@@ -216,6 +267,56 @@ mod tests {
 
         block_on(compose.discard_draft(id)).unwrap();
         assert_eq!(block_on(compose.draft(id)), Ok(None));
+    }
+
+    #[test]
+    fn a_failed_send_keeps_the_draft_and_the_next_one_deletes_it() {
+        let f = Fixture::new();
+        let account = signed_in(&f);
+        let compose = f.core.compose();
+        let draft = Draft {
+            to: Address::parse_list("bo@example.com"),
+            bcc: Address::parse_list("dee@example.com"),
+            subject: "Lunch".to_owned(),
+            reply: Some(ReplyContext {
+                thread_remote_id: "t1".to_owned(),
+                in_reply_to: "<one@example.com>".to_owned(),
+                references: vec!["<one@example.com>".to_owned()],
+            }),
+            ..Draft::new(account)
+        };
+        let id = block_on(compose.save_draft(None, draft.clone())).unwrap();
+
+        let offline = CoreError::Network("offline".to_owned());
+        f.mail_provider.expect_send(Err(offline.clone()));
+        assert_eq!(block_on(compose.send(id)), Err(offline));
+        assert_eq!(
+            block_on(compose.draft(id)).unwrap().unwrap().draft,
+            draft,
+            "nothing is lost"
+        );
+        assert_eq!(f.compose.contacts(account), []);
+
+        f.mail_provider.take_calls();
+        block_on(compose.send(id)).unwrap();
+        let calls = f.mail_provider.take_calls();
+        let [MailCall::Send(raw, thread)] = calls.as_slice() else {
+            panic!("not one send: {calls:?}");
+        };
+        let raw = String::from_utf8_lossy(raw);
+        assert!(raw.contains("From: \"Ada\" <ada@example.com>"), "{raw}");
+        assert!(raw.contains("Bcc: <dee@example.com>"), "{raw}");
+        assert_eq!(thread.as_deref(), Some("t1"));
+        assert_eq!(block_on(compose.draft(id)), Ok(None));
+        let contacts = f.compose.contacts(account);
+        assert_eq!(contacts.len(), 1, "sync counts the others");
+        assert_eq!(contacts[0].address.email, "dee@example.com");
+        assert_eq!(contacts[0].sent_count, 1);
+
+        assert_eq!(
+            block_on(compose.send(id)),
+            Err(CoreError::NotFound("draft"))
+        );
     }
 
     #[test]

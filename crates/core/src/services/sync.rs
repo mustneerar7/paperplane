@@ -375,6 +375,12 @@ impl AccountSync {
             .await
     }
 
+    pub(crate) async fn send(&self, raw: Vec<u8>, thread: Option<String>) -> CoreResult<()> {
+        self.provider
+            .send_message(self.account, self.tokens.clone(), raw, thread)
+            .await
+    }
+
     pub(crate) async fn change_thread(
         &self,
         thread: Thread,

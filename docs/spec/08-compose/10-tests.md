@@ -33,11 +33,14 @@
 ### 5. Gmail
 - `send_message` posts base64url `raw` and `threadId` to a `wiremock` server, as the existing API tests do.
 - A 429 followed by a 200 retries and succeeds.
+- A 503 or a lost connection is not repeated, and says the send is not confirmed.
 
 ### 6. Window
 - Using `TestAppContext`, as `compose_opens_a_new_window` does, Cmd-Shift-C shows the Cc row.
 - Typing an address and a comma makes a chip, and an invalid address disables Send.
 - Cmd-Enter with a valid draft calls the fake provider once and closes the window.
+- A failed send keeps the message and its draft, and Retry sends it.
+- While a message is being sent, typing changes nothing and the window does not close.
 
 ### 7. Manual check
 - Send one message with every format to Gmail, Outlook web and Apple Mail, and compare each with the composer.
