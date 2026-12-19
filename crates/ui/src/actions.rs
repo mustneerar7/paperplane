@@ -22,6 +22,7 @@ actions!(
         ShowDrafts,
         ToggleTheme,
         Compose,
+        AttachFiles,
         OpenSettings,
         Refresh,
     ]

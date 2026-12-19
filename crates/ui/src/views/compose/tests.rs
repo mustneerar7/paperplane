@@ -1,12 +1,13 @@
 //! Tests that drive a real compose window, with a fake provider behind it.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::executor::block_on;
-use gpui::{TestAppContext, VisualContext, VisualTestContext};
+use gpui::{ExternalPaths, FileDropEvent, TestAppContext, VisualContext, VisualTestContext};
 use paperplane_core::test_support::{FakeMailProvider, MailCall};
-use paperplane_core::{Core, MessageBody, NewMessage, ReplyHeaders, RichDoc};
+use paperplane_core::{Attachment, Core, MessageBody, NewMessage, ReplyHeaders, RichDoc};
 
 use super::*;
 use crate::store::Loadable;
@@ -790,4 +791,299 @@ async fn the_format_bar_formats_the_body_and_fits_the_smallest_window(cx: &mut T
     );
     assert!(link.right() <= signature.left());
     assert!(signature.right() <= bar.right() && bar.right() <= px(480.));
+}
+
+/// A folder of files to attach, deleted when the test ends.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(test: &str) -> Self {
+        let name = format!("paperplane-compose-{test}-{}", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    fn file(&self, name: &str, content: &str) -> PathBuf {
+        let path = self.0.join(name);
+        std::fs::write(&path, content).unwrap();
+        path
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn drop_files(cx: &mut VisualTestContext, paths: &[PathBuf]) {
+    cx.run_until_parked();
+    let position = cx.debug_bounds("body").unwrap().center();
+    let paths: ExternalPaths = ExternalPaths(paths.iter().cloned().collect());
+    cx.simulate_event(FileDropEvent::Entered { position, paths });
+    cx.simulate_event(FileDropEvent::Submit { position });
+}
+
+/// Waits until no file is being read or removed.
+fn wait_for_files(view: &Entity<ComposeView>, cx: &mut VisualTestContext) {
+    wait_for(cx, |cx| {
+        view.read_with(cx, |view, _| view.files.work.is_none())
+    });
+}
+
+fn names<'a>(files: impl IntoIterator<Item = &'a paperplane_core::DraftAttachment>) -> Vec<String> {
+    files.into_iter().map(|f| f.file.name.clone()).collect()
+}
+
+fn shown_files(view: &Entity<ComposeView>, cx: &mut VisualTestContext) -> Vec<String> {
+    view.read_with(cx, |view, _| names(&view.files.added()))
+}
+
+/// The names of the files on ada@'s drafts.
+fn stored_files(core: &Core) -> Vec<String> {
+    let drafts = block_on(core.compose().drafts(AccountId::new(1))).unwrap();
+    names(drafts.iter().flat_map(|saved| &saved.draft.attachments))
+}
+
+fn notice(view: &Entity<ComposeView>, cx: &mut VisualTestContext) -> Option<String> {
+    view.read_with(cx, |view, _| {
+        view.files.notice.as_ref().map(|n| n.to_string())
+    })
+}
+
+#[gpui::test]
+async fn dropped_files_show_as_chips_and_are_stored_with_the_draft(cx: &mut TestAppContext) {
+    let folder = Folder::new("drop");
+    let (view, _provider, core, cx) = open_filled(cx, "", "").await;
+    assert!(cx.debug_bounds("files").is_none());
+    drop_files(
+        cx,
+        &[folder.file("b.pdf", "two"), folder.file("a.txt", "one")],
+    );
+    wait_for_files(&view, cx);
+    assert_eq!(shown_files(&view, cx), ["b.pdf", "a.txt"]);
+    assert_eq!(stored_files(&core), ["b.pdf", "a.txt"]);
+    assert_eq!(drafts(&core), 1);
+    finish_animations(cx);
+    assert!(cx.debug_bounds("file-1").is_some() && cx.debug_bounds("files-total").is_some());
+
+    // More files go to the same draft, and the row is still there after a save.
+    drop_files(cx, &[folder.file("c.txt", "three")]);
+    wait_for_files(&view, cx);
+    write(&view, "Noon?", cx);
+    pause_writing(&view, cx);
+    assert_eq!(stored_files(&core), ["b.pdf", "a.txt", "c.txt"]);
+    assert_eq!(drafts(&core), 1);
+}
+
+#[gpui::test]
+async fn files_are_picked_with_a_shortcut_and_removed_with_the_mouse_or_keys(
+    cx: &mut TestAppContext,
+) {
+    let folder = Folder::new("pick");
+    let (view, _provider, core, cx) = open_filled(cx, "bo@example.com,", "Lunch").await;
+    let can_send = |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.can_send(cx));
+    cx.simulate_keystrokes("cmd-shift-a");
+    assert!(!can_send(cx), "the message may still get a file");
+    cx.cx.simulate_path_prompt_response(|options| {
+        assert!(options.files && options.multiple && !options.directories);
+        None
+    });
+    cx.run_until_parked();
+    assert!(can_send(cx));
+
+    click(cx, "attach");
+    let picked = ["a.txt", "b.txt", "c.txt", "d.txt"].map(|name| folder.file(name, name));
+    cx.cx
+        .simulate_path_prompt_response(|_| Some(picked.to_vec()));
+    cx.run_until_parked();
+    wait_for_files(&view, cx);
+    finish_animations(cx);
+    click(cx, "remove-file-1");
+    wait_for_files(&view, cx);
+    assert_eq!(stored_files(&core), ["a.txt", "c.txt", "d.txt"]);
+
+    // Tab goes from the body to the files.
+    write(&view, "Noon?", cx);
+    cx.simulate_keystrokes("tab right backspace");
+    wait_for_files(&view, cx);
+    assert_eq!(stored_files(&core), ["a.txt", "d.txt"]);
+    cx.simulate_keystrokes("delete left");
+    wait_for_files(&view, cx);
+    assert_eq!(
+        stored_files(&core),
+        ["a.txt"],
+        "its neighbour had the focus"
+    );
+    cx.simulate_keystrokes("backspace");
+    wait_for_files(&view, cx);
+    assert!(stored_files(&core).is_empty());
+    cx.simulate_input("!");
+    assert_eq!(body_text(&view, cx), "Noon?!", "the body has the focus");
+}
+
+#[gpui::test]
+async fn a_message_with_only_a_file_asks_before_closing(cx: &mut TestAppContext) {
+    let folder = Folder::new("close");
+    let (view, _provider, core, cx) = open_filled(cx, "", "").await;
+    drop_files(cx, &[folder.file("a.txt", "one")]);
+    assert!(!cx.simulate_close());
+    cx.simulate_prompt_answer("Cancel");
+    wait_for_files(&view, cx);
+    assert!(!cx.simulate_close());
+    cx.simulate_prompt_answer("Discard");
+    wait_until_closed(cx).await;
+    assert_eq!(drafts(&core), 0);
+}
+
+#[gpui::test]
+async fn closing_waits_for_files_still_being_read(cx: &mut TestAppContext) {
+    let folder = Folder::new("wait");
+    let (view, _provider, core, cx) = open_filled(cx, "", "").await;
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.add_files(vec![folder.file("a.txt", "one")], cx);
+        });
+    });
+    assert!(view.read_with(cx, |view, _| view.files.is_reading()));
+    assert!(!cx.simulate_close(), "a file being read counts as writing");
+    cx.simulate_prompt_answer("Save Draft");
+    wait_until_closed(cx).await;
+    assert_eq!(stored_files(&core), ["a.txt"]);
+
+    // One that cannot be read keeps the window open, or nobody would notice.
+    let (view, cx) = open_window(&mut cx.cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.add_files(vec![folder.0.join("missing.txt")], cx);
+            view.finish(Finish::Save, window, cx);
+        });
+    });
+    wait_for(cx, |cx| view.read_with(cx, |view, _| !view.is_busy()));
+    assert!(is_open(cx));
+    assert!(notice(&view, cx).unwrap().contains("missing.txt"));
+    let failed = view.read_with(cx, |view, _| matches!(view.activity, Activity::Failed(..)));
+    assert!(!failed, "one bar is enough");
+}
+
+#[gpui::test]
+async fn send_waits_for_the_files_and_takes_them_along(cx: &mut TestAppContext) {
+    let folder = Folder::new("send");
+    let (view, provider, core, cx) = open_filled(cx, "bo@example.com,", "Lunch").await;
+    let path = folder.file("menu.txt", "soup");
+    cx.update(|_, cx| view.update(cx, |view, cx| view.add_files(vec![path], cx)));
+    assert!(!view.read_with(cx, |view, cx| view.can_send(cx)));
+    wait_for_files(&view, cx);
+    click(cx, "send");
+    wait_until_closed(cx).await;
+    let sent = sent(&provider);
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].contains("menu.txt"), "{}", sent[0]);
+    assert!(sent[0].contains("\r\nsoup\r\n"), "{}", sent[0]);
+    assert_eq!(drafts(&core), 0);
+}
+
+#[gpui::test]
+async fn a_file_just_removed_is_not_sent(cx: &mut TestAppContext) {
+    let folder = Folder::new("unsend");
+    let (view, provider, _core, cx) = open_filled(cx, "bo@example.com,", "Lunch").await;
+    drop_files(
+        cx,
+        &[folder.file("a.txt", "one"), folder.file("b.txt", "two")],
+    );
+    wait_for_files(&view, cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.remove_file(0, window, cx);
+            view.send(&SendMessage, window, cx);
+        });
+    });
+    wait_until_closed(cx).await;
+    let sent = sent(&provider);
+    assert!(sent[0].contains("b.txt") && !sent[0].contains("a.txt"));
+}
+
+#[gpui::test]
+async fn folders_are_skipped_and_a_bar_says_so(cx: &mut TestAppContext) {
+    let folder = Folder::new("folders");
+    let (view, _provider, core, cx) = open_filled(cx, "bo@example.com,", "Lunch").await;
+    let photos = folder.0.join("photos");
+    std::fs::create_dir(&photos).unwrap();
+    drop_files(cx, &[photos.clone(), folder.file("a.txt", "one")]);
+    wait_for_files(&view, cx);
+    assert_eq!(stored_files(&core), ["a.txt"]);
+    let one = notice(&view, cx).unwrap();
+    assert!(one.starts_with("“photos” was not attached."), "{one}");
+
+    drop_files(cx, &[photos.clone(), photos]);
+    wait_for_files(&view, cx);
+    let two = notice(&view, cx).unwrap();
+    assert!(two.starts_with("2 files were not attached."), "{two}");
+    click(cx, "dismiss");
+    assert!(cx.debug_bounds("file-notice").is_none());
+}
+
+#[gpui::test]
+async fn a_saved_draft_opens_with_its_files(cx: &mut TestAppContext) {
+    let (core, _provider) = core_with_mail(
+        &["ada@example.com", "work@example.com"],
+        vec![inbox_message("m1", "t1", "Hi")],
+    );
+    let compose = core.compose();
+    let id = block_on(compose.save_draft(None, Draft::new(AccountId::new(1)))).unwrap();
+    let file = Attachment {
+        name: "a.txt".to_owned(),
+        mime_type: "text/plain".to_owned(),
+        size: 0,
+    };
+    block_on(compose.attach_bytes(id, file, b"one".to_vec())).unwrap();
+    let store = start(cx, core.clone());
+    wait_for_threads(cx, &store, 1).await;
+    let opening = cx.update(|cx| ComposeView::open_draft(id, cx));
+    opening.await.unwrap();
+    let (view, cx) = newest_window(cx);
+    assert_eq!(shown_files(&view, cx), ["a.txt"]);
+
+    // The draft is deleted with its account, so the file is gone too.
+    store.update(cx, |store, cx| store.sign_out(AccountId::new(1), cx));
+    cx.condition(&view, |view, _| view.account == Some(AccountId::new(2)))
+        .await;
+    assert!(shown_files(&view, cx).is_empty());
+    assert!(notice(&view, cx).is_some());
+}
+
+#[gpui::test]
+async fn the_file_row_fits_the_smallest_window(cx: &mut TestAppContext) {
+    let folder = Folder::new("fits");
+    let (view, _provider, _core, cx) = open_filled(cx, "", "").await;
+    let long = format!("{}.pdf", "a very long name ".repeat(12));
+    let mut files = vec![folder.file(&long, "x")];
+    files.extend((0..20).map(|n| folder.file(&format!("file-{n}.txt"), "x")));
+    cx.simulate_resize(size(px(480.), px(360.)));
+    drop_files(cx, &files);
+    wait_for_files(&view, cx);
+    finish_animations(cx);
+    let row = cx.debug_bounds("files").unwrap();
+    let total = cx.debug_bounds("files-total").unwrap();
+    let first = cx.debug_bounds("file-0").unwrap();
+    assert!(row.bottom() <= px(360.) && row.size.height <= px(112.));
+    assert!(total.right() <= px(480.) && first.right() <= total.left());
+    assert!(cx.debug_bounds("body").unwrap().size.height > px(40.));
+}
+
+#[gpui::test]
+async fn sending_big_files_names_their_size(cx: &mut TestAppContext) {
+    let folder = Folder::new("big");
+    let (view, _provider, _core, cx) = open_filled(cx, "bo@example.com,", "Lunch").await;
+    drop_files(cx, &[folder.file("big.bin", &"x".repeat(1_200_000))]);
+    wait_for_files(&view, cx);
+    let label = |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.send_label(cx));
+    assert_eq!(label(cx), "Send");
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.lock(Finish::Send, Task::ready(()), window, cx);
+        });
+    });
+    assert_eq!(label(cx), "Sending 1.2 MB…");
 }

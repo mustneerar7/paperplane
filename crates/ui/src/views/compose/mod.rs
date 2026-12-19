@@ -5,10 +5,11 @@
 //! - This file is the window: its fields, the signature, and how it opens.
 //! - `delivery.rs` is how the message leaves it: saved while it is written, then sent, kept as
 //!   a draft or discarded.
+//! - `files.rs` is the files attached to it.
 
 mod delivery;
+mod files;
 
-use futures::future::Shared;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnimationExt, AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable,
@@ -17,12 +18,15 @@ use gpui::{
     WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, actions, div, px, size,
 };
 use paperplane_core::{
-    AccountId, Address, Block, CoreError, CoreResult, Draft, DraftId, MessageId, MessageKind,
-    ReplyContext, ReplyKind, RichDoc, SavedDraft, SendCheck, Signature, SignatureId, ThreadId,
+    AccountId, Address, Block, CoreError, CoreResult, Draft, DraftId, MAX_ATTACHMENTS_SIZE,
+    MessageId, MessageKind, ReplyContext, ReplyKind, RichDoc, SavedDraft, SendCheck, Signature,
+    SignatureId, ThreadId,
 };
 
-use self::delivery::{Activity, Finish};
-use crate::actions::OpenSettings;
+use self::delivery::{Activity, Finish, Saving};
+use self::files::Files;
+use crate::actions::{AttachFiles, OpenSettings};
+use crate::file_size::format_size;
 use crate::store::AppStore;
 use crate::theme::{BODY_FONT, Theme};
 use crate::views::components::{
@@ -76,6 +80,7 @@ pub(crate) struct ComposeView {
     /// Every signature put into the body so far, the latest last. Comparing the body with
     /// them tells which one it has now, also after an undo, and whether the user edited it.
     placed: Vec<Placed>,
+    files: Files,
     /// The sender changed, and their default signature is not in the body yet.
     awaits_default: bool,
     /// Where the draft is stored, once it has been.
@@ -89,7 +94,7 @@ pub(crate) struct ComposeView {
     saved: Option<Draft>,
     /// Waits for a pause in the writing.
     autosave: Task<()>,
-    saving: Option<Shared<Task<()>>>,
+    saving: Option<Saving>,
     activity: Activity,
     /// Asks whether to send without a subject, or what to do with an unsent message.
     _question: Option<Task<()>>,
@@ -131,11 +136,13 @@ impl ComposeView {
         cx.bind_keys([
             KeyBinding::new("cmd-shift-c", ShowCc, context),
             KeyBinding::new("cmd-shift-b", ShowBcc, context),
+            KeyBinding::new("cmd-shift-a", AttachFiles, context),
             KeyBinding::new("cmd-enter", SendMessage, context),
             KeyBinding::new("cmd-w", CloseMessage, context),
             KeyBinding::new("tab", NextField, context),
             KeyBinding::new("shift-tab", PreviousField, context),
         ]);
+        Self::bind_file_keys(cx);
     }
 
     pub(crate) fn open(cx: &mut App) {
@@ -294,6 +301,7 @@ impl ComposeView {
             body,
             signature,
             placed: Vec::new(),
+            files: Files::new(cx),
             awaits_default: false,
             draft: None,
             opened: Draft::new(NO_ACCOUNT),
@@ -350,6 +358,7 @@ impl ComposeView {
 
     fn fill_in(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
         show_title(&draft.subject, window);
+        self.files.set_added(draft.attachments);
         self.original = draft.reply.map(|context| (draft.account, context));
         self.shows_cc = !draft.cc.is_empty();
         self.shows_bcc = !draft.bcc.is_empty();
@@ -377,6 +386,7 @@ impl ComposeView {
             // Signing out deleted the account's drafts.
             self.draft = None;
             self.saved = None;
+            self.files_deleted();
             self.set_account(account, window, cx);
         }
         self.place_default_signature(window, cx);
@@ -514,6 +524,7 @@ impl ComposeView {
             bcc,
             subject: self.subject.read(cx).text().to_owned(),
             reply,
+            attachments: self.files.added(),
             ..Draft::new(account)
         }
     }
@@ -521,7 +532,7 @@ impl ComposeView {
     fn can_send(&self, cx: &App) -> bool {
         let check = self.headers(cx).send_check();
         let is_complete = matches!(check, SendCheck::Ready | SendCheck::NoSubject);
-        self.account.is_some() && !self.is_busy() && is_complete
+        self.account.is_some() && !self.is_busy() && !self.files.is_waiting() && is_complete
     }
 
     /// Makes a change that does not count as the user writing something.
@@ -552,6 +563,7 @@ impl ComposeView {
             self.shows_bcc.then(|| self.bcc.focus_handle(cx)),
             Some(self.subject.focus_handle(cx)),
             Some(self.body.focus_handle(cx)),
+            self.files.tab_stop(),
         ]
         .into_iter()
         .flatten()
@@ -563,14 +575,20 @@ impl ComposeView {
         window.focus(&fields[next], cx);
     }
 
+    fn send_label(&self, cx: &App) -> SharedString {
+        if !self.activity.is_sending() {
+            return "Send".into();
+        }
+        match self.headers(cx).attachments_size() {
+            // Uploading this takes a while.
+            size if size > 1_000_000 => format!("Sending {}…", format_size(size)).into(),
+            _ => "Sending…".into(),
+        }
+    }
+
     fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let label = if self.activity.is_sending() {
-            "Sending…"
-        } else {
-            "Send"
-        };
         let send = Button::new("send")
-            .label(label)
+            .label(self.send_label(cx))
             .variant(ButtonVariant::Primary)
             .disabled(!self.can_send(cx))
             .on_click(cx.listener(|this, _, window, cx| this.send(&SendMessage, window, cx)));
@@ -591,13 +609,14 @@ impl ComposeView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let retry = Button::new("retry")
+            .label("Retry")
             .disabled(failed == Finish::Send && !self.can_send(cx))
             .on_click(cx.listener(move |this, _, window, cx| match failed {
                 // Checks the message again, which may have changed.
                 Finish::Send => this.send(&SendMessage, window, cx),
                 Finish::Save | Finish::Discard => this.finish(failed, window, cx),
             }));
-        error_bar("send-error", message, retry, theme)
+        error_bar("send-error", message, Some(retry), theme)
     }
 
     fn show_cc(&mut self, _: &ShowCc, window: &mut Window, cx: &mut Context<Self>) {
@@ -771,16 +790,14 @@ fn row(label: &'static str, content: impl IntoElement, theme: &Theme) -> gpui::D
 }
 
 /// Opens a row that was just asked for, from no height to its own.
-fn slide_open(id: &'static str, row: gpui::Div) -> impl IntoElement {
+fn slide_open(id: &'static str, height: f32, row: gpui::Div) -> impl IntoElement {
     let slide = SpringAnimation::new(SLIDE)
         .to(1.)
         .from(0.)
         .with_epsilon(0.001);
-    row.with_spring(id, slide, |row, open| {
+    row.with_spring(id, slide, move |row, open| {
         if open < 1. {
-            row.min_h_0()
-                .h(px(ROW_HEIGHT * open.max(0.)))
-                .overflow_hidden()
+            row.min_h_0().h(px(height * open.max(0.))).overflow_hidden()
         } else {
             row
         }
@@ -788,7 +805,7 @@ fn slide_open(id: &'static str, row: gpui::Div) -> impl IntoElement {
 }
 
 impl Render for ComposeView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *Theme::get(cx);
         let shows_from = AppStore::global(cx).read(cx).accounts().len() > 1;
         let more = self.more_recipients(&theme, cx);
@@ -796,6 +813,17 @@ impl Render for ComposeView {
             Activity::Failed(how, message) => Some(self.error_bar(message, how, &theme, cx)),
             _ => None,
         };
+        let too_large = self.headers(cx).attachments_size() > MAX_ATTACHMENTS_SIZE;
+        let too_large = too_large.then(|| {
+            error_bar(
+                "too-large",
+                CoreError::TooLarge.user_message(),
+                None,
+                &theme,
+            )
+        });
+        let notice = self.file_notice(&theme, cx);
+        let files = self.file_row(&theme, window, cx);
         let busy = self.is_busy();
         let content = v_flex()
             .relative()
@@ -806,10 +834,18 @@ impl Render for ComposeView {
             })
             .child(row("To", self.to.clone(), &theme).child(more))
             .when(self.shows_cc, |this| {
-                this.child(slide_open("cc-row", row("Cc", self.cc.clone(), &theme)))
+                this.child(slide_open(
+                    "cc-row",
+                    ROW_HEIGHT,
+                    row("Cc", self.cc.clone(), &theme),
+                ))
             })
             .when(self.shows_bcc, |this| {
-                this.child(slide_open("bcc-row", row("Bcc", self.bcc.clone(), &theme)))
+                this.child(slide_open(
+                    "bcc-row",
+                    ROW_HEIGHT,
+                    row("Bcc", self.bcc.clone(), &theme),
+                ))
             })
             .child(row("Subject", self.subject.clone(), &theme))
             .child(
@@ -823,7 +859,11 @@ impl Render for ComposeView {
                     .rounded(px(8.))
                     .bg(theme.surface)
                     .child(format_bar(&self.body, cx))
-                    .child(self.signature.clone()),
+                    .child(
+                        h_flex()
+                            .child(self.attach_button(cx))
+                            .child(self.signature.clone()),
+                    ),
             )
             .child(
                 div()
@@ -832,6 +872,7 @@ impl Render for ComposeView {
                     .min_h_0()
                     .child(self.body.clone()),
             )
+            .children(files)
             .when(busy, |this| {
                 let lock = div().absolute().inset_0().occlude();
                 this.opacity(0.5).child(lock.track_focus(&self.locked))
@@ -841,11 +882,13 @@ impl Render for ComposeView {
             .when(!busy, |this| {
                 this.on_action(cx.listener(Self::show_cc))
                     .on_action(cx.listener(Self::show_bcc))
+                    .on_action(cx.listener(Self::pick_files))
                     .on_action(cx.listener(Self::send))
                     .on_action(cx.listener(Self::close))
                     .on_action(cx.listener(Self::next_field))
                     .on_action(cx.listener(Self::previous_field))
             })
+            .relative()
             .size_full()
             .bg(theme.background)
             .font_family(BODY_FONT)
@@ -853,7 +896,10 @@ impl Render for ComposeView {
             .text_color(theme.text)
             .child(self.title_bar(cx))
             .children(error)
+            .children(too_large)
+            .children(notice)
             .child(content)
+            .when(!busy, |this| this.child(self.drop_target(cx)))
     }
 }
 

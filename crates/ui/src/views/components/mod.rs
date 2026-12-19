@@ -26,3 +26,4 @@ pub(crate) use recipient_input::{RecipientInput, RecipientInputEvent};
 pub(crate) use rich_editor::Format;
 pub(crate) use rich_editor::{RichEditor, RichEditorEvent, format_bar};
 pub(crate) use text_input::{TextInput, TextInputEvent};
+pub(crate) use tooltip::Tooltip;

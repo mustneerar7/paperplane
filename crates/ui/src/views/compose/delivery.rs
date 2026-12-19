@@ -5,13 +5,14 @@
 //! a second one without it would make another draft.
 //!
 //! In the end it is sent, kept or discarded, which each take the same steps: the window is
-//! locked, a save that is still running ends, the work is done, and the window closes. If it
-//! fails, everything the user wrote is still here, under a bar with the error and a Retry
+//! locked, files and a save that are still under way finish, the work is done, and the window
+//! closes. If it fails, everything the user wrote is still here, under a bar with the error and a Retry
 //! button.
 
 use std::time::Duration;
 
 use futures::FutureExt as _;
+use futures::future::Shared;
 use gpui::{App, Context, FocusHandle, Focusable, PromptLevel, Task, Window};
 use paperplane_core::{CoreError, CoreResult, Draft, DraftId, SendCheck};
 
@@ -19,6 +20,9 @@ use super::{CloseMessage, ComposeView, SendMessage};
 use crate::store::AppStore;
 
 const AUTOSAVE: Duration = Duration::from_secs(2);
+
+/// A running save, which answers with where the draft is stored or with what went wrong.
+pub(super) type Saving = Shared<Task<Result<DraftId, &'static str>>>;
 
 /// How a message is done with, after which its window closes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,13 +86,38 @@ impl ComposeView {
         if is_saved || (self.draft.is_none() && !is_worth_a_draft) {
             return;
         }
+        self.saving = Some(self.store(message, cx));
+    }
+
+    /// Where the draft is stored. One that is not yet, is stored now, even if it is empty.
+    pub(super) fn stored_draft(&mut self, cx: &mut Context<Self>) -> Saving {
+        if let Some(id) = self.draft {
+            return Task::ready(Ok(id)).shared();
+        }
+        if let Some(saving) = &self.saving {
+            return saving.clone();
+        }
+        if self.account.is_none() {
+            return Task::ready(Err(CoreError::NotFound("account").user_message())).shared();
+        }
+        let saving = self.store(self.message(cx), cx);
+        self.saving = Some(saving.clone());
+        saving
+    }
+
+    fn store(&self, message: Draft, cx: &mut Context<Self>) -> Saving {
         let store = AppStore::global(cx);
         let save = store.read(cx).save_draft(self.draft, message.clone());
         let save = cx.spawn(async move |this, cx| {
             let saved = save.await;
+            let answer = match &saved {
+                Ok(id) => Ok(*id),
+                Err(error) => Err(error.user_message()),
+            };
             let _ = this.update(cx, |this, cx| this.apply_saved(message, saved, cx));
+            answer
         });
-        self.saving = Some(save.shared());
+        save.shared()
     }
 
     fn apply_saved(&mut self, message: Draft, saved: CoreResult<DraftId>, cx: &mut Context<Self>) {
@@ -107,7 +136,7 @@ impl ComposeView {
     }
 
     pub(super) fn send(&mut self, _: &SendMessage, window: &mut Window, cx: &mut Context<Self>) {
-        if self.account.is_none() {
+        if self.account.is_none() || self.files.is_waiting() {
             return;
         }
         for field in self.recipient_fields() {
@@ -120,7 +149,7 @@ impl ComposeView {
             SendCheck::NoRecipients => window.focus(&self.to.focus_handle(cx), cx),
             // Its chip is red.
             SendCheck::InvalidAddress => {}
-            // The Send button is disabled.
+            // A bar says so.
             SendCheck::TooLarge => {}
         }
     }
@@ -158,9 +187,11 @@ impl ComposeView {
             return false;
         }
         let message = self.message(cx);
-        let is_untouched = message == self.opened;
+        let is_reading = self.files.is_reading();
+        let is_untouched = message == self.opened && !is_reading;
+        let is_empty = message.is_empty() && !is_reading;
         let is_stored = self.draft.is_some() || self.saving.is_some();
-        if message.is_empty() || (is_untouched && !self.reopened) {
+        if is_empty || (is_untouched && !self.reopened) {
             if is_stored {
                 self.finish(Finish::Discard, window, cx);
             }
@@ -205,12 +236,25 @@ impl ComposeView {
     pub(super) fn finish(&mut self, how: Finish, window: &mut Window, cx: &mut Context<Self>) {
         let message = self.message(cx);
         let saving = self.saving.clone();
+        self.files.clear_notice();
+        if how == Finish::Discard {
+            self.files.stop_reading();
+        }
+        let files = self.files.work.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
             let done = async {
+                if let Some(files) = files {
+                    files.await;
+                }
                 if let Some(saving) = saving {
-                    saving.await;
+                    // If it failed, the save below says so.
+                    let _ = saving.await;
                 }
                 let gone = |_| CoreError::Cancelled;
+                let file_failed = this.read_with(cx, |this, _| this.files.notice.is_some());
+                if how != Finish::Discard && file_failed.map_err(gone)? {
+                    return Err(CoreError::Cancelled);
+                }
                 let store = cx.update(|_, cx| AppStore::global(cx)).map_err(gone)?;
                 let draft = this.read_with(cx, |this, _| this.draft).map_err(gone)?;
                 if how == Finish::Discard {
@@ -264,7 +308,10 @@ impl ComposeView {
             return;
         };
         if let Activity::Finishing { how, focus, .. } = before {
-            self.activity = Activity::Failed(how, error.user_message());
+            // A file that failed has its own bar, and the message can go without it.
+            if how == Finish::Discard || self.files.notice.is_none() {
+                self.activity = Activity::Failed(how, error.user_message());
+            }
             if let Some(focus) = focus {
                 window.focus(&focus, cx);
             }

@@ -5,10 +5,10 @@ use gpui::{
 
 use crate::theme::{BODY_FONT, Theme};
 
-pub(super) struct Tooltip(SharedString);
+pub(crate) struct Tooltip(SharedString);
 
 impl Tooltip {
-    pub(super) fn build(text: SharedString, cx: &mut App) -> AnyView {
+    pub(crate) fn build(text: SharedString, cx: &mut App) -> AnyView {
         cx.new(|_| Self(text)).into()
     }
 }

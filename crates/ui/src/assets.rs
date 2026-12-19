@@ -19,6 +19,7 @@ const FILES: &[(&str, &[u8])] = embed![
     "icons/dots-three.svg",
     "icons/envelope-open.svg",
     "icons/envelope-simple.svg",
+    "icons/file.svg",
     "icons/google.svg",
     "icons/link-simple.svg",
     "icons/list-bullets.svg",
@@ -26,6 +27,7 @@ const FILES: &[(&str, &[u8])] = embed![
     "icons/moon.svg",
     "icons/note-pencil.svg",
     "icons/paper-plane-tilt.svg",
+    "icons/paperclip.svg",
     "icons/plus.svg",
     "icons/quotes.svg",
     "icons/star-fill.svg",
@@ -45,6 +47,7 @@ const FILES: &[(&str, &[u8])] = embed![
     "icons/user-circle.svg",
     "icons/warning-octagon.svg",
     "icons/warning.svg",
+    "icons/x.svg",
 ];
 
 const FONTS: &[&[u8]] = &[

@@ -5,12 +5,14 @@
 mod mail;
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task, WindowId};
 use paperplane_core::{
     Account, AccountId, AccountStatus, Appearance, Contact, Core, CoreError, CoreEvent, CoreResult,
-    CoreTask, Draft, DraftId, MessageBody, MessageId, MessageKind, ProviderKind, ReplyKind,
-    RichDoc, SavedDraft, SignOutOutcome, Signature, SignatureId, Thread, ThreadId,
+    CoreTask, Draft, DraftAttachment, DraftAttachmentId, DraftId, MessageBody, MessageId,
+    MessageKind, ProviderKind, ReplyKind, RichDoc, SavedDraft, SignOutOutcome, Signature,
+    SignatureId, Thread, ThreadId,
 };
 
 use self::mail::MailState;
@@ -211,6 +213,15 @@ impl AppStore {
 
     pub(crate) fn delete_draft(&self, id: DraftId) -> CoreTask<()> {
         self.core.compose().discard_draft(id)
+    }
+
+    /// Puts a copy of the file on a stored draft.
+    pub(crate) fn attach(&self, draft: DraftId, path: PathBuf) -> CoreTask<DraftAttachment> {
+        self.core.compose().attach(draft, path)
+    }
+
+    pub(crate) fn detach(&self, id: DraftAttachmentId) -> CoreTask<()> {
+        self.core.compose().detach(id)
     }
 
     pub(crate) fn send_draft(&self, id: DraftId) -> CoreTask<()> {

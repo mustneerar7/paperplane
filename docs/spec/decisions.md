@@ -71,6 +71,7 @@
 - A draft's files are copies in a folder beside the database, and SQLite holds only their details.
 - BLOBs in SQLite were rejected, since the database file would grow with every big draft and not shrink by itself.
 - mime_guess 2.0 guesses a picked file's type from its extension.
+- GPUI 0.3 ignores a file drop that follows a key press until the mouse moves, so the compose window passes it a move.
 - Not yet checked: that the API takes 25 MB of files for a personal account, and `threadId` in a multipart upload.
 
 ## Crate names

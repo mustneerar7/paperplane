@@ -12,6 +12,7 @@ pub(crate) enum IconName {
     DotsThree,
     EnvelopeOpen,
     EnvelopeSimple,
+    File,
     Google,
     LinkSimple,
     ListBullets,
@@ -19,6 +20,7 @@ pub(crate) enum IconName {
     Moon,
     NotePencil,
     PaperPlaneTilt,
+    Paperclip,
     Plus,
     Quotes,
     Star,
@@ -38,11 +40,12 @@ pub(crate) enum IconName {
     UserCircle,
     Warning,
     WarningOctagon,
+    X,
 }
 
 impl IconName {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 36] = [
+    pub(crate) const ALL: [Self; 39] = [
         Self::Archive,
         Self::ArrowBendDoubleUpLeft,
         Self::ArrowBendUpLeft,
@@ -53,6 +56,7 @@ impl IconName {
         Self::DotsThree,
         Self::EnvelopeOpen,
         Self::EnvelopeSimple,
+        Self::File,
         Self::Google,
         Self::LinkSimple,
         Self::ListBullets,
@@ -60,6 +64,7 @@ impl IconName {
         Self::Moon,
         Self::NotePencil,
         Self::PaperPlaneTilt,
+        Self::Paperclip,
         Self::Plus,
         Self::Quotes,
         Self::Star,
@@ -79,6 +84,7 @@ impl IconName {
         Self::UserCircle,
         Self::Warning,
         Self::WarningOctagon,
+        Self::X,
     ];
 
     pub(crate) fn path(self) -> &'static str {
@@ -93,6 +99,7 @@ impl IconName {
             Self::DotsThree => "icons/dots-three.svg",
             Self::EnvelopeOpen => "icons/envelope-open.svg",
             Self::EnvelopeSimple => "icons/envelope-simple.svg",
+            Self::File => "icons/file.svg",
             Self::Google => "icons/google.svg",
             Self::LinkSimple => "icons/link-simple.svg",
             Self::ListBullets => "icons/list-bullets.svg",
@@ -100,6 +107,7 @@ impl IconName {
             Self::Moon => "icons/moon.svg",
             Self::NotePencil => "icons/note-pencil.svg",
             Self::PaperPlaneTilt => "icons/paper-plane-tilt.svg",
+            Self::Paperclip => "icons/paperclip.svg",
             Self::Plus => "icons/plus.svg",
             Self::Quotes => "icons/quotes.svg",
             Self::Star => "icons/star.svg",
@@ -119,6 +127,7 @@ impl IconName {
             Self::UserCircle => "icons/user-circle.svg",
             Self::Warning => "icons/warning.svg",
             Self::WarningOctagon => "icons/warning-octagon.svg",
+            Self::X => "icons/x.svg",
         }
     }
 }

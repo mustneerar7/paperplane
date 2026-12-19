@@ -7,6 +7,7 @@ mod actions;
 mod assets;
 mod bridge;
 mod dates;
+mod file_size;
 mod html;
 mod store;
 #[cfg(test)]
@@ -21,7 +22,7 @@ use gpui::{
 };
 use paperplane_core::{Appearance, Core};
 
-use crate::actions::{Compose, OpenSettings, Quit, Refresh, SignIn};
+use crate::actions::{AttachFiles, Compose, OpenSettings, Quit, Refresh, SignIn};
 use crate::assets::Assets;
 use crate::store::AppStore;
 use crate::theme::Theme;
@@ -62,6 +63,7 @@ pub fn run(core: Core) {
                     MenuItem::action("Settings…", OpenSettings),
                     MenuItem::separator(),
                     MenuItem::action("New Message", Compose),
+                    MenuItem::action("Attach Files…", AttachFiles),
                     MenuItem::action("Check for New Mail", Refresh),
                     MenuItem::action("Sign In with Google…", SignIn),
                     MenuItem::separator(),

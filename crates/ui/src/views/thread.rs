@@ -373,10 +373,10 @@ impl Render for ThreadView {
         };
         let error = match self.answering {
             Answering::Failed(answer, message) => {
-                let retry = Button::new("retry").on_click(
+                let retry = Button::new("retry").label("Retry").on_click(
                     cx.listener(move |this, _, window, cx| this.answer(answer, window, cx)),
                 );
-                let bar = error_bar("answer-error", message, retry, &theme);
+                let bar = error_bar("answer-error", message, Some(retry), &theme);
                 Some(bar.mt_2().text_sm())
             }
             _ => None,
