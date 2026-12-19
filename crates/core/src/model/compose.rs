@@ -4,7 +4,9 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use super::{AccountId, DraftAttachment, RichDoc, SignatureId, SystemLabel, Timestamp};
+use super::{
+    AccountId, DraftAttachment, MAX_ATTACHMENTS_SIZE, RichDoc, SignatureId, SystemLabel, Timestamp,
+};
 
 /// One mailbox, such as `Ana Ruiz <ana@example.com>`. The address is kept as typed, valid or
 /// not, so a draft can hold a half-typed recipient until the user fixes it.
@@ -193,11 +195,19 @@ impl Draft {
             SendCheck::NoRecipients
         } else if !recipients.all(Address::is_valid) {
             SendCheck::InvalidAddress
+        } else if self.attachments_size() > MAX_ATTACHMENTS_SIZE {
+            SendCheck::TooLarge
         } else if self.subject.trim().is_empty() {
             SendCheck::NoSubject
         } else {
             SendCheck::Ready
         }
+    }
+
+    /// The size of all files together, in bytes before encoding.
+    pub fn attachments_size(&self) -> u64 {
+        let sizes = self.attachments.iter().map(|a| a.file.size);
+        sizes.map(|size| u64::try_from(size).unwrap_or(0)).sum()
     }
 
     /// Nothing typed yet, so closing such a draft keeps nothing. A signature is there without
@@ -217,6 +227,8 @@ pub enum SendCheck {
     Ready,
     NoRecipients,
     InvalidAddress,
+    /// The files are over [`MAX_ATTACHMENTS_SIZE`].
+    TooLarge,
     /// Can be sent once the user confirms that they meant to leave the subject out.
     NoSubject,
 }
@@ -415,17 +427,31 @@ mod tests {
         assert!(!draft.is_empty());
     }
 
-    #[test]
-    fn a_draft_with_only_a_file_is_not_empty() {
-        let mut draft = Draft::new(AccountId::new(1));
-        draft.attachments.push(DraftAttachment {
+    fn file(size: u64) -> DraftAttachment {
+        DraftAttachment {
             id: DraftAttachmentId::new(1),
             file: Attachment {
                 name: "report.pdf".to_owned(),
                 mime_type: "application/pdf".to_owned(),
-                size: 0,
+                size: i64::try_from(size).unwrap(),
             },
-        });
+        }
+    }
+
+    #[test]
+    fn a_draft_with_only_a_file_is_not_empty() {
+        let mut draft = Draft::new(AccountId::new(1));
+        draft.attachments.push(file(0));
         assert!(!draft.is_empty());
+    }
+
+    #[test]
+    fn files_over_the_limit_cannot_be_sent_even_without_a_subject() {
+        let mut draft = Draft::new(AccountId::new(1));
+        draft.to.push(bare("bo@example.com"));
+        draft.attachments = vec![file(MAX_ATTACHMENTS_SIZE - 1), file(1)];
+        assert_eq!(draft.send_check(), SendCheck::NoSubject);
+        draft.attachments.push(file(1));
+        assert_eq!(draft.send_check(), SendCheck::TooLarge);
     }
 }

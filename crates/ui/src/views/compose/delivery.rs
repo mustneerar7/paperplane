@@ -120,6 +120,8 @@ impl ComposeView {
             SendCheck::NoRecipients => window.focus(&self.to.focus_handle(cx), cx),
             // Its chip is red.
             SendCheck::InvalidAddress => {}
+            // The Send button is disabled.
+            SendCheck::TooLarge => {}
         }
     }
 

@@ -32,6 +32,15 @@ pub enum CoreError {
     #[error("sending was not confirmed: {0}")]
     SendUnconfirmed(String),
 
+    /// A file the user picked is missing, not a regular file or not readable. Leaves out its
+    /// path, which is only logged.
+    #[error("could not read a file: {0}")]
+    FileUnreadable(String),
+
+    /// The files on a draft would be over `MAX_ATTACHMENTS_SIZE`.
+    #[error("the attachments are too large")]
+    TooLarge,
+
     /// The stored copy of a file on a draft is gone, so the draft cannot be sent whole.
     #[error("an attached file is missing")]
     AttachmentMissing,
@@ -84,6 +93,10 @@ impl CoreError {
             Self::SendUnconfirmed(_) => {
                 "The connection was lost, so this may already be sent. Check Sent before you retry."
             }
+            Self::FileUnreadable(_) => {
+                "Paperplane could not read this file. Folders and apps cannot be attached."
+            }
+            Self::TooLarge => "The files on one message can be up to 25 MB together.",
             Self::AttachmentMissing => {
                 "An attached file is missing. Remove it and attach it again."
             }

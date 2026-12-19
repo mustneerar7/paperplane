@@ -57,7 +57,10 @@ mail-parser = { version = "1.0", features = ["full_encoding"] }
 # Builds the messages Paperplane sends. Default features off, so the computer's name cannot end
 # up in a Message-ID.
 mail-builder = { version = "2.0", default-features = false }
-# Jitter for retry delays.
+# Guesses the type of an attached file from its extension. Default features off, as the reverse
+# lookup is not needed.
+mime_guess = { version = "2.0", default-features = false }
+# Jitter for retry delays, and names for the stored copies of attachments.
 fastrand = "2"
 
 # HTML mail.

@@ -1,5 +1,10 @@
 //! Files that travel with a message: on a draft being written, or in a received message.
 
+/// The most that all files on one message may have together, in bytes before encoding. It is
+/// Gmail's limit for personal accounts. Encoded for mail it is about 34 MB, which still fits in
+/// the 36.7 MB Gmail's API takes.
+pub const MAX_ATTACHMENTS_SIZE: u64 = 25_000_000;
+
 /// What is known about a file without its content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attachment {

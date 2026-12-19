@@ -17,7 +17,9 @@ mod signature;
 mod time;
 
 pub use account::{Account, AccountId, AccountStatus, Avatar, NewAccount, ProviderKind};
-pub use attachment::{Attachment, DraftAttachment, DraftAttachmentId, MessageAttachment};
+pub use attachment::{
+    Attachment, DraftAttachment, DraftAttachmentId, MAX_ATTACHMENTS_SIZE, MessageAttachment,
+};
 pub use compose::{
     Address, Contact, ContactUse, Draft, DraftId, ReplyContext, SavedDraft, SendCheck,
 };

@@ -1,13 +1,17 @@
-//! Saves, loads and sends drafts, keeps signatures, and finds contacts for autocomplete.
+//! Saves, loads and sends drafts, attaches files to them, keeps signatures, and finds contacts for autocomplete.
+
+use std::path::PathBuf;
+use std::sync::PoisonError;
 
 use crate::Inner;
+use crate::attach;
 use crate::error::{CoreError, CoreResult};
 use crate::events::CoreEvent;
 use crate::mime;
 use crate::model::{
-    AccountId, Contact, ContactUse, Draft, DraftId, MessageHeader, MessageId, MessageKind,
-    NewMessage, Original, ReplyKind, RichDoc, SavedDraft, Signature, SignatureId, Thread, ThreadId,
-    Timestamp,
+    AccountId, Attachment, Contact, ContactUse, Draft, DraftAttachment, DraftAttachmentId, DraftId,
+    MAX_ATTACHMENTS_SIZE, MessageHeader, MessageId, MessageKind, NewMessage, Original, ReplyKind,
+    RichDoc, SavedDraft, Signature, SignatureId, Thread, ThreadId, Timestamp,
 };
 use crate::ports::{ComposeRepository, MailRepository};
 use crate::runtime::{CoreTask, blocking};
@@ -49,6 +53,56 @@ impl<'a> ComposeService<'a> {
     pub fn discard_draft(&self, id: DraftId) -> CoreTask<()> {
         self.change(CoreEvent::DraftsChanged, move |compose| {
             compose.delete_draft(id)
+        })
+    }
+
+    /// Puts a copy of the file at `path` on the stored draft. Fails with
+    /// `CoreError::FileUnreadable` for a folder, and with `CoreError::TooLarge` if the draft's
+    /// files would be over [`MAX_ATTACHMENTS_SIZE`] together.
+    pub fn attach(&self, draft: DraftId, path: PathBuf) -> CoreTask<DraftAttachment> {
+        self.add_file(draft, move |room| attach::read(&path, room))
+    }
+
+    /// Like [`Self::attach`], for content that is not in a file. The size is taken from the
+    /// content.
+    pub fn attach_bytes(
+        &self,
+        draft: DraftId,
+        file: Attachment,
+        content: Vec<u8>,
+    ) -> CoreTask<DraftAttachment> {
+        self.add_file(draft, move |room| {
+            if attach::size_of(&content) > room {
+                return Err(CoreError::TooLarge);
+            }
+            let size = i64::try_from(content.len()).unwrap_or(i64::MAX);
+            Ok((Attachment { size, ..file }, content))
+        })
+    }
+
+    /// `read` gets how many bytes still fit on the draft.
+    fn add_file(
+        &self,
+        draft: DraftId,
+        read: impl FnOnce(u64) -> CoreResult<(Attachment, Vec<u8>)> + Send + 'static,
+    ) -> CoreTask<DraftAttachment> {
+        let lock = self.inner.attach_lock.clone();
+        self.change(CoreEvent::DraftsChanged, move |compose| {
+            // One at a time, or files added together could each fit but not all of them.
+            let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            let saved = compose
+                .get_draft(draft)?
+                .ok_or(CoreError::NotFound("draft"))?;
+            let room = MAX_ATTACHMENTS_SIZE.saturating_sub(saved.draft.attachments_size());
+            let (file, content) = read(room)?;
+            compose.add_draft_attachment(draft, &file, &content)
+        })
+    }
+
+    /// Takes a file off its draft.
+    pub fn detach(&self, id: DraftAttachmentId) -> CoreTask<()> {
+        self.change(CoreEvent::DraftsChanged, move |compose| {
+            compose.remove_draft_attachment(id)
         })
     }
 
@@ -340,6 +394,83 @@ mod tests {
         block_on(compose.discard_draft(id)).unwrap();
         assert_eq!(block_on(events.recv()), Ok(CoreEvent::DraftsChanged));
         assert_eq!(block_on(compose.draft(id)), Ok(None));
+    }
+
+    #[test]
+    fn files_are_put_on_a_draft_and_taken_off() {
+        let f = Fixture::new();
+        let compose = f.core.compose();
+        let draft = Draft::new(AccountId::new(1));
+        let id = block_on(compose.save_draft(None, draft)).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("notes.txt");
+        std::fs::write(&path, "hello").unwrap();
+
+        let mut events = f.core.events();
+        let picked = block_on(compose.attach(id, path.clone())).unwrap();
+        assert_eq!(block_on(events.recv()), Ok(CoreEvent::DraftsChanged));
+        assert_eq!(picked.file.name, "notes.txt");
+        std::fs::remove_file(&path).unwrap();
+        // The size is the content's, whatever the caller says.
+        let file = Attachment {
+            size: 99,
+            ..picked.file.clone()
+        };
+        let given = block_on(compose.attach_bytes(id, file, b"hey".to_vec())).unwrap();
+        assert_eq!(given.file.size, 3);
+        assert_eq!(
+            f.compose.draft_attachment_contents(id).unwrap(),
+            [
+                (picked.clone(), b"hello".to_vec()),
+                (given.clone(), b"hey".to_vec()),
+            ]
+        );
+
+        let mut events = f.core.events();
+        block_on(compose.detach(picked.id)).unwrap();
+        assert_eq!(block_on(events.recv()), Ok(CoreEvent::DraftsChanged));
+        let saved = block_on(compose.draft(id)).unwrap().unwrap();
+        assert_eq!(saved.draft.attachments, [given]);
+
+        let gone = block_on(compose.attach(id, path));
+        assert!(matches!(gone, Err(CoreError::FileUnreadable(_))));
+        block_on(compose.discard_draft(id)).unwrap();
+        let file = picked.file;
+        assert_eq!(
+            block_on(compose.attach_bytes(id, file, Vec::new())),
+            Err(CoreError::NotFound("draft"))
+        );
+    }
+
+    #[test]
+    fn files_added_together_stay_within_the_limit() {
+        let f = Fixture::new();
+        let compose = f.core.compose();
+        let draft = Draft::new(AccountId::new(1));
+        let id = block_on(compose.save_draft(None, draft)).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let sized = |name: &str, size| {
+            let path = dir.path().join(name);
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_len(size).unwrap();
+            path
+        };
+
+        // Any two of these are too much.
+        let big = sized("big.mov", MAX_ATTACHMENTS_SIZE - 10);
+        let tasks = [(); 4].map(|()| compose.attach(id, big.clone()));
+        let results = tasks.map(block_on);
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        let refused = |r: &&CoreResult<_>| **r == Err(CoreError::TooLarge);
+        assert_eq!(results.iter().filter(refused).count(), 3);
+
+        let over = block_on(compose.attach(id, sized("over.txt", 11)));
+        assert_eq!(over, Err(CoreError::TooLarge));
+        block_on(compose.attach(id, sized("fits.txt", 10))).unwrap();
+        block_on(compose.attach(id, sized("empty.txt", 0))).unwrap();
+        let saved = block_on(compose.draft(id)).unwrap().unwrap();
+        assert_eq!(saved.draft.attachments.len(), 3);
+        assert_eq!(saved.draft.attachments_size(), MAX_ATTACHMENTS_SIZE);
     }
 
     #[test]

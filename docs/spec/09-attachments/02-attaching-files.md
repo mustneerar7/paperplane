@@ -21,7 +21,8 @@
 - A draft needs its id first, so the window saves it before the first file, as it does before sending.
 
 ### 2. Reading the file
-- Read the file's metadata first, and refuse a folder or a package before reading any bytes.
+- Read the file's metadata first, and refuse anything but a regular file before reading any bytes.
+- That leaves out folders, packages, and pipes that could block the read for good.
 - Refuse a file whose size alone is over the limit, so 2 GB of video is never loaded.
 - Read the whole file into memory, since the limit keeps it small.
 - Take the name from the path's last component, as the user sees it in Finder.
@@ -38,6 +39,7 @@
 - Gmail's own limit for personal accounts is 25 MB, and base64 makes that about 34 MB on the wire.
 - The upload endpoint in step 04 takes 36,700,160 bytes, so 25 MB of files fits with room for the text.
 - `attach` fails when the new file would take the draft over the limit, and stores nothing.
+- Attach one file at a time, so files dropped together cannot pass the limit between them.
 - A Workspace admin may set a lower limit, which Gmail then enforces at send time as `CoreError::Refused`.
 
 ### 5. Errors

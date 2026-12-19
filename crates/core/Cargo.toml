@@ -9,6 +9,7 @@ publish = false
 [dependencies]
 futures.workspace = true
 mail-builder.workspace = true
+mime_guess.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -16,6 +17,7 @@ tracing.workspace = true
 [dev-dependencies]
 # Reads back the messages core builds.
 mail-parser.workspace = true
+tempfile.workspace = true
 # A clock that tests can pause.
 tokio = { workspace = true, features = ["test-util"] }
 

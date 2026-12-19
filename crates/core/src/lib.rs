@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::fmt;
 use std::sync::{Arc, Mutex};
 
+mod attach;
 mod error;
 mod events;
 mod mime;
@@ -25,11 +26,12 @@ pub use events::{CoreEvent, EventBus, EventReceiver, EventRecvError};
 pub use model::{
     Account, AccountId, AccountStatus, Address, Appearance, Attachment, Avatar, Block, BlockKind,
     BlockRole, Contact, ContactUse, Draft, DraftAttachment, DraftAttachmentId, DraftId, Label,
-    LabelId, LabelKind, ListCounter, MAX_LIST_DEPTH, MailChanges, Marks, MessageAttachment,
-    MessageBatch, MessageBody, MessageHeader, MessageId, MessageKind, NewAccount, NewLabel,
-    NewMessage, ProviderKind, ReplyContext, ReplyHeaders, ReplyKind, RichDoc, Run, RunStyle,
-    SavedDraft, Secret, SendCheck, SettingKey, Signature, SignatureId, SyncState, SystemLabel,
-    Thread, ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp, is_link_target,
+    LabelId, LabelKind, ListCounter, MAX_ATTACHMENTS_SIZE, MAX_LIST_DEPTH, MailChanges, Marks,
+    MessageAttachment, MessageBatch, MessageBody, MessageHeader, MessageId, MessageKind,
+    NewAccount, NewLabel, NewMessage, ProviderKind, ReplyContext, ReplyHeaders, ReplyKind, RichDoc,
+    Run, RunStyle, SavedDraft, Secret, SendCheck, SettingKey, Signature, SignatureId, SyncState,
+    SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
+    is_link_target,
 };
 pub use ports::{
     AccountRepository, ComposeRepository, MailRepository, SecretStore, SettingsRepository,
@@ -69,6 +71,7 @@ pub(crate) struct Inner {
     pub(crate) scheduler: Arc<Scheduler>,
     pub(crate) counter_lock: Arc<Mutex<()>>,
     pub(crate) login_lock: Arc<Mutex<()>>,
+    pub(crate) attach_lock: Arc<Mutex<()>>,
 }
 
 impl Core {
@@ -215,6 +218,7 @@ impl CoreBuilder {
                 scheduler: Arc::new(Scheduler::new()),
                 counter_lock: Arc::new(Mutex::new(())),
                 login_lock: Arc::new(Mutex::new(())),
+                attach_lock: Arc::new(Mutex::new(())),
             }),
         })
     }
