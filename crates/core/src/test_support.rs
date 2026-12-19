@@ -10,11 +10,11 @@ use futures::channel::oneshot;
 
 use crate::error::{CoreError, CoreResult};
 use crate::model::{
-    Account, AccountId, AccountStatus, Contact, ContactUse, Draft, DraftId, Label, LabelId,
-    MailChanges, MessageBatch, MessageBody, MessageHeader, MessageId, MessageKind, NewAccount,
-    NewLabel, NewMessage, ProviderKind, RichDoc, SavedDraft, Secret, SettingKey, Signature,
-    SignatureId, SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId,
-    ThreadSummary, Timestamp,
+    Account, AccountId, AccountStatus, Attachment, Contact, ContactUse, Draft, DraftAttachment,
+    DraftAttachmentId, DraftId, Label, LabelId, MailChanges, MessageBatch, MessageBody,
+    MessageHeader, MessageId, MessageKind, NewAccount, NewLabel, NewMessage, ProviderKind, RichDoc,
+    SavedDraft, Secret, SettingKey, Signature, SignatureId, SyncState, SystemLabel, Thread,
+    ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
 };
 use crate::ports::{
     AccountRepository, ComposeRepository, MailRepository, SecretStore, SettingsRepository,
@@ -457,7 +457,12 @@ impl MailRepository for InMemoryMail {
             return Err(CoreError::NotFound("message"));
         }
         let key = (account, message.to_owned());
-        state.bodies.insert(key, body.clone());
+        let mut body = body.clone();
+        if body.attachments.is_none() {
+            let before = state.bodies.get(&key);
+            body.attachments = before.and_then(|b| b.attachments.clone());
+        }
+        state.bodies.insert(key, body);
         Ok(())
     }
 }
@@ -473,6 +478,8 @@ pub struct InMemoryCompose {
 struct ComposeState {
     last_id: i64,
     drafts: Vec<SavedDraft>,
+    /// The content of every file on a draft.
+    contents: HashMap<DraftAttachmentId, Vec<u8>>,
     contacts: Vec<(AccountId, Contact)>,
     signatures: Vec<Signature>,
 }
@@ -505,7 +512,11 @@ impl ComposeRepository for InMemoryCompose {
                     .iter_mut()
                     .find(|d| d.id == id)
                     .ok_or(CoreError::NotFound("draft"))?;
-                saved.draft = draft.clone();
+                let attachments = std::mem::take(&mut saved.draft.attachments);
+                saved.draft = Draft {
+                    attachments,
+                    ..draft.clone()
+                };
                 saved.updated_at = updated_at;
                 id
             }
@@ -513,7 +524,10 @@ impl ComposeRepository for InMemoryCompose {
                 let id = DraftId::new(state.last_id);
                 state.drafts.push(SavedDraft {
                     id,
-                    draft: draft.clone(),
+                    draft: Draft {
+                        attachments: Vec::new(),
+                        ..draft.clone()
+                    },
                     updated_at,
                 });
                 id
@@ -542,8 +556,61 @@ impl ComposeRepository for InMemoryCompose {
     }
 
     fn delete_draft(&self, id: DraftId) -> CoreResult<()> {
-        lock(&self.state).drafts.retain(|d| d.id != id);
+        let mut state = lock(&self.state);
+        for draft in state
+            .drafts
+            .extract_if(.., |d| d.id == id)
+            .collect::<Vec<_>>()
+        {
+            for attachment in draft.draft.attachments {
+                state.contents.remove(&attachment.id);
+            }
+        }
         Ok(())
+    }
+
+    fn add_draft_attachment(
+        &self,
+        draft: DraftId,
+        file: &Attachment,
+        content: &[u8],
+    ) -> CoreResult<DraftAttachment> {
+        let mut state = lock(&self.state);
+        let state = &mut *state;
+        let saved = state
+            .drafts
+            .iter_mut()
+            .find(|d| d.id == draft)
+            .ok_or(CoreError::NotFound("draft"))?;
+        state.last_id += 1;
+        let added = DraftAttachment {
+            id: DraftAttachmentId::new(state.last_id),
+            file: file.clone(),
+        };
+        saved.draft.attachments.push(added.clone());
+        state.contents.insert(added.id, content.to_vec());
+        Ok(added)
+    }
+
+    fn remove_draft_attachment(&self, id: DraftAttachmentId) -> CoreResult<()> {
+        let mut state = lock(&self.state);
+        for saved in &mut state.drafts {
+            saved.draft.attachments.retain(|a| a.id != id);
+        }
+        state.contents.remove(&id);
+        Ok(())
+    }
+
+    fn draft_attachment_contents(
+        &self,
+        draft: DraftId,
+    ) -> CoreResult<Vec<(DraftAttachment, Vec<u8>)>> {
+        let state = lock(&self.state);
+        let attachments = state.drafts.iter().filter(|d| d.id == draft);
+        Ok(attachments
+            .flat_map(|d| &d.draft.attachments)
+            .map(|a| (a.clone(), state.contents[&a.id].clone()))
+            .collect())
     }
 
     fn list_signatures(&self) -> CoreResult<Vec<Signature>> {

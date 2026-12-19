@@ -151,9 +151,9 @@ mod tests {
     fn threads_starred_before_the_column_existed_are_found() {
         let db = Database::open_in_memory().unwrap();
         let mut conn = db.pool.get().unwrap();
-        // Back to before `add_thread_starred`, undoing the compose tables and signatures that
-        // came after it.
-        for _ in 0..3 {
+        // Back to before `add_thread_starred`, undoing the compose tables, signatures and
+        // attachments that came after it.
+        for _ in 0..4 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         conn.batch_execute(ONE_MESSAGE).unwrap();
@@ -166,6 +166,17 @@ mod tests {
         conn.run_pending_migrations(MIGRATIONS).unwrap();
         let starred = "SELECT group_concat(id) + 0 AS v FROM threads WHERE starred";
         assert_eq!(query_int(&mut conn, starred), 1);
+    }
+
+    #[test]
+    fn bodies_from_before_attachments_do_not_know_theirs() {
+        let db = Database::open_in_memory().unwrap();
+        let mut conn = db.pool.get().unwrap();
+        conn.revert_last_migration(MIGRATIONS).unwrap();
+        conn.batch_execute(ONE_MESSAGE).unwrap();
+        conn.run_pending_migrations(MIGRATIONS).unwrap();
+        let unknown = "SELECT count(*) AS v FROM bodies WHERE NOT attachments_known";
+        assert_eq!(query_int(&mut conn, unknown), 1);
     }
 
     #[test]
@@ -225,7 +236,10 @@ mod tests {
              INSERT INTO contacts (account_id, email_key, email, last_used_at)
                  VALUES (1, 'b@example.com', 'b@example.com', 0);
              INSERT INTO signatures (account_id, name, body_json, updated_at)
-                 VALUES (1, 'Work', '{\"blocks\":[]}', 0);",
+                 VALUES (1, 'Work', '{\"blocks\":[]}', 0);
+             INSERT INTO draft_attachments (draft_id, position, name, mime_type, size, file)
+                 SELECT id, 0, 'a.txt', 'text/plain', 1, 'f1' FROM drafts;
+             INSERT INTO message_attachments VALUES (1, 0, 'a.txt', 'text/plain', 1, 0);",
         )
         .unwrap();
         conn.batch_execute("DELETE FROM accounts;").unwrap();
@@ -239,6 +253,8 @@ mod tests {
             "drafts",
             "contacts",
             "signatures",
+            "draft_attachments",
+            "message_attachments",
         ] {
             let left = query_int(&mut conn, &format!("SELECT count(*) AS v FROM {table}"));
             assert_eq!(left, 0, "{table}");

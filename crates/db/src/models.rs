@@ -4,7 +4,8 @@ use diesel::prelude::*;
 use diesel::sqlite::Sqlite;
 
 use crate::schema::{
-    accounts, bodies, contacts, drafts, labels, messages, settings, signatures, sync_state, threads,
+    accounts, bodies, contacts, draft_attachments, drafts, labels, message_attachments, messages,
+    settings, signatures, sync_state, threads,
 };
 
 #[derive(Debug, Queryable, Selectable)]
@@ -142,9 +143,11 @@ pub(crate) struct SyncStateRow {
 #[derive(Debug, Queryable, Selectable)]
 #[diesel(table_name = bodies, check_for_backend(Sqlite))]
 pub(crate) struct BodyRow {
+    pub(crate) message_id: i64,
     pub(crate) text: Option<String>,
     pub(crate) html: Option<String>,
     pub(crate) raw_size: i64,
+    pub(crate) attachments_known: bool,
 }
 
 #[derive(Debug, Insertable)]
@@ -154,6 +157,27 @@ pub(crate) struct NewBodyRow<'a> {
     pub(crate) text: &'a str,
     pub(crate) html: Option<&'a str>,
     pub(crate) raw_size: i64,
+}
+
+#[derive(Debug, Queryable, Selectable)]
+#[diesel(table_name = message_attachments, check_for_backend(Sqlite))]
+pub(crate) struct MessageAttachmentRow {
+    pub(crate) position: i64,
+    pub(crate) name: String,
+    pub(crate) mime_type: String,
+    pub(crate) size: i64,
+    pub(crate) inline: bool,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = message_attachments)]
+pub(crate) struct NewMessageAttachmentRow<'a> {
+    pub(crate) message_id: i64,
+    pub(crate) position: i64,
+    pub(crate) name: &'a str,
+    pub(crate) mime_type: &'a str,
+    pub(crate) size: i64,
+    pub(crate) inline: bool,
 }
 
 #[derive(Debug, Queryable, Selectable)]
@@ -187,6 +211,27 @@ pub(crate) struct NewDraftRow<'a> {
     pub(crate) references_header: Option<&'a str>,
     pub(crate) updated_at: i64,
     pub(crate) signature_id: Option<i64>,
+}
+
+#[derive(Debug, Queryable, Selectable)]
+#[diesel(table_name = draft_attachments, check_for_backend(Sqlite))]
+pub(crate) struct DraftAttachmentRow {
+    pub(crate) id: i64,
+    pub(crate) draft_id: i64,
+    pub(crate) name: String,
+    pub(crate) mime_type: String,
+    pub(crate) size: i64,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = draft_attachments)]
+pub(crate) struct NewDraftAttachmentRow<'a> {
+    pub(crate) draft_id: i64,
+    pub(crate) position: i64,
+    pub(crate) name: &'a str,
+    pub(crate) mime_type: &'a str,
+    pub(crate) size: i64,
+    pub(crate) file: &'a str,
 }
 
 #[derive(Debug, Queryable, Selectable)]

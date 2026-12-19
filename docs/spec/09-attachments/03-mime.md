@@ -41,7 +41,8 @@
 - Run `mime::build` with `spawn_blocking`, since encoding 25 MB takes long enough to stall a runtime thread.
 - Pass the raw bytes to `MailProvider::send_message` unchanged, whose signature stays as it is.
 - Log the number of files and the raw size with the existing "sent a message" line, and no names.
-- Deleting the draft after the send removes its files through the cascade.
+- Fail with `CoreError::AttachmentMissing` before anything is sent if a file's copy is gone.
+- Deleting the draft after the send deletes its files too.
 
 ### 6. Memory
 - A 25 MB send holds the files and the built message at once, about 60 MB for a moment.

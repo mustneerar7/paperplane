@@ -20,6 +20,7 @@ diesel::table! {
         text -> Nullable<Text>,
         html -> Nullable<Text>,
         raw_size -> BigInt,
+        attachments_known -> Bool,
     }
 }
 
@@ -32,6 +33,18 @@ diesel::table! {
         use_count -> BigInt,
         sent_count -> BigInt,
         last_used_at -> BigInt,
+    }
+}
+
+diesel::table! {
+    draft_attachments (id) {
+        id -> BigInt,
+        draft_id -> BigInt,
+        position -> BigInt,
+        name -> Text,
+        mime_type -> Text,
+        size -> BigInt,
+        file -> Text,
     }
 }
 
@@ -60,6 +73,17 @@ diesel::table! {
         name -> Text,
         kind -> Text,
         unread_count -> BigInt,
+    }
+}
+
+diesel::table! {
+    message_attachments (message_id, position) {
+        message_id -> BigInt,
+        position -> BigInt,
+        name -> Text,
+        mime_type -> Text,
+        size -> BigInt,
+        inline -> Bool,
     }
 }
 
@@ -135,9 +159,11 @@ diesel::table! {
 
 diesel::joinable!(bodies -> messages (message_id));
 diesel::joinable!(contacts -> accounts (account_id));
+diesel::joinable!(draft_attachments -> drafts (draft_id));
 diesel::joinable!(drafts -> accounts (account_id));
 diesel::joinable!(drafts -> signatures (signature_id));
 diesel::joinable!(labels -> accounts (account_id));
+diesel::joinable!(message_attachments -> messages (message_id));
 diesel::joinable!(message_labels -> labels (label_id));
 diesel::joinable!(message_labels -> messages (message_id));
 diesel::joinable!(messages -> accounts (account_id));
@@ -150,8 +176,10 @@ diesel::allow_tables_to_appear_in_same_query!(
     accounts,
     bodies,
     contacts,
+    draft_attachments,
     drafts,
     labels,
+    message_attachments,
     message_labels,
     messages,
     settings,

@@ -6,6 +6,7 @@
 
 mod data_steps;
 mod error;
+mod files;
 mod migrations;
 mod models;
 mod pool;
@@ -24,21 +25,29 @@ use paperplane_core::{
 };
 
 use crate::error::DbError;
+use crate::files::DraftFiles;
 use crate::pool::DbPool;
 use crate::repo::{DieselAccounts, DieselCompose, DieselMail, DieselSettings, DieselSyncState};
 
 #[derive(Clone)]
 pub struct Database {
     pool: DbPool,
+    files: DraftFiles,
 }
 
 impl Database {
+    /// Opens the database at `path`. The files on drafts are in a folder beside it.
     pub fn open(path: &Path) -> CoreResult<Self> {
         let pool = pool::open_file(path)?;
         let mut conn = pool.get().map_err(DbError::from)?;
         migrations::run(&mut conn, Some(path))?;
         data_steps::run(&mut conn)?;
-        Ok(Self { pool })
+        let files = DraftFiles::beside(path);
+        // Stray files only take up space, so they must not stop the app from starting.
+        if let Err(error) = files.sweep(&mut conn) {
+            tracing::warn!(%error, "could not clean up the attachments folder");
+        }
+        Ok(Self { pool, files })
     }
 
     pub fn open_in_memory() -> CoreResult<Self> {
@@ -46,7 +55,8 @@ impl Database {
         let mut conn = pool.get().map_err(DbError::from)?;
         migrations::run(&mut conn, None)?;
         data_steps::run(&mut conn)?;
-        Ok(Self { pool })
+        let files = DraftFiles::in_memory();
+        Ok(Self { pool, files })
     }
 
     pub fn settings(&self) -> Arc<dyn SettingsRepository> {
@@ -54,7 +64,7 @@ impl Database {
     }
 
     pub fn accounts(&self) -> Arc<dyn AccountRepository> {
-        Arc::new(DieselAccounts::new(self.pool.clone()))
+        Arc::new(DieselAccounts::new(self.pool.clone(), self.files.clone()))
     }
 
     pub fn mail(&self) -> Arc<dyn MailRepository> {
@@ -62,7 +72,7 @@ impl Database {
     }
 
     pub fn compose(&self) -> Arc<dyn ComposeRepository> {
-        Arc::new(DieselCompose::new(self.pool.clone()))
+        Arc::new(DieselCompose::new(self.pool.clone(), self.files.clone()))
     }
 
     pub fn sync_state(&self) -> Arc<dyn SyncStateRepository> {

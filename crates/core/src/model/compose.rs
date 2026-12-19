@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 use std::fmt;
 
-use super::{AccountId, RichDoc, SignatureId, SystemLabel, Timestamp};
+use super::{AccountId, DraftAttachment, RichDoc, SignatureId, SystemLabel, Timestamp};
 
 /// One mailbox, such as `Ana Ruiz <ana@example.com>`. The address is kept as typed, valid or
 /// not, so a draft can hold a half-typed recipient until the user fixes it.
@@ -166,6 +166,9 @@ pub struct Draft {
     pub signature: Option<SignatureId>,
     /// Set for a reply or forward.
     pub reply: Option<ReplyContext>,
+    /// In the order they were added. Stored apart from the rest, so saving a draft does not
+    /// change them.
+    pub attachments: Vec<DraftAttachment>,
 }
 
 impl Draft {
@@ -179,6 +182,7 @@ impl Draft {
             body: RichDoc::default(),
             signature: None,
             reply: None,
+            attachments: Vec::new(),
         }
     }
 
@@ -204,6 +208,7 @@ impl Draft {
             && self.bcc.is_empty()
             && self.subject.trim().is_empty()
             && self.body.is_unwritten()
+            && self.attachments.is_empty()
     }
 }
 
@@ -288,6 +293,7 @@ impl ContactUse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{Attachment, DraftAttachmentId};
 
     fn named(name: &str, email: &str) -> Address {
         Address::new(Some(name), email)
@@ -406,6 +412,20 @@ mod tests {
             .set_signature(Some(&RichDoc::from_plain_text("Sam")));
         assert!(draft.is_empty());
         draft.bcc.push(bare("bo@example.com"));
+        assert!(!draft.is_empty());
+    }
+
+    #[test]
+    fn a_draft_with_only_a_file_is_not_empty() {
+        let mut draft = Draft::new(AccountId::new(1));
+        draft.attachments.push(DraftAttachment {
+            id: DraftAttachmentId::new(1),
+            file: Attachment {
+                name: "report.pdf".to_owned(),
+                mime_type: "application/pdf".to_owned(),
+                size: 0,
+            },
+        });
         assert!(!draft.is_empty());
     }
 }

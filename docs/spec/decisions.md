@@ -68,7 +68,8 @@
 - Gmail's help gives 25 MB as the attachment limit for personal accounts, and Workspace admins set their own.
 - `format=metadata` returns ids, labels and headers only, so sync cannot see whether a message has files.
 - Received files are read from the `format=raw` download by position, so no attachment ids are stored.
-- A draft's files are BLOBs in SQLite, so the cascade from `drafts` removes them and nothing is orphaned on disk.
+- A draft's files are copies in a folder beside the database, and SQLite holds only their details.
+- BLOBs in SQLite were rejected, since the database file would grow with every big draft and not shrink by itself.
 - mime_guess 2.0 guesses a picked file's type from its extension.
 - Not yet checked: that the API takes 25 MB of files for a personal account, and `threadId` in a multipart upload.
 

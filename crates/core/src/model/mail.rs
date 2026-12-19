@@ -1,4 +1,4 @@
-use super::{AccountId, Timestamp};
+use super::{AccountId, MessageAttachment, Timestamp};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct LabelId(i64);
@@ -245,6 +245,8 @@ pub struct MessageBody {
     pub html: Option<String>,
     /// The size of the whole message, attachments included, in bytes.
     pub raw_size: i64,
+    /// By position. `None` if nobody has looked for files in this message yet.
+    pub attachments: Option<Vec<MessageAttachment>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

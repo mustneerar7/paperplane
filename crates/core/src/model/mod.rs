@@ -4,6 +4,7 @@
 //! nor the database leaks its internals to the other.
 
 mod account;
+mod attachment;
 mod compose;
 mod mail;
 mod reply;
@@ -16,6 +17,7 @@ mod signature;
 mod time;
 
 pub use account::{Account, AccountId, AccountStatus, Avatar, NewAccount, ProviderKind};
+pub use attachment::{Attachment, DraftAttachment, DraftAttachmentId, MessageAttachment};
 pub use compose::{
     Address, Contact, ContactUse, Draft, DraftId, ReplyContext, SavedDraft, SendCheck,
 };

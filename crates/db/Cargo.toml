@@ -10,6 +10,7 @@ publish = false
 paperplane-core.workspace = true
 diesel.workspace = true
 diesel_migrations.workspace = true
+fastrand.workspace = true
 # Only here to turn on `bundled`, so every machine gets the same SQLite; never imported.
 libsqlite3-sys.workspace = true
 serde.workspace = true

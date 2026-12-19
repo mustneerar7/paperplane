@@ -31,6 +31,12 @@ pub(crate) enum DbError {
     #[error("unreadable JSON: {0}")]
     Json(#[from] serde_json::Error),
 
+    #[error("could not store or read the file of an attachment: {0}")]
+    AttachmentFile(std::io::Error),
+
+    #[error("the file of an attachment is missing")]
+    AttachmentMissing,
+
     // Never fall back to a default silently: a bad value means a bug or a damaged file.
     #[error("unrecognised value {value:?} stored in {column}")]
     UnknownValue { column: &'static str, value: String },
@@ -53,6 +59,9 @@ impl From<DbError> for CoreError {
     fn from(e: DbError) -> Self {
         // The boundary is where the full detail is still known, so log it here.
         tracing::error!(error = %e, "storage error");
-        CoreError::Storage(e.to_string())
+        match e {
+            DbError::AttachmentMissing => CoreError::AttachmentMissing,
+            e => CoreError::Storage(e.to_string()),
+        }
     }
 }

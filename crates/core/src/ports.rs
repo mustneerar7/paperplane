@@ -6,10 +6,11 @@
 
 use crate::error::CoreResult;
 use crate::model::{
-    Account, AccountId, AccountStatus, Contact, ContactUse, Draft, DraftId, Label, LabelId,
-    MessageBatch, MessageBody, MessageHeader, MessageKind, NewAccount, NewLabel, RichDoc,
-    SavedDraft, Secret, SettingKey, Signature, SignatureId, SyncState, SystemLabel, Thread,
-    ThreadAction, ThreadCursor, ThreadId, ThreadSummary,
+    Account, AccountId, AccountStatus, Attachment, Contact, ContactUse, Draft, DraftAttachment,
+    DraftAttachmentId, DraftId, Label, LabelId, MessageBatch, MessageBody, MessageHeader,
+    MessageKind, NewAccount, NewLabel, RichDoc, SavedDraft, Secret, SettingKey, Signature,
+    SignatureId, SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId,
+    ThreadSummary,
 };
 
 /// Key-value storage for app settings.
@@ -81,21 +82,40 @@ pub trait MailRepository: Send + Sync {
 
     /// `None` until the body of this message has been stored.
     fn get_body(&self, account: AccountId, message: &str) -> CoreResult<Option<MessageBody>>;
-    /// Stores a body and makes its text searchable. Fails with `CoreError::NotFound` if the
-    /// message is not stored.
+    /// Stores a body and makes its text searchable. A body whose attachments are `None`
+    /// keeps the list stored before. Fails with `CoreError::NotFound` if the message is not
+    /// stored.
     fn set_body(&self, account: AccountId, message: &str, body: &MessageBody) -> CoreResult<()>;
 }
 
 /// Storage for messages being written, signatures, and the contacts autocomplete suggests.
 pub trait ComposeRepository: Send + Sync {
-    /// Stores a new draft, or replaces the one with this id. Fails with `CoreError::NotFound`
-    /// if `id` names a draft that was deleted.
+    /// Stores a new draft, or replaces the one with this id. Ignores the draft's attachments,
+    /// which have methods of their own. Fails with `CoreError::NotFound` if `id` names a draft
+    /// that was deleted.
     fn save_draft(&self, id: Option<DraftId>, draft: &Draft) -> CoreResult<DraftId>;
     fn get_draft(&self, id: DraftId) -> CoreResult<Option<SavedDraft>>;
     /// The account's drafts, most recently saved first.
     fn list_drafts(&self, account: AccountId) -> CoreResult<Vec<SavedDraft>>;
-    /// Succeeds even if no draft has this id.
+    /// Deletes the draft with its files. Succeeds even if no draft has this id.
     fn delete_draft(&self, id: DraftId) -> CoreResult<()>;
+
+    /// Puts a file after the draft's others. Fails with `CoreError::NotFound` if the draft was
+    /// deleted.
+    fn add_draft_attachment(
+        &self,
+        draft: DraftId,
+        file: &Attachment,
+        content: &[u8],
+    ) -> CoreResult<DraftAttachment>;
+    /// Succeeds even if no file has this id.
+    fn remove_draft_attachment(&self, id: DraftAttachmentId) -> CoreResult<()>;
+    /// The draft's files with their content, in the order they were added. Empty if no draft
+    /// has this id. Fails with `CoreError::AttachmentMissing` if a file's content is gone.
+    fn draft_attachment_contents(
+        &self,
+        draft: DraftId,
+    ) -> CoreResult<Vec<(DraftAttachment, Vec<u8>)>>;
 
     /// Every signature, by account and then in the order they were added.
     fn list_signatures(&self) -> CoreResult<Vec<Signature>>;

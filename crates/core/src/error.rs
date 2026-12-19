@@ -32,6 +32,10 @@ pub enum CoreError {
     #[error("sending was not confirmed: {0}")]
     SendUnconfirmed(String),
 
+    /// The stored copy of a file on a draft is gone, so the draft cannot be sent whole.
+    #[error("an attached file is missing")]
+    AttachmentMissing,
+
     #[error("not found: {0}")]
     NotFound(&'static str),
 
@@ -79,6 +83,9 @@ impl CoreError {
             Self::Refused(_) => "The mail server did not accept this.",
             Self::SendUnconfirmed(_) => {
                 "The connection was lost, so this may already be sent. Check Sent before you retry."
+            }
+            Self::AttachmentMissing => {
+                "An attached file is missing. Remove it and attach it again."
             }
             Self::NotFound(_) => "The item you asked for no longer exists.",
             Self::ProviderNotConfigured(_) => "Sign-in for this mail provider is not set up yet.",

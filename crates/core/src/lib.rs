@@ -23,13 +23,13 @@ pub mod test_support;
 pub use error::{AuthError, CoreError, CoreResult};
 pub use events::{CoreEvent, EventBus, EventReceiver, EventRecvError};
 pub use model::{
-    Account, AccountId, AccountStatus, Address, Appearance, Avatar, Block, BlockKind, BlockRole,
-    Contact, ContactUse, Draft, DraftId, Label, LabelId, LabelKind, ListCounter, MAX_LIST_DEPTH,
-    MailChanges, Marks, MessageBatch, MessageBody, MessageHeader, MessageId, MessageKind,
-    NewAccount, NewLabel, NewMessage, ProviderKind, ReplyContext, ReplyHeaders, ReplyKind, RichDoc,
-    Run, RunStyle, SavedDraft, Secret, SendCheck, SettingKey, Signature, SignatureId, SyncState,
-    SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
-    is_link_target,
+    Account, AccountId, AccountStatus, Address, Appearance, Attachment, Avatar, Block, BlockKind,
+    BlockRole, Contact, ContactUse, Draft, DraftAttachment, DraftAttachmentId, DraftId, Label,
+    LabelId, LabelKind, ListCounter, MAX_LIST_DEPTH, MailChanges, Marks, MessageAttachment,
+    MessageBatch, MessageBody, MessageHeader, MessageId, MessageKind, NewAccount, NewLabel,
+    NewMessage, ProviderKind, ReplyContext, ReplyHeaders, ReplyKind, RichDoc, Run, RunStyle,
+    SavedDraft, Secret, SendCheck, SettingKey, Signature, SignatureId, SyncState, SystemLabel,
+    Thread, ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp, is_link_target,
 };
 pub use ports::{
     AccountRepository, ComposeRepository, MailRepository, SecretStore, SettingsRepository,

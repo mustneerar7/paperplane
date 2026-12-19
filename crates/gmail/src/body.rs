@@ -38,6 +38,7 @@ pub(crate) fn parse(raw: &str) -> CoreResult<MessageBody> {
         text: text.trim().to_owned(),
         html: html.map(|html| html.into_owned()),
         raw_size: i64::try_from(bytes.len()).unwrap_or(i64::MAX),
+        attachments: None,
     })
 }
 

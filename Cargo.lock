@@ -4274,6 +4274,7 @@ version = "0.1.0"
 dependencies = [
  "diesel",
  "diesel_migrations",
+ "fastrand",
  "libsqlite3-sys",
  "paperplane-core",
  "serde",

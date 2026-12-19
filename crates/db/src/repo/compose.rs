@@ -2,27 +2,35 @@
 //! formatted body as JSON, like a signature's; the JSON shapes below are part of the schema, so change them only in ways old
 //! rows still read.
 
+use std::collections::HashMap;
+
+use diesel::dsl::max;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
 use paperplane_core::{
-    AccountId, Address, Block, BlockKind, BlockRole, ComposeRepository, Contact, ContactUse,
-    CoreError, CoreResult, Draft, DraftId, Marks, MessageKind, ReplyContext, RichDoc, Run,
-    SavedDraft, Signature, SignatureId, Timestamp,
+    AccountId, Address, Attachment, Block, BlockKind, BlockRole, ComposeRepository, Contact,
+    ContactUse, CoreError, CoreResult, Draft, DraftAttachment, DraftAttachmentId, DraftId, Marks,
+    MessageKind, ReplyContext, RichDoc, Run, SavedDraft, Signature, SignatureId, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::error::DbError;
-use crate::models::{ContactRow, DraftRow, NewDraftRow, NewSignatureRow, SignatureRow};
+use crate::files::DraftFiles;
+use crate::models::{
+    ContactRow, DraftAttachmentRow, DraftRow, NewDraftAttachmentRow, NewDraftRow, NewSignatureRow,
+    SignatureRow,
+};
 use crate::pool::DbPool;
-use crate::schema::{drafts, signatures};
+use crate::schema::{draft_attachments, drafts, signatures};
 
 pub(crate) struct DieselCompose {
     pool: DbPool,
+    files: DraftFiles,
 }
 
 impl DieselCompose {
-    pub(crate) fn new(pool: DbPool) -> Self {
-        Self { pool }
+    pub(crate) fn new(pool: DbPool, files: DraftFiles) -> Self {
+        Self { pool, files }
     }
 
     // `None` when `id` names no draft.
@@ -70,31 +78,109 @@ impl DieselCompose {
 
     fn read_draft(&self, id: DraftId) -> Result<Option<SavedDraft>, DbError> {
         let mut conn = self.pool.get()?;
-        drafts::table
+        let row = drafts::table
             .find(id.get())
             .select(DraftRow::as_select())
             .first(&mut conn)
-            .optional()?
-            .map(row_to_draft)
-            .transpose()
+            .optional()?;
+        Ok(rows_to_drafts(&mut conn, row.into_iter().collect())?.pop())
     }
 
     fn read_drafts(&self, account: AccountId) -> Result<Vec<SavedDraft>, DbError> {
         let mut conn = self.pool.get()?;
-        drafts::table
+        let rows = drafts::table
             .filter(drafts::account_id.eq(account.get()))
             .order((drafts::updated_at.desc(), drafts::id.desc()))
             .select(DraftRow::as_select())
-            .load(&mut conn)?
-            .into_iter()
-            .map(row_to_draft)
-            .collect()
+            .load(&mut conn)?;
+        rows_to_drafts(&mut conn, rows)
     }
 
     fn remove_draft(&self, id: DraftId) -> Result<(), DbError> {
         let mut conn = self.pool.get()?;
-        diesel::delete(drafts::table.find(id.get())).execute(&mut conn)?;
+        let files: Vec<String> = conn.immediate_transaction(|conn| {
+            let files = draft_attachments::table
+                .filter(draft_attachments::draft_id.eq(id.get()))
+                .select(draft_attachments::file)
+                .load(conn)?;
+            diesel::delete(drafts::table.find(id.get())).execute(conn)?;
+            diesel::QueryResult::Ok(files)
+        })?;
+        self.files.remove(&files);
         Ok(())
+    }
+
+    // `None` when `draft` names no draft.
+    fn insert_attachment(
+        &self,
+        draft: DraftId,
+        file: &Attachment,
+        content: &[u8],
+    ) -> Result<Option<DraftAttachment>, DbError> {
+        // Before the transaction, so a big file does not hold up other writes.
+        let stored = self.files.write(content)?;
+        let added = self.insert_attachment_row(draft, file, &stored);
+        if !matches!(added, Ok(Some(_))) {
+            self.files.remove(&[stored]);
+        }
+        added
+    }
+
+    fn insert_attachment_row(
+        &self,
+        draft: DraftId,
+        file: &Attachment,
+        stored: &str,
+    ) -> Result<Option<DraftAttachment>, DbError> {
+        let mut conn = self.pool.get()?;
+        conn.immediate_transaction(|conn| {
+            let found = drafts::table.find(draft.get()).select(drafts::id);
+            if found.first::<i64>(conn).optional()?.is_none() {
+                return Ok(None);
+            }
+            let last: Option<i64> = draft_attachments::table
+                .filter(draft_attachments::draft_id.eq(draft.get()))
+                .select(max(draft_attachments::position))
+                .first(conn)?;
+            let id = diesel::insert_into(draft_attachments::table)
+                .values(NewDraftAttachmentRow {
+                    draft_id: draft.get(),
+                    position: last.map_or(0, |last| last + 1),
+                    name: &file.name,
+                    mime_type: &file.mime_type,
+                    size: file.size,
+                    file: stored,
+                })
+                .returning(draft_attachments::id)
+                .get_result(conn)?;
+            Ok(Some(DraftAttachment {
+                id: DraftAttachmentId::new(id),
+                file: file.clone(),
+            }))
+        })
+    }
+
+    fn remove_attachment(&self, id: DraftAttachmentId) -> Result<(), DbError> {
+        let mut conn = self.pool.get()?;
+        let files: Vec<String> = diesel::delete(draft_attachments::table.find(id.get()))
+            .returning(draft_attachments::file)
+            .get_results(&mut conn)?;
+        self.files.remove(&files);
+        Ok(())
+    }
+
+    fn read_contents(&self, draft: DraftId) -> Result<Vec<(DraftAttachment, Vec<u8>)>, DbError> {
+        let mut conn = self.pool.get()?;
+        let rows: Vec<(DraftAttachmentRow, String)> = draft_attachments::table
+            .filter(draft_attachments::draft_id.eq(draft.get()))
+            .order(draft_attachments::position)
+            .select((DraftAttachmentRow::as_select(), draft_attachments::file))
+            .load(&mut conn)?;
+        // Other work can have the connection while the files are read.
+        drop(conn);
+        rows.into_iter()
+            .map(|(row, file)| Ok((row.into(), self.files.read(&file)?)))
+            .collect()
     }
 
     fn read_signatures(&self) -> Result<Vec<Signature>, DbError> {
@@ -268,6 +354,27 @@ impl ComposeRepository for DieselCompose {
         Ok(self.remove_draft(id)?)
     }
 
+    fn add_draft_attachment(
+        &self,
+        draft: DraftId,
+        file: &Attachment,
+        content: &[u8],
+    ) -> CoreResult<DraftAttachment> {
+        self.insert_attachment(draft, file, content)?
+            .ok_or(CoreError::NotFound("draft"))
+    }
+
+    fn remove_draft_attachment(&self, id: DraftAttachmentId) -> CoreResult<()> {
+        Ok(self.remove_attachment(id)?)
+    }
+
+    fn draft_attachment_contents(
+        &self,
+        draft: DraftId,
+    ) -> CoreResult<Vec<(DraftAttachment, Vec<u8>)>> {
+        Ok(self.read_contents(draft)?)
+    }
+
     fn list_signatures(&self) -> CoreResult<Vec<Signature>> {
         Ok(self.read_signatures()?)
     }
@@ -386,7 +493,43 @@ struct ContactSource {
     labels: String,
 }
 
-fn row_to_draft(row: DraftRow) -> Result<SavedDraft, DbError> {
+impl From<DraftAttachmentRow> for DraftAttachment {
+    fn from(row: DraftAttachmentRow) -> Self {
+        Self {
+            id: DraftAttachmentId::new(row.id),
+            file: Attachment {
+                name: row.name,
+                mime_type: row.mime_type,
+                size: row.size,
+            },
+        }
+    }
+}
+
+// Keeps the order of `rows`.
+fn rows_to_drafts(
+    conn: &mut SqliteConnection,
+    rows: Vec<DraftRow>,
+) -> Result<Vec<SavedDraft>, DbError> {
+    let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
+    let files = draft_attachments::table
+        .filter(draft_attachments::draft_id.eq_any(ids))
+        .order(draft_attachments::position)
+        .select(DraftAttachmentRow::as_select())
+        .load(conn)?;
+    let mut by_draft: HashMap<i64, Vec<DraftAttachment>> = HashMap::new();
+    for file in files {
+        by_draft.entry(file.draft_id).or_default().push(file.into());
+    }
+    rows.into_iter()
+        .map(|row| {
+            let attachments = by_draft.remove(&row.id).unwrap_or_default();
+            row_to_draft(row, attachments)
+        })
+        .collect()
+}
+
+fn row_to_draft(row: DraftRow, attachments: Vec<DraftAttachment>) -> Result<SavedDraft, DbError> {
     let body: DocJson = serde_json::from_str(&row.body_json)?;
     let reply = row.in_reply_to.map(|in_reply_to| ReplyContext {
         thread_remote_id: row.reply_thread,
@@ -410,6 +553,7 @@ fn row_to_draft(row: DraftRow) -> Result<SavedDraft, DbError> {
             body: body.into(),
             signature: row.signature_id.map(SignatureId::new),
             reply,
+            attachments,
         },
     })
 }
@@ -561,6 +705,7 @@ mod tests {
                 in_reply_to: "<b@example.com>".to_owned(),
                 references: vec!["<a@example.com>".to_owned(), "<b@example.com>".to_owned()],
             }),
+            attachments: vec![],
         }
     }
 
@@ -625,6 +770,55 @@ mod tests {
             compose.save_draft(Some(first), &Draft::new(account)),
             Err(CoreError::NotFound("draft"))
         );
+    }
+
+    #[test]
+    fn a_draft_keeps_its_files_in_order_until_they_are_removed() {
+        let db = Database::open_in_memory().unwrap();
+        let compose = db.compose();
+        let account = add_account(&db, "sam@example.com");
+        let mut draft = draft(account);
+        let id = compose.save_draft(None, &draft).unwrap();
+        let other = compose.save_draft(None, &Draft::new(account)).unwrap();
+        let add = |draft, name: &str, content: &[u8]| {
+            let file = Attachment {
+                name: name.to_owned(),
+                mime_type: "application/pdf".to_owned(),
+                size: i64::try_from(content.len()).unwrap(),
+            };
+            compose.add_draft_attachment(draft, &file, content)
+        };
+        let saved = || compose.get_draft(id).unwrap().unwrap().draft;
+
+        let first = add(id, "r\u{e9}sum\u{e9}.pdf", b"\0\xff one").unwrap();
+        let elsewhere = add(other, "notes.pdf", b"x").unwrap();
+        let second = add(id, "empty.pdf", b"").unwrap();
+        let third = add(id, "empty.pdf", b"").unwrap();
+        // Saving does not touch the files, whatever the draft says about them.
+        compose.save_draft(Some(id), &draft).unwrap();
+        draft.attachments = vec![first.clone(), second.clone(), third.clone()];
+        assert_eq!(saved(), draft);
+
+        compose.remove_draft_attachment(second.id).unwrap();
+        compose.remove_draft_attachment(second.id).unwrap();
+        let fourth = add(id, "late.pdf", b"4").unwrap();
+        draft.attachments = vec![first.clone(), third.clone(), fourth.clone()];
+        assert_eq!(saved(), draft);
+        assert_eq!(
+            compose.draft_attachment_contents(id).unwrap(),
+            [
+                (first, b"\0\xff one".to_vec()),
+                (third, vec![]),
+                (fourth, b"4".to_vec()),
+            ]
+        );
+
+        compose.delete_draft(id).unwrap();
+        assert!(compose.draft_attachment_contents(id).unwrap().is_empty());
+        assert_eq!(add(id, "late.pdf", b"4"), Err(CoreError::NotFound("draft")));
+        let listed = compose.list_drafts(account).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].draft.attachments, [elsewhere]);
     }
 
     #[test]

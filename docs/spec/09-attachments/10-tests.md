@@ -16,6 +16,8 @@
 - A draft's files round-trip through the db crate with their order, names, types and bytes.
 - Saving a draft again keeps its files, and deleting the draft or its account removes them.
 - `list_drafts` returns the files' details without loading their content.
+- Opening the database deletes copies without a row, and keeps the others.
+- A missing copy fails with `AttachmentMissing`, and the file can still be taken off the draft.
 - A body stored without a list reads back as `None`, and one stored with an empty list as `Some`.
 
 ### 2. Attaching

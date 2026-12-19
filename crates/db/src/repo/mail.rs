@@ -5,18 +5,20 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
 use diesel::upsert::excluded;
 use paperplane_core::{
-    AccountId, CoreError, CoreResult, Label, LabelId, LabelKind, MailRepository, MessageBatch,
-    MessageBody, MessageHeader, MessageId, NewLabel, NewMessage, ReplyHeaders, SystemLabel, Thread,
-    ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
+    AccountId, Attachment, CoreError, CoreResult, Label, LabelId, LabelKind, MailRepository,
+    MessageAttachment, MessageBatch, MessageBody, MessageHeader, MessageId, NewLabel, NewMessage,
+    ReplyHeaders, SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId, ThreadSummary,
+    Timestamp,
 };
 
 use crate::error::DbError;
 use crate::models::{
-    BodyRow, LabelRow, MessageRow, NewBodyRow, NewLabelRow, NewMessageRow, NewThreadRow, ThreadRow,
+    BodyRow, LabelRow, MessageAttachmentRow, MessageRow, NewBodyRow, NewLabelRow,
+    NewMessageAttachmentRow, NewMessageRow, NewThreadRow, ThreadRow,
 };
 use crate::pool::DbPool;
 use crate::repo::{search, sync_state};
-use crate::schema::{bodies, labels, message_labels, messages, threads};
+use crate::schema::{bodies, labels, message_attachments, message_labels, messages, threads};
 
 // CROSS JOIN fixes the join order. With a plain JOIN, SQLite rescans the whole label for
 // every thread: 800 ms instead of 1 ms on 50,000 messages.
@@ -338,10 +340,18 @@ impl DieselMail {
             .select(BodyRow::as_select())
             .first(&mut conn)
             .optional()?;
-        Ok(row.map(|row| MessageBody {
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let attachments = row
+            .attachments_known
+            .then(|| read_attachments(&mut conn, row.message_id))
+            .transpose()?;
+        Ok(Some(MessageBody {
             text: row.text.unwrap_or_default(),
             html: row.html,
             raw_size: row.raw_size,
+            attachments,
         }))
     }
 
@@ -357,14 +367,25 @@ impl DieselMail {
             let Some((id, _)) = find_message(conn, account.get(), message)? else {
                 return Ok(false);
             };
-            diesel::replace_into(bodies::table)
+            // Not REPLACE, which would reset `attachments_known`.
+            diesel::insert_into(bodies::table)
                 .values(NewBodyRow {
                     message_id: id,
                     text: &body.text,
                     html: body.html.as_deref(),
                     raw_size: body.raw_size,
                 })
+                .on_conflict(bodies::message_id)
+                .do_update()
+                .set((
+                    bodies::text.eq(excluded(bodies::text)),
+                    bodies::html.eq(excluded(bodies::html)),
+                    bodies::raw_size.eq(excluded(bodies::raw_size)),
+                ))
                 .execute(conn)?;
+            if let Some(attachments) = &body.attachments {
+                write_attachments(conn, id, attachments)?;
+            }
             diesel::update(messages::table.find(id))
                 .set(messages::has_body.eq(true))
                 .execute(conn)?;
@@ -532,6 +553,60 @@ fn find_or_add_thread(
         })
         .returning(threads::id)
         .get_result(conn)
+}
+
+fn read_attachments(
+    conn: &mut SqliteConnection,
+    message: i64,
+) -> Result<Vec<MessageAttachment>, DbError> {
+    message_attachments::table
+        .filter(message_attachments::message_id.eq(message))
+        .order(message_attachments::position)
+        .select(MessageAttachmentRow::as_select())
+        .load(conn)?
+        .into_iter()
+        .map(|row| {
+            let position = u32::try_from(row.position).map_err(|_| {
+                DbError::unknown_value("message_attachments.position", &row.position.to_string())
+            })?;
+            Ok(MessageAttachment {
+                position,
+                file: Attachment {
+                    name: row.name,
+                    mime_type: row.mime_type,
+                    size: row.size,
+                },
+                inline: row.inline,
+            })
+        })
+        .collect()
+}
+
+fn write_attachments(
+    conn: &mut SqliteConnection,
+    message: i64,
+    attachments: &[MessageAttachment],
+) -> Result<(), DbError> {
+    let old = message_attachments::table.filter(message_attachments::message_id.eq(message));
+    diesel::delete(old).execute(conn)?;
+    let rows: Vec<_> = attachments
+        .iter()
+        .map(|attachment| NewMessageAttachmentRow {
+            message_id: message,
+            position: i64::from(attachment.position),
+            name: &attachment.file.name,
+            mime_type: &attachment.file.mime_type,
+            size: attachment.file.size,
+            inline: attachment.inline,
+        })
+        .collect();
+    diesel::insert_into(message_attachments::table)
+        .values(&rows)
+        .execute(conn)?;
+    diesel::update(bodies::table.find(message))
+        .set(bodies::attachments_known.eq(true))
+        .execute(conn)?;
+    Ok(())
 }
 
 // Leaves `has_body` alone, so syncing a message again keeps its downloaded body.
@@ -713,6 +788,7 @@ mod tests {
             text: text.to_owned(),
             html: Some(format!("<p>{text}</p>")),
             raw_size: 100,
+            attachments: None,
         }
     }
 
@@ -1002,6 +1078,54 @@ mod tests {
         assert_eq!(thread.account, account);
         assert!(thread.messages[0].has_body);
         assert_eq!((hits(&db, "tea"), hits(&db, "cafe")), (0, 1));
+    }
+
+    #[test]
+    fn a_body_keeps_its_list_of_files_until_a_new_one_comes() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let mail = db.mail();
+        mail.upsert_messages(account, &batch(&[message("1", "t1", 1000, &[])]))
+            .unwrap();
+        let file = |position, name: &str, inline| MessageAttachment {
+            position,
+            file: Attachment {
+                name: name.to_owned(),
+                mime_type: "image/png".to_owned(),
+                size: 7,
+            },
+            inline,
+        };
+        let with = |text: &str, attachments| MessageBody {
+            attachments,
+            ..body(text)
+        };
+        let stored = || mail.get_body(account, "1").unwrap().unwrap();
+
+        mail.set_body(account, "1", &body("tea")).unwrap();
+        assert_eq!(stored().attachments, None, "nobody has looked");
+
+        let two = vec![file(0, "a.png", false), file(1, "b.png", true)];
+        mail.set_body(account, "1", &with("tea", Some(two.clone())))
+            .unwrap();
+        let without_html = MessageBody {
+            html: None,
+            ..body("cafe")
+        };
+        mail.set_body(account, "1", &without_html).unwrap();
+        assert_eq!(
+            stored(),
+            MessageBody {
+                attachments: Some(two),
+                ..without_html
+            }
+        );
+
+        for list in [vec![file(0, "c.png", false)], vec![]] {
+            mail.set_body(account, "1", &with("cafe", Some(list.clone())))
+                .unwrap();
+            assert_eq!(stored().attachments, Some(list));
+        }
     }
 
     #[test]

@@ -7,10 +7,11 @@ use paperplane_core::{
 };
 
 use crate::error::DbError;
+use crate::files::DraftFiles;
 use crate::models::{AccountRow, NewAccountRow};
 use crate::pool::DbPool;
 use crate::repo::search;
-use crate::schema::accounts;
+use crate::schema::{accounts, draft_attachments, drafts};
 
 define_sql_function! {
     fn coalesce(first: Nullable<Binary>, second: Nullable<Binary>) -> Nullable<Binary>;
@@ -18,11 +19,12 @@ define_sql_function! {
 
 pub(crate) struct DieselAccounts {
     pool: DbPool,
+    files: DraftFiles,
 }
 
 impl DieselAccounts {
-    pub(crate) fn new(pool: DbPool) -> Self {
-        Self { pool }
+    pub(crate) fn new(pool: DbPool, files: DraftFiles) -> Self {
+        Self { pool, files }
     }
 
     fn upsert(&self, account: &NewAccount) -> Result<Account, DbError> {
@@ -97,10 +99,17 @@ impl DieselAccounts {
 
     fn remove(&self, id: AccountId) -> Result<(), DbError> {
         let mut conn = self.pool.get()?;
-        conn.immediate_transaction(|conn| {
+        let files: Vec<String> = conn.immediate_transaction(|conn| {
+            let files = draft_attachments::table
+                .inner_join(drafts::table)
+                .filter(drafts::account_id.eq(id.get()))
+                .select(draft_attachments::file)
+                .load(conn)?;
             search::remove_account(conn, id.get())?;
-            diesel::delete(accounts::table.find(id.get())).execute(conn)
+            diesel::delete(accounts::table.find(id.get())).execute(conn)?;
+            diesel::QueryResult::Ok(files)
         })?;
+        self.files.remove(&files);
         Ok(())
     }
 }

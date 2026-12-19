@@ -23,13 +23,16 @@
 - Add `attachments: Option<Vec<MessageAttachment>>` to `MessageBody`, where `None` means nobody has looked yet.
 
 ### 2. Where the bytes live
-- Keep a draft's files in SQLite as BLOBs, in a table of their own.
-- A row there goes with its draft through `ON DELETE CASCADE`, so no file can be orphaned on disk.
-- The 25 MB limit from step 02 keeps the table small, and SQLite reuses the pages once a draft is sent.
+- Keep a copy of each draft file in the `attachments` folder beside `paperplane.db`, which the db crate owns.
+- Give each copy a random name, since SQLite reuses the ids of deleted rows and a picked name must never become a path.
+- Write and sync the copy before adding its row, and delete the row before its copy.
+- A crash can then only leave a copy without a row, which the db crate deletes when it opens the database.
+- Delete the copies when their draft or account goes, since `ON DELETE CASCADE` removes only the rows.
+- Keep the content in memory for an in-memory database, so tests leave no files.
 - Keep no bytes of received files, since the provider still has them and step 07 downloads them when asked.
 
 ### 3. Migration
-- Add `draft_attachments (id, draft_id, position, name, mime_type, size, content BLOB)`.
+- Add `draft_attachments (id, draft_id, position, name, mime_type, size, file)`, where `file` names the copy.
 - Reference `drafts (id)` with `ON DELETE CASCADE`, and index `(draft_id, position)`.
 - Add `message_attachments (message_id, position, name, mime_type, size, inline)` with both ids as the primary key.
 - Reference `messages (id)` with `ON DELETE CASCADE`.
@@ -38,10 +41,11 @@
 ### 4. Compose port
 - `save_draft` keeps writing the draft's own row only, and ignores `Draft::attachments`.
 - A draft is updated in place, never replaced, so saving it cannot cascade into its files.
-- `get_draft` and `list_drafts` fill `attachments` without reading the `content` column.
+- `get_draft` and `list_drafts` fill `attachments` without reading any copy.
 - Add `add_draft_attachment(draft, file: &Attachment, content: &[u8]) -> DraftAttachment`, which fails with `CoreError::NotFound` for a deleted draft.
 - Add `remove_draft_attachment(id)`, which succeeds even if no file has this id.
 - Add `draft_attachment_contents(draft) -> Vec<(DraftAttachment, Vec<u8>)>`, in position order, for sending.
+- It fails with `CoreError::AttachmentMissing` when a copy is gone, so a message never goes out without its file.
 
 ### 5. Mail port
 - `set_body` replaces the message's rows in `message_attachments` when `attachments` is `Some`, and sets `attachments_known`.
@@ -50,5 +54,5 @@
 - Add the same behaviour to `InMemoryCompose` and `InMemoryMail` in `test_support.rs`.
 
 ### 6. Events
-- Emit `CoreEvent::DraftsChanged` after a file is added or removed, as saving a draft does.
-- Emit `CoreEvent::MailChanged` after a body's list of files is stored, as storing a body does.
+- Step 02's service calls emit `CoreEvent::DraftsChanged` after a file is added or removed, as saving a draft does.
+- Storing a body's list of files emits nothing, since `MailService::body` returns the list with the body.
