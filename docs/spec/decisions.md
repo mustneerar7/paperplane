@@ -59,5 +59,18 @@
 - The db crate uses serde_json to store a draft's formatted body, so core keeps no serde derives.
 - unicode-segmentation 1.14 finds grapheme boundaries for text input, and GPUI already depends on it.
 
+## Attachments (checked 2026-12-19)
+- Gmail's API description gives `messages.send` an upload path, `/upload/gmail/v1/users/{userId}/messages/send`.
+- That upload accepts `message/*` and at most 36,700,160 bytes.
+- Google's upload guide lists `uploadType` as `media`, `multipart` or `resumable`, and suggests the first for 5 MB or less.
+- A `multipart` upload is `multipart/related`, with a JSON part and then a `message/rfc822` part of raw bytes.
+- Gmail adds a message to a thread only with `threadId`, RFC 2822 reply headers and a matching subject.
+- Gmail's help gives 25 MB as the attachment limit for personal accounts, and Workspace admins set their own.
+- `format=metadata` returns ids, labels and headers only, so sync cannot see whether a message has files.
+- Received files are read from the `format=raw` download by position, so no attachment ids are stored.
+- A draft's files are BLOBs in SQLite, so the cascade from `drafts` removes them and nothing is orphaned on disk.
+- mime_guess 2.0 guesses a picked file's type from its extension.
+- Not yet checked: that the API takes 25 MB of files for a personal account, and `threadId` in a multipart upload.
+
 ## Crate names
 - Package names carry a prefix (`paperplane-core`), because a crate called `core` would shadow std's `core`.
