@@ -94,7 +94,7 @@ impl AuthError {
             Self::StateMismatch => "Sign-in could not be verified, so please try again.",
             Self::NoRefreshToken => "Sign-in did not complete, so please try again.",
             Self::MissingScope => {
-                "Paperplane needs permission to read and change your mail. Sign in again and tick the Gmail box."
+                "Paperplane needs permission to read and change your mail. Sign in again and allow access to Gmail."
             }
             Self::Expired => "Your sign-in has expired, so please sign in again.",
             Self::TimedOut => "Sign-in took too long, so please try again.",

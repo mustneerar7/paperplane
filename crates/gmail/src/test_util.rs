@@ -96,7 +96,20 @@ pub(crate) async fn mount_profile(server: &MockServer, userinfo: (u16, &str), gm
 
 /// A fake Google where a whole sign-in succeeds, profile picture included.
 pub(crate) async fn google_server() -> MockServer {
-    let server = token_server(200, GOOD_TOKEN_RESPONSE).await;
+    google_server_with(&[GOOD_TOKEN_RESPONSE]).await
+}
+
+/// As `google_server`, but it answers the token requests with `tokens`, one each.
+pub(crate) async fn google_server_with(tokens: &[&str]) -> MockServer {
+    let server = MockServer::start().await;
+    for body in tokens {
+        Mock::given(method("POST"))
+            .and(path("/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(*body, "application/json"))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+    }
     let userinfo = USERINFO_RESPONSE.replace(
         r#""name": "Ada Lovelace""#,
         &format!(

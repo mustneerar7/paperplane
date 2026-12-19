@@ -12,14 +12,14 @@ use oauth2::{
     PkceCodeChallenge, PkceCodeVerifier, RedirectUrl, Scope, TokenUrl,
 };
 use paperplane_core::{
-    AccessGrant, AccountStatus, AuthProvider, CoreResult, LoginOutcome, LoginSession, NewAccount,
-    ProviderFuture, ProviderKind, Secret,
+    AccessGrant, AccountStatus, AuthError, AuthProvider, CoreResult, LoginOutcome, LoginSession,
+    NewAccount, ProviderFuture, ProviderKind, Secret,
 };
 
 use crate::config::GoogleClientConfig;
-use crate::loopback::Loopback;
-use crate::profile::{GMAIL_PROFILE_URL, USERINFO_URL};
-use crate::token::{GMAIL_MODIFY, REVOKE_URL};
+use crate::loopback::{Browser, Loopback};
+use crate::profile::{GMAIL_PROFILE_URL, Profile, USERINFO_URL};
+use crate::token::{GMAIL_MODIFY, REVOKE_URL, TokenSet};
 
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
@@ -118,24 +118,7 @@ impl GoogleAuth {
         // 127.0.0.1, not localhost, as Google recommends for loopback redirects.
         let redirect = RedirectUrl::new(format!("http://127.0.0.1:{}", loopback.port()))
             .expect("a loopback URL with a port is valid");
-        let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
-
-        let mut request = self
-            .oauth
-            .authorize_url(CsrfToken::new_random)
-            .set_redirect_uri(Cow::Borrowed(&redirect))
-            .add_scopes(SCOPES.map(|scope| Scope::new(scope.to_owned())))
-            .set_pkce_challenge(challenge)
-            // `offline` is what makes Google return a refresh token, and `consent` makes it
-            // return one again when an account that already granted access signs in.
-            .add_extra_param("access_type", "offline")
-            .add_extra_param("prompt", "consent")
-            .add_extra_param("include_granted_scopes", "true");
-        if let Some(hint) = login_hint {
-            request = request.add_extra_param("login_hint", hint);
-        }
-        let (url, state) = request.url();
-
+        let (url, state, verifier) = self.consent_url(&redirect, &SCOPES, login_hint);
         let pending = PendingLogin {
             auth: self.clone(),
             loopback,
@@ -144,6 +127,31 @@ impl GoogleAuth {
             redirect,
         };
         Ok((url, pending))
+    }
+
+    /// Where to ask for `scopes`, and the secrets that go with the answer.
+    fn consent_url(
+        &self,
+        redirect: &RedirectUrl,
+        scopes: &[&str],
+        login_hint: Option<&str>,
+    ) -> (Url, CsrfToken, PkceCodeVerifier) {
+        let (challenge, verifier) = PkceCodeChallenge::new_random_sha256();
+        let mut request = self
+            .oauth
+            .authorize_url(CsrfToken::new_random)
+            .set_redirect_uri(Cow::Borrowed(redirect))
+            .add_scopes(scopes.iter().map(|scope| Scope::new((*scope).to_owned())))
+            .set_pkce_challenge(challenge)
+            // `offline` is what makes Google return a refresh token, and `consent` makes it
+            // return one again when an account that already granted access signs in.
+            .add_extra_param("access_type", "offline")
+            .add_extra_param("prompt", "consent");
+        if let Some(hint) = login_hint {
+            request = request.add_extra_param("login_hint", hint);
+        }
+        let (url, state) = request.url();
+        (url, state, verifier)
     }
 }
 
@@ -185,21 +193,15 @@ pub struct PendingLogin {
 
 impl PendingLogin {
     /// Waits up to five minutes for the browser to come back with the code, swaps the code
-    /// for tokens, and checks who signed in.
+    /// for tokens, and checks who signed in. A user who left Gmail out is asked once more.
     pub async fn finish(self) -> CoreResult<LoginOutcome> {
-        let Self {
-            auth,
-            loopback,
-            state,
-            verifier,
-            redirect,
-        } = self;
-        let code = loopback.wait_for_code(&state, LOGIN_TIMEOUT).await?;
-        // Free the port before the network calls.
-        drop(loopback);
-
-        let tokens = auth.exchange_code(code, verifier, &redirect).await?;
-        let profile = auth.fetch_profile(tokens.access_token()).await?;
+        let auth = self.auth.clone();
+        let mut browser = None;
+        let result = self.authorize(&mut browser).await;
+        if let Some(browser) = browser {
+            browser.show_result(result.as_ref().map(|_| ())).await;
+        }
+        let (tokens, profile) = result?;
         let avatar = match profile.picture() {
             Some(url) => auth.fetch_avatar(url).await,
             None => None,
@@ -216,6 +218,51 @@ impl PendingLogin {
             },
             refresh_token: Secret::new(tokens.refresh_token().secret().as_str()),
         })
+    }
+
+    /// Leaves in `browser` the tab that still needs to hear the result.
+    async fn authorize(self, browser: &mut Option<Browser>) -> CoreResult<(TokenSet, Profile)> {
+        let mut tokens = self
+            .next_tokens(&self.state, &self.verifier, browser)
+            .await?;
+        let identity = self.auth.fetch_identity(tokens.access_token()).await?;
+
+        if !tokens.can_read_mail() {
+            // Easy to miss: next to the sign-in scopes, Gmail is a box the user has to tick.
+            // Asked for alone, it is a plain yes or no.
+            tracing::info!("the user left out access to Gmail, so asking for it alone");
+            let (url, state, verifier) =
+                self.auth
+                    .consent_url(&self.redirect, &[GMAIL_MODIFY], Some(&identity.email));
+            if let Some(browser) = browser.take() {
+                browser.send_to(&url).await;
+            }
+            tokens = self.next_tokens(&state, &verifier, browser).await?;
+            if !tokens.can_read_mail() {
+                tracing::info!("the user left out access to Gmail again");
+                return Err(AuthError::MissingScope.into());
+            }
+        }
+
+        let profile = self
+            .auth
+            .fetch_profile(identity, tokens.access_token())
+            .await?;
+        Ok((tokens, profile))
+    }
+
+    async fn next_tokens(
+        &self,
+        state: &CsrfToken,
+        verifier: &PkceCodeVerifier,
+        browser: &mut Option<Browser>,
+    ) -> CoreResult<TokenSet> {
+        let (code, tab) = self.loopback.wait_for_code(state, LOGIN_TIMEOUT).await?;
+        *browser = Some(tab);
+        let verifier = PkceCodeVerifier::new(verifier.secret().clone());
+        self.auth
+            .exchange_code(code, verifier, &self.redirect)
+            .await
     }
 }
 
@@ -253,7 +300,6 @@ mod tests {
         assert_eq!(q["redirect_uri"], format!("http://127.0.0.1:{port}"));
         assert_eq!(q["access_type"], "offline");
         assert_eq!(q["prompt"], "consent");
-        assert_eq!(q["include_granted_scopes"], "true");
         assert_eq!(q["state"], *pending.state.secret());
 
         let mut scopes: Vec<&str> = q["scope"].split(' ').collect();
@@ -311,13 +357,18 @@ mod tests {
         assert!(!debug.contains("s3cret"), "{debug}");
     }
 
-    /// Plays the browser: sends Google's redirect for `url` to the loopback listener.
-    fn redirect_browser(url: &Url) -> tokio::task::JoinHandle<()> {
+    /// Plays the browser: sends Google's redirect for `url` to the loopback listener, and
+    /// returns what it answers.
+    fn redirect_browser(url: &Url) -> tokio::task::JoinHandle<String> {
+        redirect_with(url, "code=4%2Fabc&scope=email")
+    }
+
+    fn redirect_with(url: &Url, answer: &str) -> tokio::task::JoinHandle<String> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let q = query(url);
         let redirect = Url::parse(&q["redirect_uri"]).unwrap();
-        let target = format!("/?state={}&code=4%2Fabc&scope=email", q["state"]);
+        let target = format!("/?state={}&{answer}", q["state"]);
         tokio::spawn(async move {
             let mut stream = tokio::net::TcpStream::connect((
                 redirect.host_str().unwrap(),
@@ -329,7 +380,110 @@ mod tests {
             stream.write_all(request.as_bytes()).await.unwrap();
             let mut response = String::new();
             stream.read_to_string(&mut response).await.unwrap();
+            response
         })
+    }
+
+    /// The consent page the browser is sent on to.
+    fn next_page(response: &str) -> Url {
+        assert!(response.starts_with("HTTP/1.1 302 "), "{response}");
+        let location = response
+            .lines()
+            .find_map(|line| line.strip_prefix("Location: "));
+        Url::parse(location.unwrap()).unwrap()
+    }
+
+    const WITHOUT_GMAIL: &str = r#"{"access_token":"ya29.identity","expires_in":3599,
+        "refresh_token":"1//identity","scope":"openid email profile","token_type":"Bearer"}"#;
+    const ONLY_GMAIL: &str = r#"{"access_token":"ya29.gmail","expires_in":3599,
+        "refresh_token":"1//gmail","token_type":"Bearer",
+        "scope":"https://www.googleapis.com/auth/gmail.modify"}"#;
+
+    #[tokio::test]
+    async fn leaving_out_gmail_asks_for_it_alone_in_the_same_tab() {
+        let server = test_util::google_server_with(&[WITHOUT_GMAIL, ONLY_GMAIL]).await;
+        let auth = test_util::auth_for(&server);
+        let (first, pending) = auth.start_login(None).await.unwrap();
+        let login = tokio::spawn(pending.finish());
+
+        let second = next_page(&redirect_browser(&first).await.unwrap());
+        let (before, after) = (query(&first), query(&second));
+        assert_eq!(after["scope"], GMAIL_MODIFY);
+        assert_eq!(after["login_hint"], "ada@example.com");
+        assert_eq!(after["redirect_uri"], before["redirect_uri"]);
+        assert_ne!(after["state"], before["state"]);
+        assert_ne!(after["code_challenge"], before["code_challenge"]);
+
+        let page = redirect_browser(&second).await.unwrap();
+        assert!(page.contains("You're signed in."), "{page}");
+        let outcome = login.await.unwrap().unwrap();
+        let name = outcome.account.display_name.as_deref();
+        assert_eq!(name, Some("Ada Lovelace"));
+        assert!(outcome.account.avatar.is_some());
+        assert_eq!(outcome.account.scopes, [GMAIL_MODIFY]);
+        assert_eq!(outcome.refresh_token.expose(), "1//gmail");
+
+        // Each token can only do its own part.
+        let requests = server.received_requests().await.unwrap();
+        let token_for = |path: &str| {
+            let request = requests.iter().find(|r| r.url.path() == path).unwrap();
+            request.headers["authorization"].to_str().unwrap()
+        };
+        assert_eq!(token_for("/userinfo"), "Bearer ya29.identity");
+        let mailbox = token_for("/gmail/v1/users/me/profile");
+        assert_eq!(mailbox, "Bearer ya29.gmail");
+        let verifiers: Vec<String> = requests
+            .iter()
+            .filter(|r| r.url.path() == "/token")
+            .map(|r| {
+                let form = oauth2::url::form_urlencoded::parse(&r.body);
+                let verifier = form.into_owned().find(|(key, _)| key == "code_verifier");
+                let verifier = PkceCodeVerifier::new(verifier.unwrap().1);
+                let challenge = PkceCodeChallenge::from_code_verifier_sha256(&verifier);
+                challenge.as_str().to_owned()
+            })
+            .collect();
+        let challenges = [&before, &after].map(|q| q["code_challenge"].clone());
+        assert_eq!(verifiers, challenges);
+    }
+
+    #[tokio::test]
+    async fn leaving_out_gmail_twice_fails_and_says_so() {
+        let server = test_util::google_server_with(&[WITHOUT_GMAIL, WITHOUT_GMAIL]).await;
+        let auth = test_util::auth_for(&server);
+        let (first, pending) = auth.start_login(None).await.unwrap();
+        let login = tokio::spawn(pending.finish());
+        let second = next_page(&redirect_browser(&first).await.unwrap());
+        let page = redirect_browser(&second).await.unwrap();
+        assert!(page.contains("needs permission"), "{page}");
+        let error = login.await.unwrap().unwrap_err();
+        assert_eq!(error, AuthError::MissingScope.into());
+    }
+
+    #[tokio::test]
+    async fn refusing_gmail_on_the_second_page_cancels() {
+        let server = test_util::google_server_with(&[WITHOUT_GMAIL]).await;
+        let auth = test_util::auth_for(&server);
+        let (first, pending) = auth.start_login(None).await.unwrap();
+        let login = tokio::spawn(pending.finish());
+        let second = next_page(&redirect_browser(&first).await.unwrap());
+        let page = redirect_with(&second, "error=access_denied").await.unwrap();
+        assert!(page.contains("Sign-in was cancelled."), "{page}");
+        let error = login.await.unwrap().unwrap_err();
+        assert_eq!(error, AuthError::Denied.into());
+    }
+
+    #[tokio::test]
+    async fn a_failed_exchange_does_not_say_signed_in() {
+        let server = test_util::token_server(400, r#"{"error":"invalid_grant"}"#).await;
+        let auth = test_util::auth_for(&server);
+        let (url, pending) = auth.start_login(None).await.unwrap();
+        let browser = redirect_browser(&url);
+        let error = pending.finish().await.unwrap_err();
+        assert_eq!(error, AuthError::Expired.into());
+        let page = browser.await.unwrap();
+        assert!(page.contains("Your sign-in has expired"), "{page}");
+        assert!(!page.contains("You're signed in."), "{page}");
     }
 
     #[tokio::test]

@@ -7,7 +7,7 @@ use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::time::Duration;
 
-use oauth2::url::form_urlencoded;
+use oauth2::url::{Url, form_urlencoded};
 use oauth2::{AuthorizationCode, CsrfToken};
 use paperplane_core::{AuthError, CoreError, CoreResult};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -47,13 +47,14 @@ impl Loopback {
         self.port
     }
 
-    /// Waits for the redirect that carries `expected` as its state, and returns its code.
-    /// Any other path gets a 404 and the wait goes on. Dropping the future stops the wait.
+    /// Waits for the redirect that carries `expected` as its state, and returns its code and
+    /// the browser, which still needs an answer. Any other path gets a 404 and the wait goes
+    /// on. Dropping the future stops the wait.
     pub(crate) async fn wait_for_code(
         &self,
         expected: &CsrfToken,
         timeout: Duration,
-    ) -> CoreResult<AuthorizationCode> {
+    ) -> CoreResult<(AuthorizationCode, Browser)> {
         match tokio::time::timeout(timeout, self.accept_until_redirect(expected)).await {
             Ok(result) => result,
             Err(_) => {
@@ -63,7 +64,10 @@ impl Loopback {
         }
     }
 
-    async fn accept_until_redirect(&self, expected: &CsrfToken) -> CoreResult<AuthorizationCode> {
+    async fn accept_until_redirect(
+        &self,
+        expected: &CsrfToken,
+    ) -> CoreResult<(AuthorizationCode, Browser)> {
         // Dropping the set when this returns aborts any connection still being read.
         let mut connections = JoinSet::new();
         loop {
@@ -85,6 +89,21 @@ impl Loopback {
     }
 }
 
+/// The tab that brought the code, waiting to hear how the sign-in went.
+#[derive(Debug)]
+pub(crate) struct Browser(TcpStream);
+
+impl Browser {
+    pub(crate) async fn show_result(mut self, result: Result<(), &CoreError>) {
+        show_result(&mut self.0, result).await;
+    }
+
+    pub(crate) async fn send_to(mut self, url: &Url) {
+        let head = format!("HTTP/1.1 302 Found\r\nLocation: {url}");
+        write_response(&mut self.0, &head, "").await;
+    }
+}
+
 /// What one request to the listener turned out to be.
 #[derive(Debug)]
 enum Request {
@@ -94,11 +113,12 @@ enum Request {
     Redirect(CoreResult<AuthorizationCode>),
 }
 
-/// Answers one connection, returning the login's result if it was the redirect.
+/// Handles one connection, returning the login's result if it was the redirect. Only a
+/// redirect with a code is left unanswered.
 async fn handle_connection(
     mut stream: TcpStream,
     expected: CsrfToken,
-) -> Option<CoreResult<AuthorizationCode>> {
+) -> Option<CoreResult<(AuthorizationCode, Browser)>> {
     let target = match tokio::time::timeout(READ_TIMEOUT, read_target(&mut stream)).await {
         Ok(Ok(Some(target))) => target,
         // Closed, too slow, not HTTP or not a GET: nothing to answer.
@@ -109,13 +129,10 @@ async fn handle_connection(
             respond(&mut stream, "404 Not Found", "Not found.").await;
             None
         }
-        Request::Redirect(result) => {
-            let page = match &result {
-                Ok(_) => format!("{SIGNED_IN} {CLOSE_TAB}"),
-                Err(e) => format!("{} {CLOSE_TAB}", e.user_message()),
-            };
-            respond(&mut stream, "200 OK", &page).await;
-            Some(result)
+        Request::Redirect(Ok(code)) => Some(Ok((code, Browser(stream)))),
+        Request::Redirect(Err(e)) => {
+            show_result(&mut stream, Err(&e)).await;
+            Some(Err(e))
         }
     }
 }
@@ -177,14 +194,23 @@ fn parse_request(target: &str, expected: &CsrfToken) -> Request {
     Request::Redirect(Ok(AuthorizationCode::new(code)))
 }
 
+async fn show_result(stream: &mut TcpStream, result: Result<(), &CoreError>) {
+    let message = result.map_or_else(CoreError::user_message, |()| SIGNED_IN);
+    respond(stream, "200 OK", &format!("{message} {CLOSE_TAB}")).await;
+}
+
 async fn respond(stream: &mut TcpStream, status: &str, message: &str) {
     let body = format!(
         "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>Paperplane</title></head>\
          <body style=\"font-family: -apple-system, sans-serif; margin: 4em auto; max-width: 32em\">\
          <p>{message}</p></body></html>"
     );
+    write_response(stream, &format!("HTTP/1.1 {status}"), &body).await;
+}
+
+async fn write_response(stream: &mut TcpStream, head: &str, body: &str) {
     let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\n\
+        "{head}\r\nContent-Type: text/html; charset=utf-8\r\n\
          Content-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
@@ -220,6 +246,13 @@ mod tests {
         response
     }
 
+    /// Waits for the code, and tells the browser the sign-in worked.
+    async fn wait(loopback: &Loopback, timeout: Duration) -> CoreResult<AuthorizationCode> {
+        let (code, browser) = loopback.wait_for_code(&state(), timeout).await?;
+        browser.show_result(Ok(())).await;
+        Ok(code)
+    }
+
     #[tokio::test]
     async fn binds_a_free_loopback_port() {
         let first = Loopback::bind().await.unwrap();
@@ -237,7 +270,7 @@ mod tests {
         let browser =
             tokio::spawn(async move { get(port, "/?state=expected-state&code=4%2Fabc").await });
 
-        let code = loopback.wait_for_code(&state(), LONG).await.unwrap();
+        let code = wait(&loopback, LONG).await.unwrap();
         assert_eq!(code.secret(), "4/abc");
 
         let response = browser.await.unwrap();
@@ -251,7 +284,7 @@ mod tests {
         let port = loopback.port();
         let browser = tokio::spawn(async move { get(port, "/?state=forged&code=abc").await });
 
-        let error = loopback.wait_for_code(&state(), LONG).await.unwrap_err();
+        let error = wait(&loopback, LONG).await.unwrap_err();
         assert_eq!(error, CoreError::Auth(AuthError::StateMismatch));
         let response = browser.await.unwrap();
         assert!(response.contains("could not be verified"), "{response}");
@@ -263,7 +296,7 @@ mod tests {
         let port = loopback.port();
         tokio::spawn(async move { get(port, "/?code=abc").await });
 
-        let error = loopback.wait_for_code(&state(), LONG).await.unwrap_err();
+        let error = wait(&loopback, LONG).await.unwrap_err();
         assert_eq!(error, CoreError::Auth(AuthError::StateMismatch));
     }
 
@@ -276,7 +309,7 @@ mod tests {
                 async move { get(port, "/?error=access_denied&state=expected-state").await },
             );
 
-        let error = loopback.wait_for_code(&state(), LONG).await.unwrap_err();
+        let error = wait(&loopback, LONG).await.unwrap_err();
         assert_eq!(error, CoreError::Auth(AuthError::Denied));
         let response = browser.await.unwrap();
         assert!(response.contains("Sign-in was cancelled."), "{response}");
@@ -293,7 +326,7 @@ mod tests {
             (favicon, bare, redirect)
         });
 
-        let code = loopback.wait_for_code(&state(), LONG).await.unwrap();
+        let code = wait(&loopback, LONG).await.unwrap();
         assert_eq!(code.secret(), "abc");
         let (favicon, bare, redirect) = browser.await.unwrap();
         assert!(favicon.starts_with("HTTP/1.1 404"), "{favicon}");
@@ -313,7 +346,7 @@ mod tests {
             get(port, "/?state=expected-state&code=abc").await
         });
 
-        let code = loopback.wait_for_code(&state(), LONG).await.unwrap();
+        let code = wait(&loopback, LONG).await.unwrap();
         assert_eq!(code.secret(), "abc");
         browser.await.unwrap();
     }
@@ -336,7 +369,7 @@ mod tests {
             response
         });
 
-        let code = loopback.wait_for_code(&state(), LONG).await.unwrap();
+        let code = wait(&loopback, LONG).await.unwrap();
         assert_eq!(code.secret(), "abc");
         assert!(browser.await.unwrap().starts_with("HTTP/1.1 200"));
     }
@@ -344,8 +377,7 @@ mod tests {
     #[tokio::test]
     async fn gives_up_after_the_timeout() {
         let loopback = Loopback::bind().await.unwrap();
-        let error = loopback
-            .wait_for_code(&state(), Duration::from_millis(50))
+        let error = wait(&loopback, Duration::from_millis(50))
             .await
             .unwrap_err();
         assert_eq!(error, CoreError::Auth(AuthError::TimedOut));

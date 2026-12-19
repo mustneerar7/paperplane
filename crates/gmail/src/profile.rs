@@ -39,6 +39,14 @@ impl Profile {
     }
 }
 
+/// Who Google says signed in, with a verified address.
+#[derive(Debug)]
+pub(crate) struct Identity {
+    pub(crate) email: String,
+    display_name: Option<String>,
+    picture: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct UserInfo {
     email: Option<String>,
@@ -101,7 +109,7 @@ impl ErrorBody {
 }
 
 impl GoogleAuth {
-    pub(crate) async fn fetch_profile(&self, access_token: &AccessToken) -> CoreResult<Profile> {
+    pub(crate) async fn fetch_identity(&self, access_token: &AccessToken) -> CoreResult<Identity> {
         let info: UserInfo = self
             .get_json(&self.endpoints().userinfo, access_token, "userinfo")
             .await?;
@@ -113,7 +121,19 @@ impl GoogleAuth {
             tracing::warn!("Google says the account's email address is not verified");
             return Err(AuthError::UnsupportedAccount.into());
         }
+        Ok(Identity {
+            email,
+            display_name: info.name.filter(|name| !name.is_empty()),
+            picture: info.picture.filter(|url| !url.is_empty()),
+        })
+    }
 
+    /// Checks that the mailbox `access_token` opens belongs to `identity`.
+    pub(crate) async fn fetch_profile(
+        &self,
+        identity: Identity,
+        access_token: &AccessToken,
+    ) -> CoreResult<Profile> {
         let mailbox: GmailProfile = self
             .get_json(
                 &self.endpoints().gmail_profile,
@@ -122,15 +142,15 @@ impl GoogleAuth {
             )
             .await?;
         // A different address means a delegated or otherwise odd account.
-        if !mailbox.email_address.eq_ignore_ascii_case(&email) {
+        if !mailbox.email_address.eq_ignore_ascii_case(&identity.email) {
             tracing::warn!("the Gmail mailbox belongs to a different address than the sign-in");
             return Err(AuthError::UnsupportedAccount.into());
         }
 
         Ok(Profile {
-            email,
-            display_name: info.name.filter(|name| !name.is_empty()),
-            picture: info.picture.filter(|url| !url.is_empty()),
+            email: identity.email,
+            display_name: identity.display_name,
+            picture: identity.picture,
             history_id: mailbox.history_id,
         })
     }
@@ -187,10 +207,14 @@ mod tests {
     async fn fetch(userinfo: (u16, &str), gmail: (u16, &str)) -> (CoreResult<Profile>, MockServer) {
         let server = MockServer::start().await;
         test_util::mount_profile(&server, userinfo, gmail).await;
-        let result = test_util::auth_for(&server)
-            .fetch_profile(&AccessToken::new("ya29.access".to_owned()))
-            .await;
-        (result, server)
+        (fetch_from(&server).await, server)
+    }
+
+    async fn fetch_from(server: &MockServer) -> CoreResult<Profile> {
+        let auth = test_util::auth_for(server);
+        let token = AccessToken::new("ya29.access".to_owned());
+        let identity = auth.fetch_identity(&token).await?;
+        auth.fetch_profile(identity, &token).await
     }
 
     async fn gmail_calls(server: &MockServer) -> usize {
@@ -236,11 +260,7 @@ mod tests {
                 .mount(&server)
                 .await;
         }
-        let token = AccessToken::new("ya29.access".to_owned());
-        test_util::auth_for(&server)
-            .fetch_profile(&token)
-            .await
-            .unwrap();
+        fetch_from(&server).await.unwrap();
     }
 
     #[tokio::test]

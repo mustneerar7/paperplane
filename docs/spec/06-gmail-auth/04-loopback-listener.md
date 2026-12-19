@@ -31,8 +31,10 @@
 - On a mismatch, end with `AuthError::StateMismatch` and do not exchange the code.
 
 ### 5. Reply
-- Send a small HTML page saying "You can close this tab and return to Paperplane".
-- Close the connection, and drop the listener so the port is released.
+- Keep the tab waiting until the code is exchanged and the account checked, so it never says "signed in" too early.
+- Send a small HTML page with the result and "You can close this tab and return to Paperplane".
+- If access to Gmail was left out, redirect the tab to a second consent page instead (step 05).
+- Drop the listener when the login ends, so the port is released.
 
 ### 6. Cancel
 - Dropping the `PendingLogin` future stops the wait, so cancelling in the UI is just a drop.

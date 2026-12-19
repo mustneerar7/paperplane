@@ -21,10 +21,10 @@ use crate::profile::ErrorBody;
 
 pub(crate) const REVOKE_URL: &str = "https://oauth2.googleapis.com/revoke";
 
-/// The one scope Paperplane cannot work without. Users can untick it on the consent screen.
 /// What accounts signed in before Paperplane could change mail were asked for.
 const GMAIL_READONLY: &str = "https://www.googleapis.com/auth/gmail.readonly";
-/// Reading, changing and sending mail, but not deleting it for good.
+/// Reading, changing and sending mail, but not deleting it for good. The one scope Paperplane
+/// cannot work without, and one the consent screen lets users leave out.
 pub(crate) const GMAIL_MODIFY: &str = "https://www.googleapis.com/auth/gmail.modify";
 
 /// Taken off the token's lifetime, so it is refreshed before Google stops accepting it.
@@ -59,6 +59,12 @@ impl TokenSet {
     /// The scopes Google says the user granted, which may be fewer than were asked for.
     pub fn scopes(&self) -> &[String] {
         &self.scopes
+    }
+
+    pub(crate) fn can_read_mail(&self) -> bool {
+        self.scopes
+            .iter()
+            .any(|scope| scope == GMAIL_MODIFY || scope == GMAIL_READONLY)
     }
 }
 
@@ -162,11 +168,6 @@ fn token_set(response: &BasicTokenResponse, received_at: Instant) -> CoreResult<
         .scopes()
         .map(|scopes| scopes.iter().map(|scope| scope.to_string()).collect())
         .unwrap_or_default();
-    let can_read = |scope: &String| scope == GMAIL_MODIFY || scope == GMAIL_READONLY;
-    if !scopes.iter().any(can_read) {
-        tracing::info!(?scopes, "the user did not grant read access to Gmail");
-        return Err(AuthError::MissingScope.into());
-    }
 
     let lifetime = lifetime(response);
     tracing::info!(
@@ -257,6 +258,7 @@ mod tests {
         assert_eq!(tokens.refresh_token().secret(), "1//refresh");
         assert!(tokens.scopes().iter().any(|s| s == GMAIL_MODIFY));
         assert!(tokens.scopes().iter().any(|s| s == "openid"));
+        assert!(tokens.can_read_mail());
         // 3599 seconds from Google, less the 60-second margin.
         let lifetime = Duration::from_secs(3539);
         assert!(tokens.expires_at() >= before + lifetime);
@@ -291,19 +293,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_unticked_gmail_scope_is_an_error() {
+    async fn an_unticked_gmail_scope_cannot_read_mail() {
         let body = r#"{"access_token":"ya29.access","expires_in":3599,"token_type":"Bearer",
             "refresh_token":"1//refresh","scope":"openid email"}"#;
-        let error = exchange_against(200, body).await.unwrap_err();
-        assert_eq!(error, CoreError::Auth(AuthError::MissingScope));
+        let tokens = exchange_against(200, body).await.unwrap();
+        assert!(!tokens.can_read_mail());
     }
 
     #[tokio::test]
-    async fn no_scope_in_the_response_counts_as_missing() {
+    async fn no_scope_in_the_response_cannot_read_mail() {
         let body = r#"{"access_token":"ya29.access","expires_in":3599,"token_type":"Bearer",
             "refresh_token":"1//refresh"}"#;
-        let error = exchange_against(200, body).await.unwrap_err();
-        assert_eq!(error, CoreError::Auth(AuthError::MissingScope));
+        let tokens = exchange_against(200, body).await.unwrap();
+        assert!(!tokens.can_read_mail());
     }
 
     #[tokio::test]

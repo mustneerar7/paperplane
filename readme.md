@@ -64,7 +64,7 @@ Paperplane signs in to Gmail with your own Google OAuth client:
 
    The file is a secret: keep it out of git (`.gitignore` already lists it).
 4. Start Paperplane and choose **Sign in with Google**. On Google's consent page, tick the
-   box that lets Paperplane read your Gmail, or sign-in fails.
+   box that lets Paperplane read your Gmail. If you miss it, Google asks once more.
 
 Refresh tokens are kept in the macOS Keychain, under `dev.paperplane.Paperplane`.
 

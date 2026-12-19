@@ -29,7 +29,7 @@
 - Add `access_type=offline` so Google returns a refresh token.
 - Add `prompt=consent` so a repeat sign-in still returns a refresh token.
 - Add `login_hint=<email>` when re-authorising a known account.
-- Add `include_granted_scopes=true` to prepare for incremental scopes later.
+- Leave out `include_granted_scopes`, which Google does not support for desktop apps.
 
 ### 5. Result
 - Return the URL, plus a `PendingLogin` holding the verifier, the state and the listener.
