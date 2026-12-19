@@ -10,12 +10,15 @@ publish = false
 [dependencies]
 paperplane-core.workspace = true
 base64.workspace = true
+bytes.workspace = true
 fastrand.workspace = true
 futures.workspace = true
 mail-parser.workspace = true
 oauth2.workspace = true
 reqwest.workspace = true
 serde.workspace = true
+# Writes the JSON part of an upload; reqwest handles all other JSON itself.
+serde_json.workspace = true
 thiserror.workspace = true
 # net and io-util: the loopback listener that catches Google's redirect.
 tokio = { workspace = true, features = ["net", "io-util"] }
@@ -26,8 +29,6 @@ tracing.workspace = true
 # The sync tests run the real client, sync engine and database together.
 paperplane-core = { workspace = true, features = ["test-support"] }
 paperplane-db.workspace = true
-# reqwest reads Google's JSON itself; tests use this only to parse sample bodies.
-serde_json.workspace = true
 tempfile.workspace = true
 # Shows the crate's logs, such as the granted scopes, in the manual sign-in test.
 tracing-subscriber.workspace = true

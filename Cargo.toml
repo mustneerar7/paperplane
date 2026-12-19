@@ -46,6 +46,8 @@ oauth2 = { version = "5.0.0", default-features = false, features = ["reqwest", "
 # Must stay on 0.12 to match oauth2 5.0, so one copy is built.
 # rustls-tls instead of the default native-tls, so TLS does not depend on the OS stack.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "json"] }
+# Lets a repeated upload share one copy of the message; reqwest already uses it.
+bytes = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # Shows dates in the local time zone.

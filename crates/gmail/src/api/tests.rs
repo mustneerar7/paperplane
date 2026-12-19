@@ -386,7 +386,7 @@ async fn sending_waits_for_a_busy_gmail() {
         let server = MockServer::start().await;
         send_route(&server, json(status, body), 1).await;
         send_route(&server, json(200, r#"{"id":"m1","threadId":"t1"}"#), 1).await;
-        let sent = mailbox(&server).send_message("cmF3", None).await;
+        let sent = mailbox(&server).send_message(b"raw", None).await;
         assert_eq!(sent, Ok(Some(())), "{status}");
         assert_eq!(requests(&server).await, 2, "{status}");
     }
@@ -396,7 +396,7 @@ async fn sending_waits_for_a_busy_gmail() {
 async fn a_message_that_may_be_out_is_not_sent_again() {
     let server = MockServer::start().await;
     send_route(&server, json(503, "oops"), 9).await;
-    let sent = mailbox(&server).send_message("cmF3", None).await;
+    let sent = mailbox(&server).send_message(b"raw", None).await;
     assert!(
         matches!(sent, Err(CoreError::SendUnconfirmed(_))),
         "{sent:?}"
@@ -405,10 +405,56 @@ async fn a_message_that_may_be_out_is_not_sent_again() {
 }
 
 #[tokio::test]
+async fn uploads_are_repeated_only_when_gmail_did_not_take_them() {
+    let big = vec![b'a'; MAX_JSON_MESSAGE + 1];
+    let answer = async |replies: &[(u16, &str)]| {
+        let server = MockServer::start().await;
+        for (status, body) in replies {
+            Mock::given(method("POST"))
+                .and(path("/upload/me/messages/send"))
+                .respond_with(json(*status, body))
+                .up_to_n_times(1)
+                .mount(&server)
+                .await;
+        }
+        let sent = mailbox(&server).send_message(&big, None).await;
+        let bodies = server.received_requests().await.unwrap();
+        (sent, bodies.into_iter().map(|r| r.body).collect::<Vec<_>>())
+    };
+
+    let (sent, bodies) = answer(&[(429, "{}"), (403, RATE_LIMITED), (200, "oops")]).await;
+    assert_eq!(sent, Ok(Some(())));
+    assert_eq!(bodies.len(), 3);
+    assert!(bodies.iter().all(|b| *b == bodies[0]));
+
+    let (sent, bodies) = answer(&[(503, "oops"), (200, "{}")]).await;
+    assert!(
+        matches!(sent, Err(CoreError::SendUnconfirmed(_))),
+        "{sent:?}"
+    );
+    assert_eq!(bodies.len(), 1);
+
+    let (sent, bodies) = answer(&[(413, "too big"), (200, "{}")]).await;
+    assert!(matches!(sent, Err(CoreError::Refused(_))), "{sent:?}");
+    assert_eq!(bodies.len(), 1);
+}
+
+#[test]
+fn uploads_go_to_google_s_upload_address_with_time_for_their_size() {
+    let api = GmailApi::new(reqwest::Client::new());
+    assert_eq!(
+        endpoint(&api.upload_base, &["messages", "send"]).as_str(),
+        "https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send"
+    );
+    assert_eq!(upload_timeout(1_000_000), Duration::from_secs(40));
+    assert_eq!(upload_timeout(34_000_000), Duration::from_secs(370));
+}
+
+#[tokio::test]
 async fn an_accepted_message_is_sent_even_if_the_reply_is_unreadable() {
     let server = MockServer::start().await;
     send_route(&server, json(200, "oops"), 1).await;
-    let sent = mailbox(&server).send_message("cmF3", None).await;
+    let sent = mailbox(&server).send_message(b"raw", None).await;
     assert_eq!(sent, Ok(Some(())));
 }
 
@@ -418,7 +464,7 @@ async fn a_failed_send_says_whether_gmail_got_the_message() {
         let base = Url::parse(&format!("http://{address}/me")).unwrap();
         let api = GmailApi::with_base(reqwest::Client::new(), base, FIRST_DELAY);
         let mailbox = api.mailbox(account(), Arc::new(FakeTokens::default()));
-        mailbox.send_message("cmF3", None).await
+        mailbox.send_message(b"raw", None).await
     };
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -452,7 +498,7 @@ async fn a_message_gmail_does_not_accept_is_refused() {
     let server = MockServer::start().await;
     let body = r#"{"error":{"code":400,"message":"Invalid To header"}}"#;
     send_route(&server, json(400, body), 1).await;
-    let sent = mailbox(&server).send_message("cmF3", None).await;
+    let sent = mailbox(&server).send_message(b"raw", None).await;
     assert!(matches!(sent, Err(CoreError::Refused(_))), "{sent:?}");
 }
 

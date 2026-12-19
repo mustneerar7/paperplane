@@ -21,12 +21,12 @@
 
 ### 2. Request
 - Call `POST https://gmail.googleapis.com/upload/gmail/v1/users/me/messages/send?uploadType=multipart`.
-- Add `UPLOAD_URL` beside `MAILBOX_URL`, since the upload path does not sit under it.
+- Derive that address from `MAILBOX_URL` by putting `/upload` in front of its path, so tests follow the same rule.
 - Send `Content-Type: multipart/related` with a random boundary.
 - Make the first part `application/json; charset=UTF-8`, holding `{"threadId": …}` for a reply and `{}` otherwise.
 - Make the second part `message/rfc822`, holding the raw bytes as they are, not base64url.
 - Build the body by hand, since reqwest's multipart support writes `multipart/form-data` only.
-- Pick the boundary again if the message happens to contain it.
+- Draw the boundary from 128 random bits once the message exists, so it cannot turn up in there.
 
 ### 3. Timeout
 - Allow 30 seconds plus one second for every 100 KB of the message.

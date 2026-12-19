@@ -6,8 +6,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE;
+use bytes::Bytes;
 use futures::future::try_join_all;
 use paperplane_core::{AccessTokens, AccountId, AuthError, CoreError, CoreResult, SystemLabel};
+use reqwest::header::CONTENT_TYPE;
 use reqwest::{RequestBuilder, Response, StatusCode, Url};
 use serde::Serialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
@@ -35,6 +39,13 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 /// For whole messages, which Gmail allows up to 25 MB of attachments.
 const RAW_TIMEOUT: Duration = Duration::from_secs(180);
 
+/// The biggest message sent as base64url in JSON. Bigger ones are uploaded, which adds nothing
+/// to their size.
+const MAX_JSON_MESSAGE: usize = 1_000_000;
+
+/// How fast an upload must be, in bytes per second, to finish in time.
+const SLOWEST_UPLOAD: usize = 100_000;
+
 const FIRST_DELAY: Duration = Duration::from_secs(1);
 
 /// Six doublings from the first delay: 1, 2, 4, 8, 16 and 32 seconds.
@@ -54,6 +65,8 @@ enum Repeat {
 pub struct GmailApi {
     http: reqwest::Client,
     base: Url,
+    /// The same mailbox, for requests that upload a message.
+    upload_base: Url,
     first_delay: Duration,
     slots: Arc<Mutex<HashMap<AccountId, Arc<Semaphore>>>>,
 }
@@ -65,9 +78,13 @@ impl GmailApi {
     }
 
     pub(crate) fn with_base(http: reqwest::Client, base: Url, first_delay: Duration) -> Self {
+        // Google puts `/upload` in front of the path of every method that takes uploads.
+        let mut upload_base = base.clone();
+        upload_base.set_path(&format!("/upload{}", base.path()));
         Self {
             http,
             base,
+            upload_base,
             first_delay,
             slots: Arc::default(),
         }
@@ -211,25 +228,35 @@ impl Mailbox {
         Ok(list.send_as)
     }
 
-    /// Sends a whole message, given in base64url. `None` if the thread no longer exists.
-    pub async fn send_message(&self, raw: &str, thread: Option<&str>) -> CoreResult<Option<()>> {
-        let body = Outgoing {
-            raw,
-            thread_id: thread,
-        };
-        let request = |url| self.api.http.post(url).json(&body);
-        let path = ["messages", "send"];
+    /// Sends a whole message. `None` if the thread no longer exists.
+    pub async fn send_message(&self, raw: &[u8], thread: Option<&str>) -> CoreResult<Option<()>> {
+        let (path, what) = (["messages", "send"], "outgoing message");
         // The reply's content is never read: the message is out, even if that failed.
-        let response = self
-            .request(
-                // Enough without attachments, and the compose window waits for it.
-                TIMEOUT,
-                &path,
-                request,
-                "outgoing message",
-                Repeat::OnlyIfUntouched,
-            )
-            .await?;
+        let response = if raw.len() <= MAX_JSON_MESSAGE {
+            let encoded = URL_SAFE.encode(raw);
+            let body = Outgoing {
+                raw: Some(&encoded),
+                thread_id: thread,
+            };
+            let request = |url| self.api.http.post(url).json(&body);
+            let url = endpoint(&self.api.base, &path);
+            self.request(TIMEOUT, url, request, what, Repeat::OnlyIfUntouched)
+                .await?
+        } else {
+            let (content_type, body) = upload_body(raw, thread);
+            let request = |url| {
+                self.api
+                    .http
+                    .post(url)
+                    .query(&[("uploadType", "multipart")])
+                    .header(CONTENT_TYPE, &content_type)
+                    .body(body.clone())
+            };
+            let url = endpoint(&self.api.upload_base, &path);
+            let timeout = upload_timeout(body.len());
+            self.request(timeout, url, request, what, Repeat::OnlyIfUntouched)
+                .await?
+        };
         Ok(response.map(|_| ()))
     }
 
@@ -317,8 +344,9 @@ impl Mailbox {
         request: impl Fn(Url) -> RequestBuilder + Send + Sync,
         what: &'static str,
     ) -> CoreResult<Option<T>> {
+        let url = endpoint(&self.api.base, path);
         let response = self
-            .request(timeout, path, request, what, Repeat::Safe)
+            .request(timeout, url, request, what, Repeat::Safe)
             .await?;
         let Some(response) = response else {
             return Ok(None);
@@ -335,16 +363,11 @@ impl Mailbox {
     async fn request(
         &self,
         timeout: Duration,
-        path: &[&str],
+        url: Url,
         request: impl Fn(Url) -> RequestBuilder + Send + Sync,
         what: &'static str,
         repeat: Repeat,
     ) -> CoreResult<Option<Response>> {
-        let mut url = self.api.base.clone();
-        url.path_segments_mut()
-            .expect("the base URL has a path")
-            .extend(path);
-
         // Held through the waits below, so a busy Gmail gets fewer requests at once.
         let _slot = self
             .slots
@@ -415,6 +438,38 @@ impl Mailbox {
             });
         }
     }
+}
+
+fn endpoint(base: &Url, path: &[&str]) -> Url {
+    let mut url = base.clone();
+    url.path_segments_mut()
+        .expect("the base URL has a path")
+        .extend(path);
+    url
+}
+
+/// The Content-Type and body of a multipart upload: the thread as JSON, then the message.
+fn upload_body(raw: &[u8], thread: Option<&str>) -> (String, Bytes) {
+    // Too long and random to turn up in the message.
+    let boundary = format!("{:032x}", fastrand::u128(..));
+    let about = Outgoing {
+        raw: None,
+        thread_id: thread,
+    };
+    let about = serde_json::to_string(&about).expect("plain strings always serialize");
+    let head = format!(
+        "--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{about}\r\n\
+         --{boundary}\r\nContent-Type: message/rfc822\r\n\r\n"
+    );
+    let tail = format!("\r\n--{boundary}--\r\n");
+    let body = [head.as_bytes(), raw, tail.as_bytes()].concat();
+    let content_type = format!("multipart/related; boundary={boundary}");
+    (content_type, body.into())
+}
+
+fn upload_timeout(size: usize) -> Duration {
+    let seconds = u64::try_from(size / SLOWEST_UPLOAD).unwrap_or(u64::MAX);
+    TIMEOUT.saturating_add(Duration::from_secs(seconds))
 }
 
 fn unreachable_error(e: reqwest::Error, what: &str) -> CoreError {

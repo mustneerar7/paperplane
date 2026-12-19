@@ -1,8 +1,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE;
 use futures::future::try_join_all;
 use paperplane_core::{
     AccessTokens, AccountId, CoreError, CoreResult, LabelKind, MailChanges, MailProvider,
@@ -109,7 +107,6 @@ impl MailProvider for GmailApi {
     ) -> ProviderFuture<()> {
         let mailbox = self.mailbox(account, tokens);
         Box::pin(async move {
-            let raw = URL_SAFE.encode(raw);
             let mut sent = mailbox
                 .send_message(&raw, thread_remote_id.as_deref())
                 .await?;
@@ -272,8 +269,8 @@ fn unescape(snippet: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use wiremock::matchers::{path, query_param};
-    use wiremock::{Mock, MockServer, ResponseTemplate};
+    use wiremock::matchers::{method, path, query_param};
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
     use super::*;
     use crate::test_util::{FakeTokens, api_for, mount};
@@ -517,17 +514,73 @@ mod tests {
         assert_eq!(cursor.await, Ok("123456".to_owned()));
     }
 
-    async fn send(server: &MockServer, thread: Option<&str>) -> Vec<serde_json::Value> {
-        let sent = api_for(server).send_message(
-            AccountId::new(1),
-            tokens(),
-            // Encodes to text that differs between base64 and base64url.
-            b"\xfb\xff".to_vec(),
-            thread.map(str::to_owned),
-        );
+    async fn send_raw(server: &MockServer, raw: &[u8], thread: Option<&str>) -> Vec<Request> {
+        let thread = thread.map(str::to_owned);
+        let sent = api_for(server).send_message(AccountId::new(1), tokens(), raw.to_vec(), thread);
         assert_eq!(sent.await, Ok(()));
-        let requests = server.received_requests().await.unwrap();
+        server.received_requests().await.unwrap()
+    }
+
+    async fn send(server: &MockServer, thread: Option<&str>) -> Vec<serde_json::Value> {
+        // Encodes to text that differs between base64 and base64url.
+        let requests = send_raw(server, b"\xfb\xff", thread).await;
         requests.iter().map(|r| r.body_json().unwrap()).collect()
+    }
+
+    /// The JSON and the message of an upload.
+    fn upload_parts(request: &Request) -> (serde_json::Value, Vec<u8>) {
+        let content_type = request.headers["content-type"].to_str().unwrap();
+        let boundary = content_type
+            .strip_prefix("multipart/related; boundary=")
+            .unwrap();
+        let head = format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n");
+        let between = format!("\r\n--{boundary}\r\nContent-Type: message/rfc822\r\n\r\n");
+        let tail = format!("\r\n--{boundary}--\r\n");
+
+        let rest = request.body.strip_prefix(head.as_bytes()).unwrap();
+        let rest = rest.strip_suffix(tail.as_bytes()).unwrap();
+        let end = rest.iter().position(|b| *b == b'\r').unwrap();
+        let message = rest[end..].strip_prefix(between.as_bytes()).unwrap();
+        let json = serde_json::from_slice(&rest[..end]).unwrap();
+        (json, message.to_vec())
+    }
+
+    #[tokio::test]
+    async fn a_big_message_is_uploaded_as_it_is() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/upload/me/messages/send"))
+            .and(query_param("uploadType", "multipart"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(&server)
+            .await;
+        mount(&server, "POST", "/me/messages/send", 200, "{}").await;
+
+        let mut raw: Vec<u8> = (0..=255).cycle().take(1_000_000).collect();
+        let requests = send_raw(&server, &raw, Some("t1")).await;
+        assert_eq!(requests[0].url.path(), "/me/messages/send");
+        raw.extend(b"\r\n");
+        let requests = send_raw(&server, &raw, Some("t\"1")).await;
+        let (about, message) = upload_parts(&requests[1]);
+        assert_eq!(about, serde_json::json!({"threadId": "t\"1"}));
+        assert!(message == raw, "the message changed");
+    }
+
+    #[tokio::test]
+    async fn a_big_reply_to_a_deleted_thread_goes_out_without_it() {
+        let server = MockServer::start().await;
+        Mock::given(path("/upload/me/messages/send"))
+            .respond_with(ResponseTemplate::new(404))
+            .up_to_n_times(1)
+            .mount(&server)
+            .await;
+        mount(&server, "POST", "/upload/me/messages/send", 200, "{}").await;
+        let raw = vec![b'a'; 1_000_001];
+        let requests = send_raw(&server, &raw, Some("t1")).await;
+        assert_eq!(requests.len(), 2);
+        let (about, message) = upload_parts(&requests[1]);
+        assert_eq!(about, serde_json::json!({}));
+        assert!(message == raw, "the message changed");
     }
 
     #[tokio::test]
