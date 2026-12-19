@@ -3,7 +3,7 @@
 //! Enabled by the `test-support` feature, and always on in core's own tests.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::channel::oneshot;
@@ -183,6 +183,8 @@ struct MailState {
     last_id: i64,
     labels: Vec<(AccountId, Label)>,
     messages: Vec<(AccountId, NewMessage)>,
+    /// The remote ids of messages whose reply headers are not known.
+    without_reply_headers: HashSet<String>,
     bodies: HashMap<(AccountId, String), MessageBody>,
     /// Every thread ever seen. Its id is its place here, counted from 1.
     threads: Vec<(AccountId, String)>,
@@ -201,7 +203,8 @@ impl MailState {
             snippet: m.snippet.clone(),
             size: m.size,
             has_body: self.bodies.contains_key(&(*account, m.remote_id.clone())),
-            reply_headers: Some(m.reply_headers.clone()),
+            reply_headers: (!self.without_reply_headers.contains(&m.remote_id))
+                .then(|| m.reply_headers.clone()),
         }
     }
 
@@ -256,6 +259,13 @@ impl InMemoryMail {
         }
     }
 
+    /// Makes every stored message look like one from before reply headers were stored.
+    pub fn forget_reply_headers(&self) {
+        let mut state = lock(&self.state);
+        let ids = state.messages.iter().map(|(_, m)| m.remote_id.clone());
+        state.without_reply_headers = ids.collect();
+    }
+
     /// The account's messages, in the order they were first stored.
     pub fn messages(&self, account: AccountId) -> Vec<NewMessage> {
         let state = lock(&self.state);
@@ -294,6 +304,7 @@ impl MailRepository for InMemoryMail {
     fn upsert_messages(&self, account: AccountId, batch: &MessageBatch) -> CoreResult<()> {
         let mut state = lock(&self.state);
         for new in &batch.messages {
+            state.without_reply_headers.remove(&new.remote_id);
             let thread = (account, new.thread_remote_id.clone());
             if !state.threads.contains(&thread) {
                 state.threads.push(thread);

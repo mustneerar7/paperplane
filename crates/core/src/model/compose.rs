@@ -164,7 +164,7 @@ pub struct Draft {
     pub body: RichDoc,
     /// The signature last put into the body, whose blocks are tagged there.
     pub signature: Option<SignatureId>,
-    /// Set for a reply or forward, so the sent message joins the original's thread.
+    /// Set for a reply or forward.
     pub reply: Option<ReplyContext>,
 }
 
@@ -216,11 +216,12 @@ pub enum SendCheck {
     NoSubject,
 }
 
-/// What a reply needs from the message it answers. The ids are Message-ID values, angle
-/// brackets included, as they go into the In-Reply-To and References headers.
+/// What a reply or forward needs from the message it answers. The ids are Message-ID values,
+/// angle brackets included, as they go into the In-Reply-To and References headers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReplyContext {
-    pub thread_remote_id: String,
+    /// The thread to join. `None` for a forward, which starts one of its own.
+    pub thread_remote_id: Option<String>,
     pub in_reply_to: String,
     /// Oldest first.
     pub references: Vec<String>,

@@ -2,9 +2,10 @@
 //! and filters that skip the HTML.
 //!
 //! A block is one line the user typed, so neither part adds space between blocks, except
-//! above a heading or the signature. An empty paragraph is the blank line the user sees in the editor.
+//! above a heading or the signature. An empty paragraph is the blank line the user sees in
+//! the editor.
 
-use super::{Block, BlockKind, MAX_LIST_DEPTH, Marks, RichDoc, Run, is_link_target};
+use super::{Block, BlockKind, BlockRole, MAX_LIST_DEPTH, Marks, RichDoc, Run, is_link_target};
 
 const BODY_STYLE: &str = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,\
     Helvetica,Arial,sans-serif;font-size:14px;line-height:1.4";
@@ -83,9 +84,9 @@ impl RichDoc {
         lines.into_iter().map(|line| line + "\n").collect()
     }
 
-    /// The signature's blocks apart from those before and after it.
+    /// The message, its signature and the quote, each on its own.
     fn parts(&self) -> impl Iterator<Item = &[Block]> {
-        self.blocks.chunk_by(|a, b| a.signature == b.signature)
+        self.blocks.chunk_by(|a, b| a.role == b.role)
     }
 }
 
@@ -110,7 +111,8 @@ impl ListCounter {
 
 /// A signature the user has emptied is only blank lines, and gets no delimiter.
 fn is_signature(part: &[Block]) -> bool {
-    part.iter().any(|block| block.signature && block.has_text())
+    part.iter()
+        .any(|block| block.role == BlockRole::Signature && block.has_text())
 }
 
 fn link_target(run: &Run) -> Option<&str> {
@@ -365,7 +367,7 @@ mod tests {
 
     fn signature(text: &str) -> Block {
         Block {
-            signature: true,
+            role: BlockRole::Signature,
             ..Block::paragraph(text)
         }
     }

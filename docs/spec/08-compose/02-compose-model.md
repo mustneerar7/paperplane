@@ -17,7 +17,7 @@
 - `Address { name: Option<String>, email: String }`, parsed and printed per RFC 5322.
 - `RichDoc { blocks: Vec<Block> }` holds the data only; step 03 adds the editing operations.
 - `Draft { account, to, cc, bcc: Vec<Address>, subject, body: RichDoc, reply: Option<ReplyContext> }`, with its id kept apart in `SavedDraft`.
-- `ReplyContext { thread_remote_id, in_reply_to, references }`, set only for reply, reply all and forward.
+- `ReplyContext { thread_remote_id, in_reply_to, references }`, set only for reply, reply all and forward, where a forward has no thread.
 - `Contact` and `ContactUse` carry autocomplete's counts, and `ReplyHeaders` carries the headers a reply needs.
 - The signature types and field arrive with step 06.
 

@@ -9,13 +9,14 @@ use std::collections::{HashMap, HashSet};
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task, WindowId};
 use paperplane_core::{
     Account, AccountId, AccountStatus, Appearance, Contact, Core, CoreError, CoreEvent, CoreResult,
-    CoreTask, Draft, DraftId, MessageBody, MessageKind, ProviderKind, RichDoc, SignOutOutcome,
-    Signature, SignatureId, Thread, ThreadId,
+    CoreTask, Draft, DraftId, MessageBody, MessageId, MessageKind, ProviderKind, ReplyKind,
+    RichDoc, SignOutOutcome, Signature, SignatureId, Thread, ThreadId,
 };
 
 use self::mail::MailState;
 pub(crate) use self::mail::SyncProblem;
 use crate::bridge;
+use crate::dates;
 
 /// Shown after a sign-out that could not reach Google to revoke access.
 pub(crate) const OFFLINE_SIGN_OUT: &str = "Signed out of Paperplane, but Google could not be \
@@ -206,6 +207,18 @@ impl AppStore {
 
     pub(crate) fn send_draft(&self, id: DraftId) -> CoreTask<()> {
         self.core.compose().send(id)
+    }
+
+    /// A draft that answers the message, or the thread's newest one for `None`.
+    pub(crate) fn reply_draft(
+        &self,
+        thread: ThreadId,
+        message: Option<MessageId>,
+        kind: ReplyKind,
+    ) -> CoreTask<Draft> {
+        self.core
+            .compose()
+            .reply(thread, message, kind, dates::full)
     }
 
     /// Every account's signatures, or `None` until they are loaded.
@@ -471,6 +484,17 @@ impl AppStore {
     pub(crate) fn apply_error(&mut self, message: String, cx: &mut Context<Self>) {
         tracing::warn!(%message, "core call failed");
         cx.emit(StoreEvent::Error(message));
+    }
+
+    /// Shows the error in the main window if `task` ends with one.
+    pub(crate) fn show_failure(&self, task: Task<CoreResult<()>>, cx: &mut Context<Self>) {
+        cx.spawn(async move |store, cx| {
+            if let Err(error) = task.await {
+                let message = error.user_message().to_owned();
+                let _ = store.update(cx, |store, cx| store.apply_error(message, cx));
+            }
+        })
+        .detach();
     }
 
     pub(crate) fn apply_notice(&mut self, message: String, cx: &mut Context<Self>) {

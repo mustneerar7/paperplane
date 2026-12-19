@@ -1,6 +1,6 @@
 //! Signatures, and putting one into the body of a message.
 
-use super::{AccountId, Block, RichDoc};
+use super::{AccountId, Block, BlockRole, RichDoc};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SignatureId(i64);
@@ -45,14 +45,18 @@ pub enum MessageKind {
 impl RichDoc {
     /// The blocks of the signature that is in this message.
     pub fn signature_blocks(&self) -> impl Iterator<Item = &Block> {
-        self.blocks.iter().filter(|block| block.signature)
+        self.blocks
+            .iter()
+            .filter(|block| block.role == BlockRole::Signature)
     }
 
-    /// Puts `signature` where the current one is, or at the end if there is none. `None`
+    /// Puts `signature` where the current one is, or else above the quote, or at the end. `None`
     /// takes the current one out. There is always a block before it to write the message in.
     pub fn set_signature(&mut self, signature: Option<&RichDoc>) {
-        let at = self.blocks.iter().position(|block| block.signature);
-        self.blocks.retain(|block| !block.signature);
+        let start_of = |role| self.blocks.iter().position(|block| block.role == role);
+        let at = start_of(BlockRole::Signature).or(start_of(BlockRole::Quoted));
+        self.blocks
+            .retain(|block| block.role != BlockRole::Signature);
         let mut at = at.unwrap_or(self.blocks.len());
         if at == 0 {
             self.blocks.insert(0, Block::empty());
@@ -60,7 +64,7 @@ impl RichDoc {
         }
         let blocks = signature.into_iter().flat_map(|doc| &doc.blocks);
         let blocks = blocks.cloned().map(|block| Block {
-            signature: true,
+            role: BlockRole::Signature,
             ..block
         });
         self.blocks.splice(at..at, blocks);
@@ -84,7 +88,7 @@ mod tests {
         let mut doc = RichDoc::default();
         doc.set_signature(Some(&text("Sam\nExample Ltd")));
         assert_eq!(doc.plain_text(), "\nSam\nExample Ltd");
-        assert!(!doc.blocks[0].signature);
+        assert_eq!(doc.blocks[0].role, BlockRole::Written);
         assert_eq!(signature_text(&doc), ["Sam", "Example Ltd"]);
     }
 
@@ -97,5 +101,17 @@ mod tests {
         assert_eq!(doc.plain_text(), "Hi\nS.\nQuoted");
         doc.set_signature(None);
         assert_eq!(doc, text("Hi\nQuoted"));
+    }
+
+    #[test]
+    fn a_signature_added_later_goes_above_the_quote() {
+        let mut doc = text("Hi");
+        let quoted = Block {
+            role: BlockRole::Quoted,
+            ..Block::paragraph("Quoted")
+        };
+        doc.blocks.push(quoted);
+        doc.set_signature(Some(&text("Sam")));
+        assert_eq!(doc.plain_text(), "Hi\nSam\nQuoted");
     }
 }

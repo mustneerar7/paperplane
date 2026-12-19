@@ -1,4 +1,5 @@
-//! The window for writing a message: who it is from and to, its subject and its body.
+//! The window for writing a message: who it is from and to, its subject and its body. A reply
+//! or forward opens with those filled in, from a draft that core prepares.
 //!
 //! Sending saves the draft, sends it and closes the window. Until that is done the window is
 //! locked, and it cannot be closed either: if the message does not go out, what the user wrote
@@ -12,16 +13,16 @@ use gpui::{
     WeakEntity, Window, WindowBounds, WindowOptions, actions, div, px, size,
 };
 use paperplane_core::{
-    AccountId, Address, Block, CoreError, CoreResult, Draft, DraftId, MessageKind, SendCheck,
-    Signature, SignatureId,
+    AccountId, Address, Block, CoreError, CoreResult, Draft, DraftId, MessageId, MessageKind,
+    ReplyContext, ReplyKind, SendCheck, Signature, SignatureId, ThreadId,
 };
 
 use crate::actions::OpenSettings;
 use crate::store::AppStore;
 use crate::theme::{BODY_FONT, Theme};
 use crate::views::components::{
-    Button, ButtonSize, ButtonVariant, Dropdown, IconName, RecipientInput, RecipientInputEvent,
-    RichEditor, TextInput, TextInputEvent, choice, icon, menu_entry,
+    Button, ButtonSize, ButtonVariant, Dropdown, RecipientInput, RecipientInputEvent, RichEditor,
+    TextInput, TextInputEvent, choice, error_bar, menu_entry,
 };
 use crate::views::layout::{SLIDE, h_flex, v_flex};
 use crate::views::settings::shown_name;
@@ -37,6 +38,8 @@ actions!(compose, [ShowCc, ShowBcc, SendMessage]);
 pub(crate) struct ComposeView {
     /// The sender. None only while no account is signed in.
     account: Option<AccountId>,
+    /// What this message answers or forwards, and the account that has it.
+    original: Option<(AccountId, ReplyContext)>,
     from: Entity<Dropdown>,
     to: Entity<RecipientInput>,
     cc: Entity<RecipientInput>,
@@ -89,6 +92,27 @@ impl ComposeView {
     }
 
     pub(crate) fn open(cx: &mut App) {
+        Self::open_with(None, cx);
+    }
+
+    /// Opens a reply to the message, or to the thread's newest one for `None`, once its draft
+    /// is ready. That can take a download, so it can fail.
+    pub(crate) fn open_reply(
+        thread: ThreadId,
+        message: Option<MessageId>,
+        kind: ReplyKind,
+        cx: &App,
+    ) -> Task<CoreResult<()>> {
+        let store = AppStore::global(cx);
+        let draft = store.read(cx).reply_draft(thread, message, kind);
+        cx.spawn(async move |cx| {
+            let draft = draft.await?;
+            cx.update(|cx| Self::open_with(Some((kind, draft)), cx));
+            Ok(())
+        })
+    }
+
+    fn open_with(reply: Option<(ReplyKind, Draft)>, cx: &mut App) {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
@@ -100,16 +124,16 @@ impl ComposeView {
             app_owns_titlebar_drag: true,
             ..Default::default()
         };
-        cx.open_window(options, |window, cx| {
+        cx.open_window(options, move |window, cx| {
             cx.new(|cx| {
                 report_focus(window, cx);
-                Self::new(window, cx)
+                Self::new(reply, window, cx)
             })
         })
         .detach_and_log_err(cx);
     }
 
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(reply: Option<(ReplyKind, Draft)>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let this = cx.weak_entity();
         let signature = cx.new(|cx| {
             let (shown, listed) = (this.clone(), this.clone());
@@ -144,8 +168,7 @@ impl ComposeView {
         let mut subscriptions = vec![
             cx.subscribe_in(&subject, window, |_, subject, event, window, cx| {
                 if *event == TextInputEvent::Changed {
-                    let title = subject.read(cx).text().trim();
-                    window.set_window_title(if title.is_empty() { UNTITLED } else { title });
+                    show_title(subject.read(cx).text(), window);
                 }
             }),
             cx.observe_in(&AppStore::global(cx), window, |this, _, window, cx| {
@@ -165,6 +188,7 @@ impl ComposeView {
         window.focus(&to.read(cx).focus_handle(cx), cx);
         let mut view = Self {
             account: None,
+            original: None,
             from,
             to,
             cc,
@@ -182,8 +206,37 @@ impl ComposeView {
             locked: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
+        if let Some((kind, draft)) = reply {
+            view.fill_in(kind, draft, window, cx);
+        }
         view.check_account(window, cx);
         view
+    }
+
+    fn fill_in(
+        &mut self,
+        kind: ReplyKind,
+        draft: Draft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        show_title(&draft.subject, window);
+        self.original = draft.reply.map(|context| (draft.account, context));
+        self.shows_cc = !draft.cc.is_empty();
+        self.to.update(cx, |to, cx| to.set_chips(draft.to, cx));
+        self.cc.update(cx, |cc, cx| cc.set_chips(draft.cc, cx));
+        self.recipients_changed(cx);
+        self.subject.update(cx, |subject, cx| {
+            subject.set_text(draft.subject, window, cx);
+        });
+        self.body.update(cx, |body, cx| {
+            body.set_doc(draft.body, window, cx);
+        });
+        self.set_account(Some(draft.account), window, cx);
+        // A forward still needs someone to go to.
+        if kind != ReplyKind::Forward {
+            window.focus(&self.body.focus_handle(cx), cx);
+        }
     }
 
     /// Picks the account the main window shows when there is no sender yet, or when the
@@ -227,9 +280,14 @@ impl ComposeView {
             return;
         }
         self.awaits_default = false;
+        let kind = if self.original.is_some() {
+            MessageKind::Reply
+        } else {
+            MessageKind::New
+        };
         let default = signatures
             .iter()
-            .find(|s| Some(s.account) == self.account && s.is_default(MessageKind::New))
+            .find(|s| Some(s.account) == self.account && s.is_default(kind))
             .cloned();
         if self.placed.is_empty() || self.unedited_signature(cx).is_some() {
             self.place_signature(default.as_ref(), window, cx);
@@ -307,12 +365,21 @@ impl ComposeView {
         let [to, cc, bcc] = self
             .recipient_fields()
             .map(|field| field.read(cx).addresses(cx));
+        let account = self.account?;
+        let reply = self.original.clone().map(|(owner, mut context)| {
+            // Another account has no such thread.
+            if owner != account {
+                context.thread_remote_id = None;
+            }
+            context
+        });
         Some(Draft {
             to,
             cc,
             bcc,
             subject: self.subject.read(cx).text().to_owned(),
-            ..Draft::new(self.account?)
+            reply,
+            ..Draft::new(account)
         })
     }
 
@@ -430,30 +497,10 @@ impl ComposeView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        h_flex()
-            .debug_selector(|| "send-error".to_owned())
-            .flex_none()
-            .mx_4()
-            .mb_2()
-            .pl_3()
-            .pr_1p5()
-            .py_1p5()
-            .gap_2()
-            .rounded(px(8.))
-            .bg(theme.danger.opacity(0.1))
-            .text_color(theme.danger)
-            .child(icon(IconName::Warning, px(16.), theme.danger))
-            .child(div().flex_1().min_w_0().child(message))
-            .child(
-                Button::new("retry")
-                    .label("Retry")
-                    .variant(ButtonVariant::Destructive)
-                    .size(ButtonSize::Small)
-                    .disabled(!self.can_send(cx))
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.send(&SendMessage, window, cx)),
-                    ),
-            )
+        let retry = Button::new("retry")
+            .disabled(!self.can_send(cx))
+            .on_click(cx.listener(|this, _, window, cx| this.send(&SendMessage, window, cx)));
+        error_bar("send-error", message, retry, theme)
     }
 
     fn show_cc(&mut self, _: &ShowCc, window: &mut Window, cx: &mut Context<Self>) {
@@ -493,6 +540,11 @@ impl ComposeView {
                 ))
             })
     }
+}
+
+fn show_title(subject: &str, window: &mut Window) {
+    let title = subject.trim();
+    window.set_window_title(if title.is_empty() { UNTITLED } else { title });
 }
 
 /// The sender's address, which opens the list of them.
@@ -708,9 +760,10 @@ mod tests {
     use futures::executor::block_on;
     use gpui::{TestAppContext, VisualContext, VisualTestContext};
     use paperplane_core::test_support::{FakeMailProvider, MailCall};
-    use paperplane_core::{Core, RichDoc};
+    use paperplane_core::{Core, MessageBody, NewMessage, ReplyHeaders, RichDoc};
 
     use super::*;
+    use crate::store::Loadable;
     use crate::test_support::{
         click, core_with_mail, finish_animations, inbox_message, memory_core, start,
         wait_for_threads,
@@ -724,6 +777,10 @@ mod tests {
 
     fn open_window(cx: &mut TestAppContext) -> (Entity<ComposeView>, &mut VisualTestContext) {
         cx.update(ComposeView::open);
+        newest_window(cx)
+    }
+
+    fn newest_window(cx: &mut TestAppContext) -> (Entity<ComposeView>, &mut VisualTestContext) {
         cx.run_until_parked();
         let window = cx
             .update(|cx| cx.windows().last().copied())
@@ -927,6 +984,119 @@ mod tests {
         let doc = body.read_with(cx, |body, _| body.doc().clone());
         assert_eq!(doc.plain_text(), "Agenda");
         assert_eq!(doc.blocks[0].kind, paperplane_core::BlockKind::Heading2);
+    }
+
+    /// A thread with one message from Bob to ada@, cy@ and, in Cc, dee@.
+    fn answerable() -> NewMessage {
+        NewMessage {
+            to_addrs: "ada@example.com, Cy <cy@example.com>".to_owned(),
+            reply_headers: ReplyHeaders {
+                cc_addrs: "dee@example.com".to_owned(),
+                message_id: "<one@example.com>".to_owned(),
+                ..ReplyHeaders::default()
+            },
+            ..inbox_message("m1", "t1", "Lunch")
+        }
+    }
+
+    async fn open_answer(
+        cx: &mut TestAppContext,
+        kind: ReplyKind,
+    ) -> (
+        Entity<ComposeView>,
+        Arc<FakeMailProvider>,
+        &mut VisualTestContext,
+    ) {
+        let (core, provider) =
+            core_with_mail(&["ada@example.com", "work@example.com"], vec![answerable()]);
+        let body = MessageBody {
+            text: "Noon?".to_owned(),
+            ..MessageBody::default()
+        };
+        provider.set_body("m1", body);
+        add_signature(&core, 1, "Work", "Ada Lovelace");
+        add_signature(&core, 1, "Short", "A.");
+        let short = SignatureId::new(2);
+        let ada = AccountId::new(1);
+        let compose = core.compose();
+        block_on(compose.set_default_signature(ada, MessageKind::Reply, Some(short))).unwrap();
+        let store = start(cx, core);
+        wait_for_threads(cx, &store, 1).await;
+        cx.condition(&store, |store, _| store.signatures().is_some())
+            .await;
+        // Both accounts have the thread, and the list shows ada@'s.
+        let thread = store.read_with(cx, |store, _| match store.threads_state() {
+            Loadable::Ready(threads) => threads[0].id,
+            _ => unreachable!("the threads are loaded"),
+        });
+        let opening = cx.update(|cx| ComposeView::open_reply(thread, None, kind, cx));
+        opening.await.unwrap();
+        let (view, cx) = newest_window(cx);
+        (view, provider, cx)
+    }
+
+    #[gpui::test]
+    async fn a_reply_is_filled_in_and_typing_starts_above_the_signature(cx: &mut TestAppContext) {
+        let (view, provider, cx) = open_answer(cx, ReplyKind::ReplyAll).await;
+        assert_eq!(cx.window_title().as_deref(), Some("Re: Lunch"));
+        let [to, cc, _] = view.read_with(cx, |view, _| view.recipient_fields());
+        assert_eq!(emails(&to, cx), ["bob@example.com", "cy@example.com"]);
+        assert_eq!(emails(&cc, cx), ["dee@example.com"]);
+        assert!(cx.debug_bounds("show-cc").is_none(), "the Cc row is open");
+
+        cx.simulate_input("Yes");
+        let text = body_text(&view, cx);
+        assert!(text.starts_with("Yes\nA.\n\nOn "), "{text}");
+        assert!(text.ends_with(", Bob wrote:\nNoon?"), "{text}");
+        cx.simulate_keystrokes("cmd-z");
+        assert!(body_text(&view, cx).starts_with("\nA.\n"));
+
+        // A signature picked after having none goes above the quote too.
+        click(cx, "signature");
+        click(cx, "signature-0");
+        click(cx, "signature");
+        click(cx, "signature-1");
+        assert!(body_text(&view, cx).starts_with("\nAda Lovelace\n\nOn "));
+
+        provider.take_calls();
+        cx.simulate_keystrokes("cmd-enter");
+        wait_until_closed(cx).await;
+        let calls = provider.take_calls();
+        let Some(MailCall::Send(raw, thread)) =
+            calls.iter().find(|c| matches!(c, MailCall::Send(..)))
+        else {
+            panic!("nothing was sent: {calls:?}");
+        };
+        let raw = String::from_utf8_lossy(raw);
+        assert!(raw.contains("In-Reply-To: <one@example.com>"), "{raw}");
+        assert!(raw.contains("References: <one@example.com>"), "{raw}");
+        assert_eq!(thread.as_deref(), Some("t1"));
+    }
+
+    #[gpui::test]
+    async fn a_forward_asks_who_it_goes_to(cx: &mut TestAppContext) {
+        let (view, _provider, cx) = open_answer(cx, ReplyKind::Forward).await;
+        assert_eq!(cx.window_title().as_deref(), Some("Fwd: Lunch"));
+        assert!(!view.read_with(cx, |view, cx| view.can_send(cx)));
+        cx.simulate_input("eve@example.com,");
+        let to = view.read_with(cx, |view, _| view.to.clone());
+        assert_eq!(emails(&to, cx), ["eve@example.com"]);
+        let draft = view.read_with(cx, |view, cx| view.headers(cx).unwrap());
+        assert_eq!(draft.reply.unwrap().thread_remote_id, None);
+        assert!(body_text(&view, cx).starts_with("\nA.\n\n---------- Forwarded message"));
+    }
+
+    #[gpui::test]
+    async fn a_reply_from_another_account_leaves_the_thread(cx: &mut TestAppContext) {
+        let (view, _provider, cx) = open_answer(cx, ReplyKind::Reply).await;
+        let thread = |cx: &mut VisualTestContext| {
+            let draft = view.read_with(cx, |view, cx| view.headers(cx).unwrap());
+            draft.reply.unwrap().thread_remote_id
+        };
+        assert_eq!(thread(cx).as_deref(), Some("t1"));
+        click(cx, "from");
+        click(cx, "from-2");
+        assert_eq!(thread(cx), None);
     }
 
     fn network_error() -> CoreError {

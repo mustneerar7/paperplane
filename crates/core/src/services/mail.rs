@@ -7,7 +7,6 @@ use crate::model::{
     ThreadSummary,
 };
 use crate::runtime::{CoreTask, blocking};
-use crate::services::SyncService;
 use crate::services::sync::SyncPorts;
 
 #[derive(Debug, Clone, Copy)]
@@ -54,15 +53,8 @@ impl<'a> MailService<'a> {
     /// The body of the message with this remote id: the stored one, or else downloaded and
     /// stored. Fails with `CoreError::NotFound` if the message no longer exists.
     pub fn body(&self, account: AccountId, message: String) -> CoreTask<MessageBody> {
-        let mail = self.inner.mail.clone();
-        let sync = SyncService::new(self.inner).prepare(account);
-        self.inner.runtime.spawn(async move {
-            let id = message.clone();
-            if let Some(body) = blocking(move || mail.get_body(account, &id)).await? {
-                return Ok(body);
-            }
-            sync.await?.fetch_body(message).await
-        })
+        let sync = SyncPorts::new(self.inner);
+        self.inner.runtime.spawn(sync.body(account, message))
     }
 
     /// Does `action` at the provider, and in storage once that worked. Storage never gets

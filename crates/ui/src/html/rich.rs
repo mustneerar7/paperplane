@@ -1,7 +1,7 @@
 //! From HTML to a `RichDoc`, for an imported signature. Only what our own editor can hold is
 //! kept: headings, lists, links and the four inline styles. Colours, fonts and tables go.
 
-use paperplane_core::{self as core, BlockKind, MAX_LIST_DEPTH, Marks, RichDoc, Run};
+use paperplane_core::{self as core, BlockKind, BlockRole, MAX_LIST_DEPTH, Marks, RichDoc, Run};
 
 use super::{Block, Container, Document, Inline, Table, Text, TextStyle, parse};
 
@@ -229,7 +229,7 @@ impl Line {
         core::Block {
             kind,
             runs: self.runs,
-            signature: false,
+            role: BlockRole::Written,
         }
     }
 }

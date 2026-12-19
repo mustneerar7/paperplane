@@ -5,9 +5,9 @@
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
 use paperplane_core::{
-    AccountId, Address, Block, BlockKind, ComposeRepository, Contact, ContactUse, CoreError,
-    CoreResult, Draft, DraftId, Marks, MessageKind, ReplyContext, RichDoc, Run, SavedDraft,
-    Signature, SignatureId, Timestamp,
+    AccountId, Address, Block, BlockKind, BlockRole, ComposeRepository, Contact, ContactUse,
+    CoreError, CoreResult, Draft, DraftId, Marks, MessageKind, ReplyContext, RichDoc, Run,
+    SavedDraft, Signature, SignatureId, Timestamp,
 };
 use serde::{Deserialize, Serialize};
 
@@ -41,7 +41,10 @@ impl DieselCompose {
             bcc_addrs: &bcc,
             subject: &draft.subject,
             body_json: &body_json,
-            reply_thread: draft.reply.as_ref().map(|r| r.thread_remote_id.as_str()),
+            reply_thread: draft
+                .reply
+                .as_ref()
+                .and_then(|r| r.thread_remote_id.as_deref()),
             in_reply_to: draft.reply.as_ref().map(|r| r.in_reply_to.as_str()),
             references_header: references.as_deref(),
             updated_at: Timestamp::now().as_millis(),
@@ -385,9 +388,9 @@ struct ContactSource {
 
 fn row_to_draft(row: DraftRow) -> Result<SavedDraft, DbError> {
     let body: DocJson = serde_json::from_str(&row.body_json)?;
-    let reply = row.reply_thread.map(|thread_remote_id| ReplyContext {
-        thread_remote_id,
-        in_reply_to: row.in_reply_to.unwrap_or_default(),
+    let reply = row.in_reply_to.map(|in_reply_to| ReplyContext {
+        thread_remote_id: row.reply_thread,
+        in_reply_to,
         references: row
             .references_header
             .unwrap_or_default()
@@ -423,6 +426,8 @@ struct BlockJson {
     runs: Vec<RunJson>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     signature: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    quoted: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -470,7 +475,8 @@ impl From<&RichDoc> for DocJson {
                         link: run.link.clone(),
                     })
                     .collect(),
-                signature: block.signature,
+                signature: block.role == BlockRole::Signature,
+                quoted: block.role == BlockRole::Quoted,
             })
             .collect();
         Self { blocks }
@@ -499,7 +505,11 @@ impl From<DocJson> for RichDoc {
                         link: run.link,
                     })
                     .collect(),
-                signature: block.signature,
+                role: match (block.signature, block.quoted) {
+                    (true, _) => BlockRole::Signature,
+                    (_, true) => BlockRole::Quoted,
+                    _ => BlockRole::Written,
+                },
             })
             .collect();
         Self { blocks }
@@ -516,7 +526,9 @@ mod tests {
         let mut heading = Block::paragraph("Launch notes");
         heading.kind = BlockKind::Heading1;
         let mut signature = Block::paragraph("Sam");
-        signature.signature = true;
+        signature.role = BlockRole::Signature;
+        let mut quoted = Block::paragraph("See you there");
+        quoted.role = BlockRole::Quoted;
         let mut item = Block::paragraph("");
         item.kind = BlockKind::ListItem {
             ordered: true,
@@ -541,11 +553,11 @@ mod tests {
             bcc: vec![],
             subject: "Launch".to_owned(),
             body: RichDoc {
-                blocks: vec![heading, item, signature],
+                blocks: vec![heading, item, signature, quoted],
             },
             signature: None,
             reply: Some(ReplyContext {
-                thread_remote_id: "t1".to_owned(),
+                thread_remote_id: Some("t1".to_owned()),
                 in_reply_to: "<b@example.com>".to_owned(),
                 references: vec!["<a@example.com>".to_owned(), "<b@example.com>".to_owned()],
             }),
@@ -575,6 +587,11 @@ mod tests {
         let mut saved = draft(account);
 
         let id = compose.save_draft(None, &saved).unwrap();
+        assert_eq!(compose.get_draft(id).unwrap().unwrap().draft, saved);
+
+        // As a forward has it.
+        saved.reply.as_mut().unwrap().thread_remote_id = None;
+        compose.save_draft(Some(id), &saved).unwrap();
         assert_eq!(compose.get_draft(id).unwrap().unwrap().draft, saved);
 
         saved.reply = None;

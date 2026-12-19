@@ -11,7 +11,7 @@ use gpui::{
     Bounds, Font, FontStyle, FontWeight, Hsla, Pixels, Point, ShapedLine, SharedString,
     StrikethroughStyle, TextRun, UnderlineStyle, Window, WrappedLine, point, px, size,
 };
-use paperplane_core::{Block, BlockKind, ListCounter, MAX_LIST_DEPTH, Marks, RichDoc};
+use paperplane_core::{Block, BlockKind, BlockRole, ListCounter, MAX_LIST_DEPTH, Marks, RichDoc};
 
 use crate::html::MARKER_WIDTH;
 use crate::theme::{BODY_FONT, Theme};
@@ -99,10 +99,11 @@ impl Layout {
         let mut start = 0;
         let mut in_signature = true;
         for block in &doc.blocks {
-            if block.signature && !in_signature {
+            let is_signature = block.role == BlockRole::Signature;
+            if is_signature && !in_signature {
                 top += SIGNATURE_GAP;
             }
-            in_signature = block.signature;
+            in_signature = is_signature;
             let look = Look::of(block.kind, colors);
             let marker = marker(block.kind, &mut counter).map(|text| {
                 let line = shape_marker(text, colors.muted, window);

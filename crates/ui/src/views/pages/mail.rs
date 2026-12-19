@@ -8,7 +8,7 @@ use gpui::{
     px, uniform_list,
 };
 use jiff::ZonedDateTime;
-use paperplane_core::{Label, SystemLabel, ThreadAction, ThreadId, ThreadSummary};
+use paperplane_core::{Label, ReplyKind, SystemLabel, ThreadAction, ThreadId, ThreadSummary};
 
 use crate::dates;
 use crate::store::{AppStore, Loadable};
@@ -388,9 +388,14 @@ fn thread_actions(thread: &ThreadSummary, label: Option<SystemLabel>, shown: f32
             ThreadAction::Trash,
         )
     };
-    let reply = button("reply", "Reply", IconName::ArrowBendUpLeft).on_click(|_, _, cx| {
+    let reply = button("reply", "Reply", IconName::ArrowBendUpLeft);
+    let reply = reply.on_click(move |event, _, cx| {
         cx.stop_propagation();
-        ComposeView::open(cx);
+        if event.click_count() == 1 {
+            let opening = ComposeView::open_reply(id, None, ReplyKind::Reply, cx);
+            let store = AppStore::global(cx);
+            store.update(cx, |store, cx| store.show_failure(opening, cx));
+        }
     });
     let archive = button("archive", "Archive", IconName::Archive);
     let star = if thread.starred {
@@ -437,13 +442,15 @@ fn thread_actions(thread: &ThreadSummary, label: Option<SystemLabel>, shown: f32
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Instant;
 
+    use futures::StreamExt as _;
     use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point};
-    use paperplane_core::AuthError;
     use paperplane_core::test_support::{FakeMailProvider, MailCall};
+    use paperplane_core::{AuthError, CoreError, MessageBody};
 
     use super::*;
-    use crate::store::{LoginState, SyncProblem};
+    use crate::store::{LoginState, StoreEvent, SyncProblem};
     use crate::test_support::{
         click, core_with_mail, finish_animations, inbox_message, start, wait_for_threads,
     };
@@ -597,6 +604,32 @@ mod tests {
         finish_animations(cx);
         assert!(cx.debug_bounds("star-2").is_none());
         assert!(cx.debug_bounds("star-3").is_some());
+    }
+
+    #[gpui::test]
+    async fn the_reply_button_opens_a_reply_or_says_why_not(cx: &mut TestAppContext) {
+        let (store, provider, cx) = inbox(cx, 1).await;
+        let mut events = cx.events(&store);
+        point_at(cx, "thread-1");
+        click(cx, "reply-1");
+        let gone = CoreError::NotFound("message").user_message().to_owned();
+        while events.next().await != Some(StoreEvent::Error(gone.clone())) {}
+
+        provider.set_body("m0", MessageBody::default());
+        click(cx, "reply-1");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.background_executor.run_until_parked();
+            let windows = cx.cx.update(|cx| cx.windows());
+            if windows
+                .iter()
+                .any(|w| w.downcast::<ComposeView>().is_some())
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "no reply opened");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[gpui::test]

@@ -5,7 +5,7 @@
 
 use std::ops::{Range, RangeInclusive};
 
-use super::{Block, BlockKind, Marks, RichDoc, Run};
+use super::{Block, BlockKind, BlockRole, Marks, RichDoc, Run};
 
 /// How inserted text looks: the marks and link of a run.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -67,7 +67,7 @@ impl RichDoc {
             let block = Block {
                 kind: continuation(before.kind),
                 runs: vec![styled(line, style)],
-                signature: before.signature,
+                role: before.role,
             };
             current += 1;
             self.blocks.insert(current, block);
@@ -79,15 +79,20 @@ impl RichDoc {
     }
 
     /// Adds an empty block before `index`, as Enter does at the start of a block. A heading
-    /// stays where it is and the new block above it is a paragraph. Above a signature, the
-    /// new block belongs to the message.
+    /// stays where it is and the new block above it is a paragraph. Above a signature or
+    /// a quote, the new block belongs to the message.
     pub fn insert_block_before(&mut self, index: usize) {
         self.ensure_block();
         let next = &self.blocks[index];
+        let above = index.checked_sub(1).map(|above| self.blocks[above].role);
         let block = Block {
             kind: continuation(next.kind),
             runs: Vec::new(),
-            signature: next.signature && index > 0 && self.blocks[index - 1].signature,
+            role: if above == Some(next.role) {
+                next.role
+            } else {
+                BlockRole::Written
+            },
         };
         self.blocks.insert(index, block);
     }
@@ -428,7 +433,8 @@ mod tests {
         doc.set_signature(Some(&RichDoc::from_plain_text("Sam\nExample Ltd")));
         doc.insert_block_before(2);
         doc.insert_block_before(1);
-        let signature: Vec<_> = doc.blocks.iter().map(|b| b.signature).collect();
+        let signature = |b: &Block| b.role == BlockRole::Signature;
+        let signature: Vec<_> = doc.blocks.iter().map(signature).collect();
         assert_eq!(doc.plain_text(), "Hi\n\nSam\n\nExample Ltd");
         assert_eq!(signature, [false, false, true, true, true]);
     }

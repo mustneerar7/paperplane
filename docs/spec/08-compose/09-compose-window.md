@@ -30,8 +30,8 @@
 - Close silently when nothing was typed, and delete the empty draft.
 
 ### 4. Opening
-- Keep `ComposeView::open` for a new message, and add `open_reply(context)` for step 08.
-- Focus To for a new message and the body for a reply.
+- Keep `ComposeView::open` for a new message and `open_reply` from step 08 for the others.
+- Focus To for a new message or a forward, and the body for a reply.
 - Reopen a saved draft when its row in the Drafts list is opened.
 
 ### 5. Autosave

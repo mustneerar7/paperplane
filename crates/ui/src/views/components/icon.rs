@@ -3,7 +3,9 @@ use gpui::{Hsla, Pixels, Styled, Svg, svg};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IconName {
     Archive,
+    ArrowBendDoubleUpLeft,
     ArrowBendUpLeft,
+    ArrowBendUpRight,
     ArrowClockwise,
     CaretDown,
     Check,
@@ -30,9 +32,11 @@ pub(crate) enum IconName {
 
 impl IconName {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 24] = [
+    pub(crate) const ALL: [Self; 26] = [
         Self::Archive,
+        Self::ArrowBendDoubleUpLeft,
         Self::ArrowBendUpLeft,
+        Self::ArrowBendUpRight,
         Self::ArrowClockwise,
         Self::CaretDown,
         Self::Check,
@@ -60,7 +64,9 @@ impl IconName {
     pub(crate) fn path(self) -> &'static str {
         match self {
             Self::Archive => "icons/archive.svg",
+            Self::ArrowBendDoubleUpLeft => "icons/arrow-bend-double-up-left.svg",
             Self::ArrowBendUpLeft => "icons/arrow-bend-up-left.svg",
+            Self::ArrowBendUpRight => "icons/arrow-bend-up-right.svg",
             Self::ArrowClockwise => "icons/arrow-clockwise.svg",
             Self::CaretDown => "icons/caret-down.svg",
             Self::Check => "icons/check.svg",

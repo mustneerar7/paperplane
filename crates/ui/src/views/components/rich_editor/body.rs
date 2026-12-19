@@ -7,7 +7,9 @@
 use std::ops::Range;
 use std::time::{Duration, Instant};
 
-use paperplane_core::{Block, BlockKind, MAX_LIST_DEPTH, Marks, RichDoc, RunStyle, is_link_target};
+use paperplane_core::{
+    Block, BlockKind, BlockRole, MAX_LIST_DEPTH, Marks, RichDoc, RunStyle, is_link_target,
+};
 
 use crate::views::components::text_input::editing::Editing;
 
@@ -106,7 +108,7 @@ impl Body {
     /// Where a click on the empty space goes: the end of the message, above a signature that
     /// is the last thing in it.
     pub(super) fn message_end(&self) -> usize {
-        let last = self.doc.blocks.iter().rposition(|block| !block.signature);
+        let last = self.doc.blocks.iter().rposition(outside_signature);
         last.map_or(self.doc.len(), |index| {
             self.doc.block_start(index) + self.doc.blocks[index].len()
         })
@@ -335,10 +337,14 @@ impl Body {
         }
         let moved = |offset| {
             let (index, at) = self.doc.locate(offset);
-            let in_message = !self.doc.blocks[index].signature;
+            let in_message = outside_signature(&self.doc.blocks[index]);
             let before = &self.doc.blocks[..index];
-            let nth = before.iter().filter(|block| !block.signature).count();
-            let mut message = doc.blocks.iter().enumerate().filter(|(_, b)| !b.signature);
+            let nth = before.iter().filter(|b| outside_signature(b)).count();
+            let mut message = doc
+                .blocks
+                .iter()
+                .enumerate()
+                .filter(|(_, b)| outside_signature(b));
             let found = if in_message {
                 message.nth(nth).map(|(index, _)| (index, at))
             } else {
@@ -432,7 +438,7 @@ impl Body {
     fn apply_typed_shortcut(&mut self, now: Instant) {
         let (index, at) = self.doc.locate(self.editing.caret());
         let block = &self.doc.blocks[index];
-        if block.kind != BlockKind::Paragraph || block.signature {
+        if block.kind != BlockKind::Paragraph || block.role == BlockRole::Signature {
             return;
         }
         let text = block.text();
@@ -456,6 +462,10 @@ fn same_kind(a: BlockKind, b: BlockKind) -> bool {
         (BlockKind::ListItem { ordered: x, .. }, BlockKind::ListItem { ordered: y, .. }) => x == y,
         _ => a == b,
     }
+}
+
+fn outside_signature(block: &Block) -> bool {
+    block.role != BlockRole::Signature
 }
 
 #[cfg(test)]

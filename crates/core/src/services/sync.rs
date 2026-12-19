@@ -104,7 +104,7 @@ pub(crate) struct SyncPorts {
     pub(crate) accounts: Arc<dyn AccountRepository>,
     providers: HashMap<ProviderKind, Arc<dyn MailProvider>>,
     tokens: Arc<dyn AccessTokens>,
-    mail: Arc<dyn MailRepository>,
+    pub(crate) mail: Arc<dyn MailRepository>,
     compose: Arc<dyn ComposeRepository>,
     state: Arc<dyn SyncStateRepository>,
     bus: EventBus,
@@ -121,6 +121,19 @@ impl SyncPorts {
             state: inner.sync_state.clone(),
             bus: inner.bus.clone(),
         }
+    }
+
+    /// The stored body of a message, or else the downloaded one, which is then stored.
+    pub(crate) async fn body(
+        self,
+        account: AccountId,
+        remote_id: String,
+    ) -> CoreResult<MessageBody> {
+        let (mail, id) = (self.mail.clone(), remote_id.clone());
+        if let Some(body) = blocking(move || mail.get_body(account, &id)).await? {
+            return Ok(body);
+        }
+        self.prepare(account).await?.fetch_body(remote_id).await
     }
 
     pub(crate) async fn prepare(self, account: AccountId) -> CoreResult<AccountSync> {
@@ -367,6 +380,11 @@ impl AccountSync {
             Ok(body)
         })
         .await
+    }
+
+    /// Stores the message as it is now, with everything known about it.
+    pub(crate) async fn fetch_message(&self, remote_id: String) -> CoreResult<()> {
+        self.fetch(&[remote_id], None, None).await
     }
 
     pub(crate) async fn signature(&self) -> CoreResult<Option<String>> {

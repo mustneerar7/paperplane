@@ -20,3 +20,4 @@ pub(crate) use compose::ComposeView;
 pub(crate) use navigation::label_look;
 pub(crate) use root::RootView;
 pub(crate) use settings::SettingsView;
+pub(crate) use thread::ThreadView;

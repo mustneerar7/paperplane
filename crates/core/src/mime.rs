@@ -213,7 +213,7 @@ mod tests {
     fn a_reply_names_the_messages_it_answers() {
         let draft = Draft {
             reply: Some(ReplyContext {
-                thread_remote_id: "t1".to_owned(),
+                thread_remote_id: Some("t1".to_owned()),
                 in_reply_to: "<two@example.com>".to_owned(),
                 references: vec![
                     "<one@example.com>".to_owned(),

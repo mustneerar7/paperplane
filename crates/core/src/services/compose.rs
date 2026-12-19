@@ -5,10 +5,11 @@ use crate::error::{CoreError, CoreResult};
 use crate::events::CoreEvent;
 use crate::mime;
 use crate::model::{
-    AccountId, Contact, ContactUse, Draft, DraftId, MessageKind, NewMessage, RichDoc, SavedDraft,
-    Signature, SignatureId, Timestamp,
+    AccountId, Contact, ContactUse, Draft, DraftId, MessageHeader, MessageId, MessageKind,
+    NewMessage, Original, ReplyKind, RichDoc, SavedDraft, Signature, SignatureId, Thread, ThreadId,
+    Timestamp,
 };
-use crate::ports::ComposeRepository;
+use crate::ports::{ComposeRepository, MailRepository};
 use crate::runtime::{CoreTask, blocking};
 use crate::services::SyncService;
 use crate::services::sync::SyncPorts;
@@ -73,7 +74,10 @@ impl<'a> ComposeService<'a> {
             let now = Timestamp::now();
             let raw = mime::build(&draft, &sender, now);
             let size = raw.len();
-            let thread = draft.reply.as_ref().map(|r| r.thread_remote_id.clone());
+            let thread = draft
+                .reply
+                .as_ref()
+                .and_then(|r| r.thread_remote_id.clone());
             sync.prepare(sender.id).await?.send(raw, thread).await?;
             tracing::info!(account = sender.id.get(), size, "sent a message");
 
@@ -88,6 +92,47 @@ impl<'a> ComposeService<'a> {
             // Brings in the sent message.
             scheduler.refresh();
             Ok(())
+        })
+    }
+
+    /// A draft that answers or forwards a message of the thread, the newest one for `None`.
+    /// It is not stored, and has no signature yet. `format_date` writes the date the quote
+    /// shows, which depends on the user's time zone.
+    pub fn reply(
+        &self,
+        thread: ThreadId,
+        message: Option<MessageId>,
+        kind: ReplyKind,
+        format_date: fn(Timestamp) -> String,
+    ) -> CoreTask<Draft> {
+        let sync = SyncPorts::new(self.inner);
+        self.inner.runtime.spawn(async move {
+            let mail = sync.mail.clone();
+            let find = move || find_message(&*mail, thread, message);
+            let (mut thread, mut message) = blocking(find.clone()).await?;
+            let account = thread.account;
+            // Mail stored before replies existed lacks the headers they need.
+            if message.reply_headers.is_none() {
+                let sync = sync.clone().prepare(account).await?;
+                sync.fetch_message(message.remote_id).await?;
+                (thread, message) = blocking(find).await?;
+            }
+            let accounts = sync.accounts.clone();
+            let own = blocking(move || accounts.get(account))
+                .await?
+                .ok_or(CoreError::NotFound("account"))?;
+            let body = sync.body(account, message.remote_id.clone()).await?;
+            let headers = message.reply_headers.clone().unwrap_or_default();
+            let original = Original {
+                account,
+                own_email: &own.email,
+                thread_remote_id: &thread.remote_id,
+                message: &message,
+                headers: &headers,
+                text: &body.text,
+                date: &format_date(message.date),
+            };
+            Ok(Draft::answering(kind, &original))
         })
     }
 
@@ -168,6 +213,22 @@ impl<'a> ComposeService<'a> {
     }
 }
 
+fn find_message(
+    mail: &dyn MailRepository,
+    thread: ThreadId,
+    message: Option<MessageId>,
+) -> CoreResult<(Thread, MessageHeader)> {
+    let thread = mail
+        .get_thread(thread)?
+        .ok_or(CoreError::NotFound("thread"))?;
+    let found = match message {
+        Some(id) => thread.messages.iter().find(|m| m.id == id),
+        None => thread.messages.last(),
+    };
+    let message = found.cloned().ok_or(CoreError::NotFound("message"))?;
+    Ok((thread, message))
+}
+
 /// Sync counts the people in To and Cc once it finds the sent message. It never sees Bcc, so
 /// those count here.
 fn uses_sync_misses(sent: &Draft, at: Timestamp) -> Vec<ContactUse> {
@@ -195,7 +256,7 @@ mod tests {
 
     use super::*;
     use crate::error::CoreError;
-    use crate::model::{Address, ReplyContext, ReplyHeaders};
+    use crate::model::{Address, MessageBody, ReplyContext, ReplyHeaders};
     use crate::services::fixture::{Fixture, signed_in};
     use crate::test_support::MailCall;
 
@@ -279,7 +340,7 @@ mod tests {
             bcc: Address::parse_list("dee@example.com"),
             subject: "Lunch".to_owned(),
             reply: Some(ReplyContext {
-                thread_remote_id: "t1".to_owned(),
+                thread_remote_id: Some("t1".to_owned()),
                 in_reply_to: "<one@example.com>".to_owned(),
                 references: vec!["<one@example.com>".to_owned()],
             }),
@@ -317,6 +378,85 @@ mod tests {
             block_on(compose.send(id)),
             Err(CoreError::NotFound("draft"))
         );
+    }
+
+    fn one_message(f: &Fixture) -> (AccountId, NewMessage) {
+        let account = signed_in(f);
+        let mut message = message(&["INBOX"]);
+        message.from_addr = "Bo <bo@example.com>".to_owned();
+        message.to_addrs = "ada@example.com".to_owned();
+        message.reply_headers.message_id = "<one@example.com>".to_owned();
+        f.store(account, vec![message.clone()]);
+        (account, message)
+    }
+
+    fn reply(f: &Fixture, message: Option<MessageId>) -> CoreResult<Draft> {
+        let date = |_| "today".to_owned();
+        let compose = f.core.compose();
+        block_on(compose.reply(ThreadId::new(1), message, ReplyKind::Reply, date))
+    }
+
+    #[test]
+    fn a_reply_answers_the_newest_message_or_the_chosen_one() {
+        let f = Fixture::new();
+        let (account, first) = one_message(&f);
+        let second = NewMessage {
+            remote_id: "m2".to_owned(),
+            from_addr: "cy@example.com".to_owned(),
+            date: Timestamp::from_millis(8),
+            ..first
+        };
+        f.store(account, vec![second]);
+        for id in ["m1", "m2"] {
+            let body = MessageBody {
+                text: format!("Text of {id}"),
+                ..MessageBody::default()
+            };
+            f.mail.set_body(account, id, &body).unwrap();
+        }
+
+        let newest = reply(&f, None).unwrap();
+        assert_eq!(newest.account, account);
+        assert_eq!(newest.to, Address::parse_list("cy@example.com"));
+        let text = newest.body.plain_text();
+        assert_eq!(text, "\n\nOn today, cy@example.com wrote:\nText of m2");
+        assert_eq!(newest.reply.unwrap().in_reply_to, "<one@example.com>");
+
+        let chosen = reply(&f, Some(MessageId::new(1))).unwrap();
+        assert_eq!(chosen.to, Address::parse_list("Bo <bo@example.com>"));
+        assert_eq!(f.mail_provider.take_calls(), [], "all of it was stored");
+
+        let unknown = reply(&f, Some(MessageId::new(9)));
+        assert_eq!(unknown, Err(CoreError::NotFound("message")));
+    }
+
+    #[test]
+    fn missing_headers_and_body_are_downloaded_once() {
+        let f = Fixture::new();
+        let (_, message) = one_message(&f);
+        f.mail.forget_reply_headers();
+        f.mail_provider.set_messages(vec![message]);
+        f.mail_provider.set_body("m1", MessageBody::default());
+
+        for _ in 0..2 {
+            let context = reply(&f, None).unwrap().reply.unwrap();
+            assert_eq!(context.in_reply_to, "<one@example.com>");
+        }
+        assert_eq!(
+            f.mail_provider.take_calls(),
+            [
+                MailCall::Fetch(vec!["m1".to_owned()]),
+                MailCall::Body("m1".to_owned())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_message_deleted_at_the_provider_cannot_be_answered() {
+        let f = Fixture::new();
+        one_message(&f);
+        f.mail.forget_reply_headers();
+        assert!(matches!(reply(&f, None), Err(CoreError::NotFound(_))));
     }
 
     #[test]

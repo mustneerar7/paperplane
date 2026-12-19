@@ -6,6 +6,7 @@
 mod account;
 mod compose;
 mod mail;
+mod reply;
 mod rich_edit;
 mod rich_output;
 mod rich_text;
@@ -23,9 +24,11 @@ pub use mail::{
     NewLabel, NewMessage, ReplyHeaders, SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor,
     ThreadId, ThreadSummary,
 };
+pub(crate) use reply::Original;
+pub use reply::ReplyKind;
 pub use rich_edit::{RunStyle, is_link_target};
 pub use rich_output::ListCounter;
-pub use rich_text::{Block, BlockKind, MAX_LIST_DEPTH, Marks, RichDoc, Run};
+pub use rich_text::{Block, BlockKind, BlockRole, MAX_LIST_DEPTH, Marks, RichDoc, Run};
 pub use secret::Secret;
 pub use setting::{Appearance, SettingKey};
 pub use signature::{MessageKind, Signature, SignatureId};

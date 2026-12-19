@@ -24,11 +24,12 @@ impl RichDoc {
         self.blocks.iter().all(|block| !block.has_text())
     }
 
-    /// Whether the user has written nothing, apart from the signature.
+    /// Whether the user has written nothing. The signature and the quote of a reply are there
+    /// without any typing.
     pub fn is_unwritten(&self) -> bool {
         self.blocks
             .iter()
-            .all(|block| block.signature || !block.has_text())
+            .all(|block| block.role != BlockRole::Written || !block.has_text())
     }
 }
 
@@ -36,8 +37,18 @@ impl RichDoc {
 pub struct Block {
     pub kind: BlockKind,
     pub runs: Vec<Run>,
-    /// Part of the inserted signature, so it can be found and swapped later.
-    pub signature: bool,
+    pub role: BlockRole,
+}
+
+/// Which part of the message a block is in, so the parts Paperplane put there can be found
+/// again after the user has edited around them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BlockRole {
+    #[default]
+    Written,
+    Signature,
+    /// The message a reply or forward is about, with the lines that introduce it.
+    Quoted,
 }
 
 impl Block {
@@ -45,7 +56,7 @@ impl Block {
         Self {
             kind: BlockKind::Paragraph,
             runs: Vec::new(),
-            signature: false,
+            role: BlockRole::Written,
         }
     }
 
@@ -53,7 +64,7 @@ impl Block {
         Self {
             kind: BlockKind::Paragraph,
             runs: vec![Run::plain(text)],
-            signature: false,
+            role: BlockRole::Written,
         }
     }
 

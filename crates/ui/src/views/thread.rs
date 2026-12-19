@@ -1,23 +1,32 @@
-//! A window with the messages of one thread.
+//! A window with the messages of one thread, each with buttons to answer it. The shortcuts
+//! answer the newest message.
 
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use gpui::{
-    App, AppContext, Bounds, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    Subscription, Task, TaskExt as _, Window, WindowBounds, WindowOptions, div, px, size,
+    App, AppContext, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, KeyBinding, ParentElement, Pixels, Render, ScrollHandle,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TaskExt as _, Window,
+    WindowBounds, WindowOptions, actions, div, px, size,
 };
-use paperplane_core::{CoreResult, MessageBody, MessageHeader, MessageId, Thread, ThreadId};
+use paperplane_core::{
+    CoreResult, MessageBody, MessageHeader, MessageId, ReplyKind, Thread, ThreadId,
+};
 
 use crate::bridge;
 use crate::dates;
 use crate::html;
 use crate::store::{AppStore, Loadable, StoreEvent};
 use crate::theme::{BODY_FONT, Theme};
-use crate::views::components::CollapsingTitle;
+use crate::views::components::{Button, ButtonVariant, CollapsingTitle, IconName, error_bar};
+use crate::views::compose::ComposeView;
 use crate::views::layout::{h_flex, v_flex};
 use crate::window::{report_focus, titlebar};
+
+actions!(thread, [Reply, ReplyAll, Forward]);
+
+const CONTEXT: &str = "Thread";
 
 /// What a message says, ready to draw.
 #[derive(Debug, Clone, PartialEq)]
@@ -34,10 +43,33 @@ pub(crate) struct ThreadView {
     thread: Loadable<Thread>,
     thread_task: Task<()>,
     bodies: HashMap<MessageId, Loadable<Body>>,
+    answering: Answering,
+    focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
+/// The message to answer, or the newest one for `None`, and how.
+type Answer = (Option<MessageId>, ReplyKind);
+
+/// The reply or forward being prepared, which takes a moment if something has to be
+/// downloaded first.
+enum Answering {
+    Idle,
+    Preparing { _task: Task<()> },
+    Failed(Answer, &'static str),
+}
+
 impl ThreadView {
+    pub(crate) fn init(cx: &mut App) {
+        let context = Some(CONTEXT);
+        cx.bind_keys([
+            // Wins over checking for mail, which has no context.
+            KeyBinding::new("cmd-r", Reply, context),
+            KeyBinding::new("cmd-shift-r", ReplyAll, context),
+            KeyBinding::new("cmd-shift-f", Forward, context),
+        ]);
+    }
+
     /// Opens a window for the thread, or brings forward the one it already has.
     pub(crate) fn open(id: ThreadId, subject: &str, cx: &mut App) {
         let open = cx
@@ -90,10 +122,71 @@ impl ThreadView {
             thread: Loadable::Loading,
             thread_task: Task::ready(()),
             bodies: HashMap::new(),
+            answering: Answering::Idle,
+            focus_handle: cx.focus_handle(),
             _subscriptions: vec![changes],
         };
+        // Shortcuts need something to have the focus.
+        window.focus(&this.focus_handle, cx);
         this.reload(cx);
         this
+    }
+
+    fn answer(&mut self, answer: Answer, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.answering, Answering::Preparing { .. }) {
+            return;
+        }
+        let (message, kind) = answer;
+        let opening = ComposeView::open_reply(self.id, message, kind, cx);
+        let task = cx.spawn_in(window, async move |this, cx| {
+            let opened = opening.await;
+            let _ = this.update(cx, |this, cx| {
+                this.answering = match opened {
+                    Ok(()) => Answering::Idle,
+                    Err(error) => Answering::Failed(answer, error.user_message()),
+                };
+                cx.notify();
+            });
+        });
+        self.answering = Answering::Preparing { _task: task };
+        cx.notify();
+    }
+
+    fn answer_buttons(&self, message: MessageId, cx: &mut Context<Self>) -> Div {
+        let busy = matches!(self.answering, Answering::Preparing { .. });
+        let button = |name, tooltip, icon, kind| {
+            Button::new(format!("{name}-{}", message.get()))
+                .icon(icon)
+                .variant(ButtonVariant::Ghost)
+                .tooltip(tooltip)
+                .disabled(busy)
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                    // The second click of a double click must not open a second window.
+                    if event.click_count() == 1 {
+                        this.answer((Some(message), kind), window, cx);
+                    }
+                }))
+        };
+        h_flex()
+            .flex_none()
+            .child(button(
+                "reply",
+                "Reply",
+                IconName::ArrowBendUpLeft,
+                ReplyKind::Reply,
+            ))
+            .child(button(
+                "reply-all",
+                "Reply all",
+                IconName::ArrowBendDoubleUpLeft,
+                ReplyKind::ReplyAll,
+            ))
+            .child(button(
+                "forward",
+                "Forward",
+                IconName::ArrowBendUpRight,
+                ReplyKind::Forward,
+            ))
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -173,7 +266,7 @@ impl ThreadView {
         .detach();
     }
 
-    fn message(&self, message: &MessageHeader, theme: &Theme, cx: &App) -> Div {
+    fn message(&self, message: &MessageHeader, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let plain = |text: SharedString, color| {
             let text = div().w_full().text_sm().text_color(color).child(text);
             text.into_any_element()
@@ -198,35 +291,40 @@ impl ThreadView {
             .border_t_1()
             .border_color(theme.divider)
             .child(
-                v_flex()
-                    .gap_0p5()
+                h_flex()
+                    .gap_4()
+                    .items_start()
                     .child(
-                        h_flex()
-                            .gap_4()
-                            .items_start()
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
                                     .text_sm()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(message.from_addr.clone()),
                             )
                             .child(
                                 div()
-                                    .flex_none()
                                     .text_xs()
                                     .text_color(theme.text_muted)
-                                    .child(dates::full(message.date)),
+                                    .line_clamp(2)
+                                    .text_ellipsis()
+                                    .child(format!("To {}", message.to_addrs)),
                             ),
                     )
                     .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.text_muted)
-                            .line_clamp(2)
-                            .text_ellipsis()
-                            .child(format!("To {}", message.to_addrs)),
+                        h_flex()
+                            .flex_none()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.text_muted)
+                                    .child(dates::full(message.date)),
+                            )
+                            .child(self.answer_buttons(message.id, cx)),
                     ),
             )
             .child(body)
@@ -257,7 +355,12 @@ impl Render for ThreadView {
             .child(div().h(title_height));
         let content = match &self.thread {
             Loadable::Ready(thread) => {
-                content.children(thread.messages.iter().map(|m| self.message(m, &theme, cx)))
+                let messages = thread.messages.iter();
+                content.children(
+                    messages
+                        .map(|m| self.message(m, &theme, cx))
+                        .collect::<Vec<_>>(),
+                )
             }
             Loadable::Loading => content,
             Loadable::Failed(message) => content.child(
@@ -268,20 +371,42 @@ impl Render for ThreadView {
                     .child(message.clone()),
             ),
         };
-        div()
+        let error = match self.answering {
+            Answering::Failed(answer, message) => {
+                let retry = Button::new("retry").on_click(
+                    cx.listener(move |this, _, window, cx| this.answer(answer, window, cx)),
+                );
+                let bar = error_bar("answer-error", message, retry, &theme);
+                Some(bar.mt_2().text_sm())
+            }
+            _ => None,
+        };
+        v_flex()
+            .key_context(CONTEXT)
+            .track_focus(&self.focus_handle)
+            .on_action(cx.listener(|this, _: &Reply, window, cx| {
+                this.answer((None, ReplyKind::Reply), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ReplyAll, window, cx| {
+                this.answer((None, ReplyKind::ReplyAll), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &Forward, window, cx| {
+                this.answer((None, ReplyKind::Forward), window, cx);
+            }))
             .relative()
             .size_full()
             .bg(theme.background)
             .text_color(theme.text)
             .font_family(BODY_FONT)
-            .child(content)
+            .child(div().flex_1().min_h_0().w_full().child(content))
+            .children(error)
             .child(self.title.clone())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use gpui::{
         Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext,
@@ -429,6 +554,78 @@ mod tests {
         let cx = VisualTestContext::from_window(window.into(), cx);
         cx.run_until_parked();
         (cx, view)
+    }
+
+    /// The titles of the compose windows, once there are `count`.
+    async fn answers(cx: &mut VisualTestContext, count: usize) -> Vec<String> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            cx.background_executor.run_until_parked();
+            let windows = cx.cx.update(|cx| cx.windows()).into_iter();
+            let windows: Vec<_> = windows
+                .filter(|w| w.downcast::<ComposeView>().is_some())
+                .collect();
+            if windows.len() == count {
+                let title = |w| VisualTestContext::from_window(w, cx).window_title();
+                return windows.into_iter().filter_map(title).collect();
+            }
+            assert!(Instant::now() < deadline, "{} windows", windows.len());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[gpui::test]
+    async fn shortcuts_and_buttons_answer_a_message(cx: &mut TestAppContext) {
+        let (mut cx, view) = open_message(cx, "Hello", "Dear Ada").await;
+        let cx = &mut cx;
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_keystrokes("cmd-r");
+        assert_eq!(answers(cx, 1).await, ["Re: Hello"]);
+        cx.simulate_keystrokes("cmd-shift-r");
+        answers(cx, 2).await;
+        cx.simulate_keystrokes("cmd-shift-f");
+        assert!(answers(cx, 3).await.contains(&"Fwd: Hello".to_owned()));
+        for (button, count) in [("reply-1", 4), ("reply-all-1", 5), ("forward-1", 6)] {
+            cx.condition(&view, |view, _| matches!(view.answering, Answering::Idle))
+                .await;
+            click(cx, button);
+            answers(cx, count).await;
+        }
+    }
+
+    #[gpui::test]
+    async fn an_answer_that_fails_says_so_and_can_be_retried(cx: &mut TestAppContext) {
+        let messages = vec![inbox_message("m1", "t1", "Hello")];
+        let (core, provider) = core_with_mail(&["ada@example.com"], messages);
+        let store = start(cx, core);
+        let (_root, cx) = cx.add_window_view(RootView::new);
+        wait_for_threads(cx, &store, 1).await;
+        click(cx, "thread-1");
+        let window = thread_windows(cx)[0];
+        let view = window.root(cx).unwrap();
+        // The message has no body yet, so there is nothing to quote.
+        let gone = CoreError::NotFound("message").user_message().to_owned();
+        wait_for_bodies(cx, &view, vec![Loadable::Failed(gone)]).await;
+
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        let cx = &mut cx;
+        click(cx, "reply-1");
+        cx.condition(&view, |view, _| {
+            matches!(view.answering, Answering::Failed(..))
+        })
+        .await;
+        cx.simulate_resize(size(px(480.), px(360.)));
+        cx.run_until_parked();
+        let error = cx.debug_bounds("answer-error").unwrap();
+        assert!(error.bottom() <= px(360.) && error.right() <= px(480.));
+
+        provider.set_body("m1", body("Dear Ada"));
+        click(cx, "retry");
+        assert_eq!(answers(cx, 1).await, ["Re: Hello"]);
+        cx.condition(&view, |view, _| matches!(view.answering, Answering::Idle))
+            .await;
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("answer-error").is_none());
     }
 
     fn scroll(cx: &mut VisualTestContext, delta: ScrollDelta, touch_phase: TouchPhase) {

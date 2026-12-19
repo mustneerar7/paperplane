@@ -23,11 +23,11 @@ pub mod test_support;
 pub use error::{AuthError, CoreError, CoreResult};
 pub use events::{CoreEvent, EventBus, EventReceiver, EventRecvError};
 pub use model::{
-    Account, AccountId, AccountStatus, Address, Appearance, Avatar, Block, BlockKind, Contact,
-    ContactUse, Draft, DraftId, Label, LabelId, LabelKind, ListCounter, MAX_LIST_DEPTH,
+    Account, AccountId, AccountStatus, Address, Appearance, Avatar, Block, BlockKind, BlockRole,
+    Contact, ContactUse, Draft, DraftId, Label, LabelId, LabelKind, ListCounter, MAX_LIST_DEPTH,
     MailChanges, Marks, MessageBatch, MessageBody, MessageHeader, MessageId, MessageKind,
-    NewAccount, NewLabel, NewMessage, ProviderKind, ReplyContext, ReplyHeaders, RichDoc, Run,
-    RunStyle, SavedDraft, Secret, SendCheck, SettingKey, Signature, SignatureId, SyncState,
+    NewAccount, NewLabel, NewMessage, ProviderKind, ReplyContext, ReplyHeaders, ReplyKind, RichDoc,
+    Run, RunStyle, SavedDraft, Secret, SendCheck, SettingKey, Signature, SignatureId, SyncState,
     SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
     is_link_target,
 };

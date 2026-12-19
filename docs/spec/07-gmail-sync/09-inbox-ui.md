@@ -36,7 +36,7 @@
 - Pulling the list down from its top with two fingers and letting go checks for new mail, as Cmd+R does. An arrow above the list spins until the check ends. A swipe that began further down only scrolls.
 - An action shows at once, and is taken back if Gmail refuses it. Storage changes only after Gmail did.
 - If the account was signed in for reading only, the app bar's warning offers to sign in again.
-- Reply opens the compose window, which is still empty.
+- Reply opens a reply to the thread's newest message.
 - `ThreadView` is the message window. It draws HTML mail with the `html` module, and other mail as plain text.
 - The message window's title shrinks as the page scrolls until it sits beside the close buttons, and stays there. Let go in between, it settles at the nearer end.
 - Mail that brings its own colours gets a light page in dark mode, since senders pick them for one.
