@@ -400,6 +400,52 @@ mod tests {
     }
 
     #[test]
+    fn splitting_and_merging_keep_marks_and_links_on_their_text() {
+        let link = Some("https://example.com");
+        let run = |text: &str, marks, link: Option<&str>| Run {
+            text: text.to_owned(),
+            marks,
+            link: link.map(str::to_owned),
+        };
+        let mut doc = doc("read the docs now");
+        doc.toggle_mark(&(5..13), Marks::BOLD);
+        doc.set_link(&(9..13), link);
+        let whole = doc.clone();
+
+        // Enter in the middle of the link.
+        doc.replace(11..11, "\n", &doc.typing_style(11));
+        let runs: Vec<_> = doc.blocks.iter().map(|b| b.runs.clone()).collect();
+        assert_eq!(
+            runs,
+            [
+                vec![
+                    run("read ", Marks::NONE, None),
+                    run("the ", Marks::BOLD, None),
+                    run("do", Marks::BOLD, link),
+                ],
+                vec![run("cs", Marks::BOLD, link), run(" now", Marks::NONE, None),],
+            ]
+        );
+        doc.replace(11..12, "", &RunStyle::default());
+        assert_eq!(doc, whole);
+
+        // From inside the bold text of one block into the italic text of the next.
+        let end = doc.len();
+        doc.replace(end..end, "\nor ask", &RunStyle::default());
+        doc.toggle_mark(&(end + 4..end + 7), Marks::ITALIC);
+        doc.replace(7..end + 5, "", &RunStyle::default());
+        assert_eq!(
+            doc.blocks[0].runs,
+            [
+                run("read ", Marks::NONE, None),
+                run("th", Marks::BOLD, None),
+                run("sk", Marks::ITALIC, None),
+            ]
+        );
+        assert_eq!(doc.blocks.len(), 1);
+    }
+
+    #[test]
     fn a_split_heading_continues_as_a_paragraph_and_a_list_as_a_list() {
         let mut doc = doc("Title\nitem");
         doc.set_kind(0..=0, BlockKind::Heading1);

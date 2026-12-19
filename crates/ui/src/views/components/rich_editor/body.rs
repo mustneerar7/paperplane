@@ -629,9 +629,14 @@ mod tests {
         typed(&mut body, &mut clock, "hello");
         body.select_with(|e| e.select(1..3, false));
         body.toggle_mark(Marks::ITALIC, clock.tick(50));
-        assert!(body.doc.has_mark(&(1..3), Marks::ITALIC));
+        body.toggle_mark(Marks::BOLD, clock.tick(50));
+        let marks =
+            |body: &Body| [Marks::ITALIC, Marks::BOLD].map(|mark| body.doc.has_mark(&(1..3), mark));
+        assert_eq!(marks(&body), [true, true]);
         body.undo();
-        assert!(!body.doc.has_mark(&(1..3), Marks::ITALIC));
+        assert_eq!(marks(&body), [true, false]);
+        body.undo();
+        assert_eq!(marks(&body), [false, false]);
         assert_eq!(body.editing.text(), "hello");
     }
 
@@ -656,6 +661,26 @@ mod tests {
         assert_eq!(kinds(&body), [deepest]);
         body.toggle_kind(numbered, clock.tick(50));
         assert_eq!(kinds(&body), [BlockKind::Paragraph]);
+    }
+
+    #[test]
+    fn list_depth_stays_within_its_limits() {
+        let mut clock = Clock(Instant::now());
+        let mut body = Body::default();
+        typed(&mut body, &mut clock, "- one");
+        let mut depths = |delta, times| -> Vec<u8> {
+            let depth = |body: &Body| match body.doc.blocks[0].kind {
+                BlockKind::ListItem { depth, .. } => depth,
+                kind => panic!("no longer a list: {kind:?}"),
+            };
+            let mut indent = || {
+                body.indent(delta, clock.tick(50));
+                depth(&body)
+            };
+            (0..times).map(|_| indent()).collect()
+        };
+        assert_eq!(depths(1, 4), [1, 2, 3, 3]);
+        assert_eq!(depths(-1, 4), [2, 1, 0, 0]);
     }
 
     #[test]

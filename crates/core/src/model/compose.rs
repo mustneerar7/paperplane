@@ -343,9 +343,11 @@ mod tests {
     fn only_the_first_copy_of_an_address_is_kept() {
         let mut to = Address::parse_list("ana@example.com, bo@example.com, Ana@Example.com");
         let mut cc = Address::parse_list("Bo <BO@example.com>, cy@example.com");
-        Address::drop_repeats([&mut to, &mut cc]);
+        let mut bcc = Address::parse_list("CY@example.com, ana@example.com, dee@example.com");
+        Address::drop_repeats([&mut to, &mut cc, &mut bcc]);
         assert_eq!(to, [bare("ana@example.com"), bare("bo@example.com")]);
         assert_eq!(cc, [bare("cy@example.com")]);
+        assert_eq!(bcc, [bare("dee@example.com")]);
     }
 
     #[test]
@@ -387,7 +389,7 @@ mod tests {
             "@example.com",
             "ana@example",
             "ana@@example.com",
-            "a na@x.com",
+            "a na@example.com",
             "ana@x..com",
         ] {
             assert!(!bare(bad).is_valid(), "{bad}");

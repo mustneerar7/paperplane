@@ -157,7 +157,7 @@ fn quote(kind: ReplyKind, original: &Original) -> RichDoc {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{MessageId, Timestamp};
+    use crate::model::{MessageId, RunStyle, Timestamp};
 
     const OWN: &str = "ada@example.com";
 
@@ -300,27 +300,23 @@ mod tests {
     }
 
     #[test]
-    fn the_quote_goes_below_the_signature() {
+    fn the_signature_and_the_original_follow_what_is_written() {
         let message = message("Bo Li <bo@example.com>", OWN, "Lunch");
-        let mut draft = answer(ReplyKind::Reply, &message, &ReplyHeaders::default());
-        assert!(draft.body.is_unwritten());
-        draft
-            .body
-            .set_signature(Some(&RichDoc::from_plain_text("Ada")));
-        assert_eq!(
-            draft.body.to_flowed_text(),
-            "\n-- \nAda\n\nOn 19 Dec 2026, 14:05, Bo Li wrote:\n> Are you in?\n>\n> Bo\n"
-        );
-    }
-
-    #[test]
-    fn a_forward_says_what_it_forwards() {
-        let message = message("Bo Li <bo@example.com>", OWN, "Lunch");
-        let draft = answer(ReplyKind::Forward, &message, &ReplyHeaders::default());
-        assert_eq!(
-            draft.body.plain_text(),
-            "\n\n---------- Forwarded message ----------\nFrom: Bo Li <bo@example.com>\n\
-             Date: 19 Dec 2026, 14:05\nSubject: Lunch\nTo: ada@example.com\nAre you in?\n\nBo"
-        );
+        let signature = RichDoc::from_plain_text("Ada");
+        let written = |kind| {
+            let mut body = answer(kind, &message, &ReplyHeaders::default()).body;
+            assert!(body.is_unwritten());
+            body.set_signature(Some(&signature));
+            body.replace(0..0, "Yes.", &RunStyle::default());
+            // The files have no spaces at the ends of lines, as editors trim them.
+            let text = body.to_flowed_text().replace(" \n", "\n");
+            (body.to_html(), text)
+        };
+        let (html, text) = written(ReplyKind::Reply);
+        assert_eq!(html, include_str!("../../tests/fixtures/reply.html"));
+        assert_eq!(text, include_str!("../../tests/fixtures/reply.txt"));
+        let (html, text) = written(ReplyKind::Forward);
+        assert_eq!(html, include_str!("../../tests/fixtures/forward.html"));
+        assert_eq!(text, include_str!("../../tests/fixtures/forward.txt"));
     }
 }

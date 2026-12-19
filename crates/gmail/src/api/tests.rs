@@ -423,12 +423,20 @@ async fn a_failed_send_says_whether_gmail_got_the_message() {
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
+    let mut attempts = 0;
     let hang_up = async {
         use tokio::io::AsyncReadExt;
-        let (mut stream, _) = listener.accept().await.unwrap();
-        stream.read_exact(&mut [0; 16]).await.unwrap();
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            stream.read_exact(&mut [0; 16]).await.unwrap();
+            attempts += 1;
+        }
     };
-    let (cut_off, ()) = tokio::join!(send(address), hang_up);
+    let cut_off = tokio::select! {
+        result = send(address) => result,
+        () = hang_up => unreachable!("it hangs up on every attempt"),
+    };
+    assert_eq!(attempts, 1);
     assert!(
         matches!(cut_off, Err(CoreError::SendUnconfirmed(_))),
         "{cut_off:?}"

@@ -76,9 +76,13 @@ async fn an_address_stays_only_in_the_first_field_that_has_it(cx: &mut TestAppCo
     cx.simulate_input("ana@example.com, bo@example.com, ANA@example.com,");
     cx.simulate_keystrokes("cmd-shift-c");
     cx.simulate_input("Bo@example.com, cy@example.com,");
-    let [to, cc, _] = view.read_with(cx, |view, _| view.recipient_fields());
+    finish_animations(cx);
+    click(cx, "show-bcc");
+    cx.simulate_input("ana@example.com, cy@example.com, dee@example.com,");
+    let [to, cc, bcc] = view.read_with(cx, |view, _| view.recipient_fields());
     assert_eq!(emails(&to, cx), ["ana@example.com", "bo@example.com"]);
     assert_eq!(emails(&cc, cx), ["cy@example.com"]);
+    assert_eq!(emails(&bcc, cx), ["dee@example.com"]);
 }
 
 #[gpui::test]

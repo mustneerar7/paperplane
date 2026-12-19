@@ -102,9 +102,9 @@ fn typed_text_lands_at_the_caret(cx: &mut TestAppContext) {
 #[gpui::test]
 fn word_and_line_deletes_follow_macos(cx: &mut TestAppContext) {
     let (input, _, cx) = focused_input(cx);
-    cx.simulate_input("ana@studio.io bo");
+    cx.simulate_input("ana@studio.test bo");
     cx.simulate_keystrokes("alt-backspace");
-    assert_eq!(text(&input, cx), "ana@studio.io ");
+    assert_eq!(text(&input, cx), "ana@studio.test ");
     cx.simulate_keystrokes("alt-backspace");
     assert_eq!(text(&input, cx), "ana@studio.");
     cx.simulate_keystrokes("cmd-left alt-delete");

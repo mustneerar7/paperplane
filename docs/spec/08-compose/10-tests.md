@@ -19,6 +19,8 @@
 
 ### 2. Output
 - Golden files hold the HTML and plain text for each format, nested lists and a signature.
+- Two more pairs hold a reply and a forward, with the signature above the original.
+- They are in `crates/core/tests/fixtures/`, and are only changed by hand after reading the difference.
 - Link targets other than `http`, `https` and `mailto` come out as plain text.
 
 ### 3. MIME
@@ -46,4 +48,6 @@
 
 ### 7. Manual check
 - Send one message with every format to Gmail, Outlook web and Apple Mail, and compare each with the composer.
+- Include both headings, all four marks, a link, a nested list, a quote and a signature.
+- Reply from each of them, answer that reply from paperplane, and check that it stays one thread on both sides.
 - Use only made-up addresses and content in fixtures and golden files.

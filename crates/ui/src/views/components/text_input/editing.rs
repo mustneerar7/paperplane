@@ -284,15 +284,15 @@ mod tests {
 
     #[test]
     fn word_moves_skip_spaces_and_punctuation() {
-        let editing = editing("ana@studio.io, bo");
+        let editing = editing("ana@studio.test, bo");
         let len = editing.text().len();
-        assert_eq!(editing.previous_word(len), 15);
-        assert_eq!(editing.previous_word(15), 11);
+        assert_eq!(editing.previous_word(len), 17);
+        assert_eq!(editing.previous_word(17), 11);
         assert_eq!(editing.previous_word(11), 4);
         assert_eq!(editing.previous_word(4), 0);
         assert_eq!(editing.next_word(0), 3);
         assert_eq!(editing.next_word(3), 10);
-        assert_eq!(editing.next_word(13), len);
+        assert_eq!(editing.next_word(15), len);
     }
 
     #[test]
