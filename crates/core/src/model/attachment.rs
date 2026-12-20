@@ -12,6 +12,23 @@ pub(crate) const UNKNOWN_TYPE: &str = "application/octet-stream";
 /// a number after a name that is taken.
 const MAX_NAME: usize = 200;
 
+/// Leaves out `html` and `svg`, which run scripts, Office files with macros, and everything
+/// macOS or another app would execute or install.
+const MAY_OPEN: &[&str] = &[
+    // Documents.
+    "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "pages", "numbers",
+    "key", "rtf", "epub", //
+    // Plain text.
+    "txt", "md", "csv", "tsv", "log", //
+    // Images.
+    "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "tif", "tiff", "bmp", //
+    // Audio and video.
+    "mp3", "m4a", "aac", "wav", "aif", "aiff", "flac", "ogg", "mp4", "m4v", "mov", "avi", "mkv",
+    "webm", //
+    // Archives, which are unpacked and not run.
+    "zip", "gz", "tgz", "tar", "bz2", "xz", "7z", "rar",
+];
+
 /// What is known about a file without its content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attachment {
@@ -38,6 +55,16 @@ impl Attachment {
             mime_type,
             size: i64::try_from(size).unwrap_or(i64::MAX),
         }
+    }
+
+    /// Whether a received file may be handed to its usual app. Any other file is only shown in
+    /// its folder, as opening it could run a program or a page the sender wrote.
+    pub fn may_open(&self) -> bool {
+        // The name decides which app opens it, so the type the sender gave does not count.
+        self.name.rsplit_once('.').is_some_and(|(_, extension)| {
+            let extension = extension.to_ascii_lowercase();
+            MAY_OPEN.contains(&extension.as_str())
+        })
     }
 }
 
@@ -162,6 +189,39 @@ mod tests {
             ("\u{202e}", "attachment"),
         ] {
             assert_eq!(name(sent), safe, "{sent:?}");
+        }
+    }
+
+    #[test]
+    fn only_files_that_run_nothing_may_open() {
+        let may_open =
+            |name: &str| Attachment::received(Some(name), "application/pdf", 0).may_open();
+        for name in [
+            "a.pdf",
+            "A.PNG",
+            "archive.tar.gz",
+            "a.html.txt",
+            "notes.docx",
+        ] {
+            assert!(may_open(name), "{name}");
+        }
+        for name in [
+            "a.html",
+            "a.svg",
+            "a.command",
+            "a.app",
+            "a.pdf.terminal",
+            "a.sh",
+            "a.pkg",
+            "a.dmg",
+            "a.webloc",
+            "a.docm",
+            "a.jar",
+            "pdf",
+            "a. pdf",
+            "a",
+        ] {
+            assert!(!may_open(name), "{name}");
         }
     }
 

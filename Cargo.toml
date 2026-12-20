@@ -64,7 +64,7 @@ mail-builder = { version = "2.0", default-features = false }
 # Guesses the type of an attached file from its extension. Default features off, as the reverse
 # lookup is not needed.
 mime_guess = { version = "2.0", default-features = false }
-# Jitter for retry delays, and names for the stored copies of attachments.
+# Jitter for retry delays, names for the stored copies of attachments, and temporary names.
 fastrand = "2"
 
 # HTML mail.

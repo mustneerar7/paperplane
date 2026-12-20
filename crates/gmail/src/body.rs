@@ -15,11 +15,25 @@ const BASE64: GeneralPurpose = GeneralPurpose::new(
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
 );
 
-pub(crate) fn parse(raw: &str) -> CoreResult<MessageBody> {
-    let unreadable = || {
-        tracing::warn!("could not read a message Gmail sent");
-        CoreError::Network("Gmail sent a message that could not be read".to_owned())
+fn unreadable() -> CoreError {
+    tracing::warn!("could not read a message Gmail sent");
+    CoreError::Network("Gmail sent a message that could not be read".to_owned())
+}
+
+/// The content of the files at these positions, in the same order.
+pub(crate) fn contents(raw: &str, positions: &[u32]) -> CoreResult<Vec<Vec<u8>>> {
+    let bytes = BASE64.decode(raw).map_err(|_| unreadable())?;
+    let message = MessageParser::new().parse(&bytes).ok_or_else(unreadable)?;
+    let files: Vec<_> = files(&message).collect();
+    let content = |position: &u32| {
+        let index = usize::try_from(*position).ok()?;
+        Some(files.get(index)?.decoded().into_owned())
     };
+    let contents: Option<_> = positions.iter().map(content).collect();
+    contents.ok_or(CoreError::NotFound("attachment"))
+}
+
+pub(crate) fn parse(raw: &str) -> CoreResult<MessageBody> {
     let bytes = BASE64.decode(raw).map_err(|_| unreadable())?;
     let message = MessageParser::new().parse(&bytes).ok_or_else(unreadable)?;
 
@@ -196,6 +210,21 @@ mod tests {
                 file("_caf\u{e9}.pdf", "application/pdf", 5, false),
             ]
         );
+        let raw = URL_SAFE.encode(message.replace('\n', "\r\n"));
+        let read = |positions: &[u32]| contents(&raw, positions);
+        assert_eq!(
+            read(&[2, 0]),
+            Ok(vec![b"%PDF-".to_vec(), b"\x89PN".to_vec()])
+        );
+        let all = read(&[0, 1, 2, 3]).unwrap();
+        let sizes: Vec<_> = all
+            .iter()
+            .map(|c| i64::try_from(c.len()).unwrap())
+            .collect();
+        assert_eq!(sizes, files.iter().map(|f| f.2).collect::<Vec<_>>());
+        assert!(all[3].starts_with(b"Subject: Inner"));
+        assert_eq!(read(&[0, 4]), Err(CoreError::NotFound("attachment")));
+
         let [(name, mime_type, ..)] = &files[3..] else {
             panic!("the attached message is one file: {files:?}");
         };

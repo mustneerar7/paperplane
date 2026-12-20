@@ -814,6 +814,7 @@ struct FakeMailbox {
     history_id: String,
     messages: Vec<NewMessage>,
     bodies: HashMap<String, MessageBody>,
+    files: HashMap<String, Vec<Vec<u8>>>,
     signature: Option<String>,
     changes_made: VecDeque<CoreResult<()>>,
     sends: VecDeque<CoreResult<()>>,
@@ -831,6 +832,8 @@ pub enum MailCall {
     List(MessageFilter),
     Fetch(Vec<String>),
     Body(String),
+    /// The message, and the positions of its files.
+    Attachments(String, Vec<u32>),
     Signature,
     /// The whole message, and the thread it goes into.
     Send(Vec<u8>, Option<String>),
@@ -866,6 +869,13 @@ impl FakeMailProvider {
     /// Sets the body of a message; one without a body answers as if it was deleted.
     pub fn set_body(&self, remote_id: &str, body: MessageBody) {
         lock(&self.state).bodies.insert(remote_id.to_owned(), body);
+    }
+
+    /// Sets the content of a message's files, by position. The list of them is in its body.
+    pub fn set_files(&self, remote_id: &str, contents: Vec<Vec<u8>>) {
+        lock(&self.state)
+            .files
+            .insert(remote_id.to_owned(), contents);
     }
 
     pub fn set_signature(&self, html: &str) {
@@ -999,6 +1009,27 @@ impl MailProvider for FakeMailProvider {
         let call = MailCall::Body(remote_id.clone());
         self.answer(account, tokens, call, move |mailbox| {
             Ok(mailbox.bodies.get(&remote_id).cloned())
+        })
+    }
+
+    fn fetch_attachments(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        remote_id: String,
+        positions: Vec<u32>,
+    ) -> ProviderFuture<Option<Vec<Vec<u8>>>> {
+        let call = MailCall::Attachments(remote_id.clone(), positions.clone());
+        self.answer(account, tokens, call, move |mailbox| {
+            let Some(files) = mailbox.files.get(&remote_id) else {
+                return Ok(None);
+            };
+            let content = |position: &u32| {
+                let index = usize::try_from(*position).ok()?;
+                files.get(index).cloned()
+            };
+            let contents: Option<_> = positions.iter().map(content).collect();
+            contents.ok_or(CoreError::NotFound("attachment")).map(Some)
         })
     }
 

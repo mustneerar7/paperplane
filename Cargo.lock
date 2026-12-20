@@ -4276,6 +4276,7 @@ dependencies = [
 name = "paperplane-core"
 version = "0.1.0"
 dependencies = [
+ "fastrand",
  "futures",
  "mail-builder",
  "mail-parser",

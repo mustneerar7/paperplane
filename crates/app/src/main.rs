@@ -74,6 +74,7 @@ fn build_core(paths: &AppPaths, gmail: Option<GoogleAuth>, api: GmailApi) -> Res
         .compose(db.compose())
         .sync_state(db.sync_state())
         .secrets(Arc::new(KeychainSecretStore::new()))
+        .opened_files(paths.opened_files())
         .mail_provider(Arc::new(api));
     if let Some(gmail) = gmail {
         builder = builder.auth_provider(Arc::new(gmail));

@@ -1,4 +1,4 @@
-//! Where Paperplane keeps its data, config and logs.
+//! Where Paperplane keeps its data, config, logs and cache.
 
 use std::ffi::OsString;
 use std::fs;
@@ -18,12 +18,14 @@ const APPLICATION: &str = "Paperplane";
 
 const DB_FILE: &str = "paperplane.db";
 const LOG_FILE: &str = "paperplane.log";
+const OPENED_FILES: &str = "attachments";
 
 #[derive(Debug, Clone)]
 pub struct AppPaths {
     data_dir: PathBuf,
     config_dir: PathBuf,
     logs_dir: PathBuf,
+    cache_dir: PathBuf,
 }
 
 impl AppPaths {
@@ -45,6 +47,7 @@ impl AppPaths {
             data_dir: root.join("data"),
             config_dir: root.join("config"),
             logs_dir: root.join("logs"),
+            cache_dir: root.join("cache"),
         }
     }
 
@@ -55,6 +58,7 @@ impl AppPaths {
         Ok(Self {
             logs_dir: data_dir.join("logs"),
             config_dir: dirs.config_dir().to_path_buf(),
+            cache_dir: dirs.cache_dir().to_path_buf(),
             data_dir,
         })
     }
@@ -79,6 +83,11 @@ impl AppPaths {
         self.logs_dir.join(LOG_FILE)
     }
 
+    /// Copies of received files for other apps to open. Emptied at each start.
+    pub fn opened_files(&self) -> PathBuf {
+        self.cache_dir.join(OPENED_FILES)
+    }
+
     pub fn db_file(&self) -> PathBuf {
         self.data_dir.join(DB_FILE)
     }
@@ -95,6 +104,7 @@ mod tests {
         assert_eq!(paths.config_dir(), Path::new("/tmp/pp/config"));
         assert_eq!(paths.log_file(), Path::new("/tmp/pp/logs/paperplane.log"));
         assert_eq!(paths.db_file(), Path::new("/tmp/pp/data/paperplane.db"));
+        assert_eq!(paths.opened_files(), Path::new("/tmp/pp/cache/attachments"));
     }
 
     // `PAPERPLANE_HOME= cargo run` should behave like not setting it, not write to the cwd.
@@ -112,6 +122,14 @@ mod tests {
             paths.log_file(),
             paths.data_dir().join("logs/paperplane.log")
         );
+    }
+
+    // Drafts keep their files in an `attachments` folder too, and this one is emptied.
+    #[test]
+    fn opened_files_are_apart_from_the_data() {
+        let paths = AppPaths::resolve_from(None).unwrap();
+        assert!(!paths.opened_files().starts_with(paths.data_dir()));
+        assert!(!paths.data_dir().starts_with(paths.opened_files()));
     }
 
     #[test]

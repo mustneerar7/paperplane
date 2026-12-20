@@ -167,6 +167,17 @@ pub trait MailProvider: Send + Sync {
         remote_id: String,
     ) -> ProviderFuture<Option<MessageBody>>;
 
+    /// Downloads the content of some of a message's files, in the order of `positions`, which
+    /// are the ones in its [`MessageBody::attachments`]. `None` if the message no longer exists,
+    /// and `CoreError::NotFound` if it has no file at a position.
+    fn fetch_attachments(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        remote_id: String,
+        positions: Vec<u32>,
+    ) -> ProviderFuture<Option<Vec<Vec<u8>>>>;
+
     /// The HTML of the signature the user has set up at the provider, or `None` without one.
     fn signature(
         &self,

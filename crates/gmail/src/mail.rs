@@ -89,6 +89,22 @@ impl MailProvider for GmailApi {
         })
     }
 
+    fn fetch_attachments(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        remote_id: String,
+        positions: Vec<u32>,
+    ) -> ProviderFuture<Option<Vec<Vec<u8>>>> {
+        let mailbox = self.mailbox(account, tokens);
+        Box::pin(async move {
+            let message = mailbox.raw_message(&remote_id).await?;
+            message
+                .map(|message| body::contents(&message.raw, &positions))
+                .transpose()
+        })
+    }
+
     fn signature(
         &self,
         account: AccountId,
@@ -497,6 +513,28 @@ mod tests {
         let fetch = |id: &str| api_for(&server).fetch_body(AccountId::new(1), tokens(), id.into());
         assert_eq!(fetch("m1").await.unwrap().unwrap().text, "Hello?>");
         assert_eq!(fetch("gone").await, Ok(None));
+    }
+
+    #[tokio::test]
+    async fn files_are_read_from_the_raw_message() {
+        let server = MockServer::start().await;
+        // "Content-Type: image/png\r\n\r\nPNG", which is one file and no text.
+        Mock::given(path("/me/messages/m1"))
+            .and(query_param("format", "raw"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"id":"m1","raw":"Q29udGVudC1UeXBlOiBpbWFnZS9wbmcNCg0KUE5H"}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+        let fetch = |id: &str, position| {
+            let positions = vec![position];
+            api_for(&server).fetch_attachments(AccountId::new(1), tokens(), id.into(), positions)
+        };
+        assert_eq!(fetch("m1", 0).await, Ok(Some(vec![b"PNG".to_vec()])));
+        let missing = Err(CoreError::NotFound("attachment"));
+        assert_eq!(fetch("m1", 1).await, missing);
+        assert_eq!(fetch("gone", 0).await, Ok(None));
     }
 
     #[tokio::test]

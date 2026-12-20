@@ -3,6 +3,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use tempfile::TempDir;
+
 use crate::error::{CoreError, CoreResult};
 use crate::model::{
     AccountId, AccountStatus, MessageBatch, NewAccount, NewMessage, ProviderKind, ReplyHeaders,
@@ -25,6 +27,8 @@ pub(crate) struct Fixture {
     pub(crate) secrets: Arc<dyn SecretStore>,
     pub(crate) provider: Arc<FakeAuthProvider>,
     pub(crate) mail_provider: Arc<FakeMailProvider>,
+    /// Where opened files go.
+    pub(crate) folder: TempDir,
 }
 
 impl Fixture {
@@ -47,13 +51,15 @@ impl Fixture {
         let compose = Arc::new(InMemoryCompose::new());
         let provider = Arc::new(FakeAuthProvider::new());
         let mail_provider = Arc::new(FakeMailProvider::new());
+        let folder = tempfile::tempdir().unwrap();
         let mut builder = CoreBuilder::new(CoreRuntime::new().unwrap())
             .settings(Arc::new(InMemorySettings::new()))
             .accounts(accounts.clone())
             .mail(mail.clone())
             .compose(compose.clone())
             .sync_state(sync_state.clone())
-            .secrets(secrets.clone());
+            .secrets(secrets.clone())
+            .opened_files(folder.path().join("opened"));
         if with_provider {
             builder = builder
                 .auth_provider(provider.clone())
@@ -68,6 +74,7 @@ impl Fixture {
             secrets,
             provider,
             mail_provider,
+            folder,
         }
     }
 }

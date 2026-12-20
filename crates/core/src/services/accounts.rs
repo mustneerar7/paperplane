@@ -10,6 +10,7 @@ use crate::events::{CoreEvent, EventBus};
 use crate::model::{Account, AccountId, ProviderKind, Secret};
 use crate::ports::{AccountRepository, SecretStore};
 use crate::provider::{AccessTokens, AuthProvider, LoginOutcome};
+use crate::received::OpenedFiles;
 use crate::runtime::{self, CoreTask, blocking};
 use crate::services::tokens::{TokenCache, TokenSource};
 
@@ -129,6 +130,7 @@ impl<'a> AccountService<'a> {
             providers: self.inner.providers.clone(),
             bus: self.inner.bus.clone(),
             tokens: self.inner.tokens.clone(),
+            opened_files: self.inner.opened_files.clone(),
         };
         let scheduler = self.inner.scheduler.clone();
         // First, or a sync could take the revoked grant for an expired sign-in.
@@ -206,6 +208,7 @@ struct SignOut {
     providers: Arc<HashMap<ProviderKind, Arc<dyn AuthProvider>>>,
     bus: EventBus,
     tokens: Arc<TokenCache>,
+    opened_files: Option<OpenedFiles>,
 }
 
 impl SignOut {
@@ -219,9 +222,14 @@ impl SignOut {
         // The token goes first: if the account row went first and this failed, the token
         // would be left in the Keychain with no account to find it by.
         let (accounts, secrets) = (self.accounts.clone(), self.secrets.clone());
+        let opened_files = self.opened_files.clone();
         blocking(move || {
             secrets.delete(id)?;
-            accounts.delete(id)
+            accounts.delete(id)?;
+            if let Some(opened) = opened_files {
+                opened.forget(id);
+            }
+            Ok(())
         })
         .await?;
         self.tokens.forget(id);

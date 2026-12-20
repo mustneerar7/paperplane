@@ -45,6 +45,10 @@ pub enum CoreError {
     #[error("an attached file is missing")]
     AttachmentMissing,
 
+    /// A received file could not be written, for example because the disk is full.
+    #[error("could not save a file: {0}")]
+    FileNotSaved(String),
+
     #[error("not found: {0}")]
     NotFound(&'static str),
 
@@ -99,6 +103,9 @@ impl CoreError {
             Self::TooLarge => "The files on one message can be up to 25 MB together.",
             Self::AttachmentMissing => {
                 "An attached file is missing. Remove it and attach it again."
+            }
+            Self::FileNotSaved(_) => {
+                "The file could not be saved. The disk may be full, or the folder may not allow it."
             }
             Self::NotFound(_) => "The item you asked for no longer exists.",
             Self::ProviderNotConfigured(_) => "Sign-in for this mail provider is not set up yet.",

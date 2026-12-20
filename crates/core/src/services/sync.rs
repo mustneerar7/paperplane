@@ -398,6 +398,17 @@ impl AccountSync {
         .await
     }
 
+    pub(crate) async fn fetch_attachments(
+        &self,
+        remote_id: String,
+        positions: Vec<u32>,
+    ) -> CoreResult<Vec<Vec<u8>>> {
+        self.provider
+            .fetch_attachments(self.account, self.tokens.clone(), remote_id, positions)
+            .await?
+            .ok_or(CoreError::NotFound("message"))
+    }
+
     /// Stores the message as it is now, with everything known about it.
     pub(crate) async fn fetch_message(&self, remote_id: String) -> CoreResult<()> {
         self.fetch(&[remote_id], None, None).await

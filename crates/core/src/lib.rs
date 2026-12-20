@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 mod attach;
@@ -15,6 +16,7 @@ mod mime;
 mod model;
 mod ports;
 mod provider;
+mod received;
 mod runtime;
 mod services;
 
@@ -47,6 +49,7 @@ pub use services::{
     SignOutOutcome, SyncService,
 };
 
+use crate::received::OpenedFiles;
 use crate::services::{Scheduler, TokenCache};
 
 /// The single cloneable handle to core that the UI and app hold.
@@ -72,6 +75,7 @@ pub(crate) struct Inner {
     pub(crate) counter_lock: Arc<Mutex<()>>,
     pub(crate) login_lock: Arc<Mutex<()>>,
     pub(crate) attach_lock: Arc<Mutex<()>>,
+    pub(crate) opened_files: Option<OpenedFiles>,
 }
 
 impl Core {
@@ -132,6 +136,7 @@ pub struct CoreBuilder {
     secrets: Option<Arc<dyn SecretStore>>,
     providers: HashMap<ProviderKind, Arc<dyn AuthProvider>>,
     mail_providers: HashMap<ProviderKind, Arc<dyn MailProvider>>,
+    opened_files: Option<OpenedFiles>,
 }
 
 impl CoreBuilder {
@@ -147,6 +152,7 @@ impl CoreBuilder {
             secrets: None,
             providers: HashMap::new(),
             mail_providers: HashMap::new(),
+            opened_files: None,
         }
     }
 
@@ -188,6 +194,13 @@ impl CoreBuilder {
         self
     }
 
+    /// Sets where to put received files for other apps to open. Building the core deletes
+    /// everything in this folder. Optional: without it, received files can only be saved.
+    pub fn opened_files(mut self, folder: PathBuf) -> Self {
+        self.opened_files = Some(OpenedFiles::new(folder));
+        self
+    }
+
     /// Builds the [`Core`], failing if a required port was not set.
     pub fn build(self) -> Result<Core, CoreBuildError> {
         let settings = self
@@ -202,6 +215,9 @@ impl CoreBuilder {
             .sync_state
             .ok_or(CoreBuildError::MissingPort("sync_state"))?;
         let secrets = self.secrets.ok_or(CoreBuildError::MissingPort("secrets"))?;
+        if let Some(opened) = &self.opened_files {
+            opened.clear();
+        }
         Ok(Core {
             inner: Arc::new(Inner {
                 runtime: self.runtime,
@@ -219,6 +235,7 @@ impl CoreBuilder {
                 counter_lock: Arc::new(Mutex::new(())),
                 login_lock: Arc::new(Mutex::new(())),
                 attach_lock: Arc::new(Mutex::new(())),
+                opened_files: self.opened_files,
             }),
         })
     }
@@ -238,6 +255,7 @@ impl fmt::Debug for CoreBuilder {
                 "mail_providers",
                 &self.mail_providers.keys().collect::<Vec<_>>(),
             )
+            .field("opened_files", &self.opened_files)
             .finish_non_exhaustive()
     }
 }
@@ -332,5 +350,24 @@ mod tests {
             .secrets(Arc::new(InMemorySecretStore::new()))
             .build();
         assert!(result.is_ok());
+    }
+    #[test]
+    fn building_deletes_the_files_opened_last_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("opened");
+        std::fs::create_dir_all(folder.join("1/m1/0")).unwrap();
+        let old = folder.join("1/m1/0/a.pdf");
+        std::fs::write(&old, "old").unwrap();
+        let result = CoreBuilder::new(CoreRuntime::new().unwrap())
+            .settings(Arc::new(InMemorySettings::new()))
+            .accounts(Arc::new(InMemoryAccounts::new()))
+            .mail(Arc::new(InMemoryMail::new()))
+            .compose(Arc::new(InMemoryCompose::new()))
+            .sync_state(Arc::new(InMemorySyncState::new()))
+            .secrets(Arc::new(InMemorySecretStore::new()))
+            .opened_files(folder.clone())
+            .build();
+        assert!(result.is_ok());
+        assert!(!folder.exists() && dir.path().exists());
     }
 }

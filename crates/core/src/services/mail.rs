@@ -1,11 +1,15 @@
-//! Reads and changes mail, and downloads message bodies the first time they are opened.
+//! Reads and changes mail, and downloads message bodies the first time they are opened, and the
+//! files in them when the user wants one.
+
+use std::path::PathBuf;
 
 use crate::Inner;
-use crate::error::CoreError;
+use crate::error::{CoreError, CoreResult};
 use crate::model::{
     AccountId, Label, LabelId, MessageAttachment, MessageBody, Thread, ThreadAction, ThreadCursor,
     ThreadId, ThreadSummary,
 };
+use crate::received::{self, OpenedFiles};
 use crate::runtime::{CoreTask, blocking};
 use crate::services::sync::SyncPorts;
 
@@ -69,6 +73,54 @@ impl<'a> MailService<'a> {
         self.inner.runtime.spawn(sync.attachments(account, message))
     }
 
+    /// Puts a copy of one file where another app can open it, and returns its path. The copy is
+    /// read-only and only lasts until the next start. Open it only if
+    /// [`Attachment::may_open`](crate::Attachment::may_open) says so, and otherwise show it in
+    /// its folder.
+    pub fn open_attachment(
+        &self,
+        account: AccountId,
+        message: String,
+        position: u32,
+    ) -> CoreTask<PathBuf> {
+        let files = self.files(account, message);
+        self.inner.runtime.spawn(files.open(position))
+    }
+
+    /// Saves files into a folder, next to what is there: a name that is taken gets a number.
+    /// Returns the paths in the order of `positions`. If one fails, none is left there.
+    pub fn save_attachments(
+        &self,
+        account: AccountId,
+        message: String,
+        positions: Vec<u32>,
+        folder: PathBuf,
+    ) -> CoreTask<Vec<PathBuf>> {
+        let files = self.files(account, message);
+        self.inner.runtime.spawn(files.save(positions, folder))
+    }
+
+    /// Saves one file at the path the user chose, in place of any file there.
+    pub fn save_attachment_as(
+        &self,
+        account: AccountId,
+        message: String,
+        position: u32,
+        path: PathBuf,
+    ) -> CoreTask<()> {
+        let files = self.files(account, message);
+        self.inner.runtime.spawn(files.save_as(position, path))
+    }
+
+    fn files(&self, account: AccountId, message: String) -> MessageFiles {
+        MessageFiles {
+            sync: SyncPorts::new(self.inner),
+            opened: self.inner.opened_files.clone(),
+            account,
+            message,
+        }
+    }
+
     /// Does `action` at the provider, and in storage once that worked. Storage never gets
     /// ahead, or a change that failed would show until the next full sync.
     pub fn change(&self, thread: ThreadId, action: ThreadAction) -> CoreTask<()> {
@@ -85,6 +137,105 @@ impl<'a> MailService<'a> {
             scheduler.refresh();
             Ok(())
         })
+    }
+}
+
+/// The files of one message, for tasks that put them on disk.
+struct MessageFiles {
+    sync: SyncPorts,
+    opened: Option<OpenedFiles>,
+    account: AccountId,
+    message: String,
+}
+
+impl MessageFiles {
+    async fn open(self, position: u32) -> CoreResult<PathBuf> {
+        let opened = self
+            .opened
+            .clone()
+            .ok_or_else(|| CoreError::FileNotSaved("no folder for opened files".to_owned()))?;
+        let file = self.pick(&[position]).await?.remove(0);
+        let (cache, account, message) = (opened.clone(), self.account, self.message.clone());
+        let wanted = file.clone();
+        let found = blocking(move || cache.find(account, &message, &wanted)).await?;
+        if let Some(path) = found {
+            return Ok(path);
+        }
+        let content = self.download(std::slice::from_ref(&file)).await?.remove(0);
+        let message = self.message;
+        blocking(move || opened.add(account, &message, &file, &content)).await
+    }
+
+    async fn save(self, positions: Vec<u32>, folder: PathBuf) -> CoreResult<Vec<PathBuf>> {
+        let files = self.pick(&positions).await?;
+        let contents = self.contents(&files).await?;
+        blocking(move || {
+            let mut saved = Vec::new();
+            for (file, content) in files.iter().zip(contents) {
+                match received::save_new(&folder, &file.file.name, &content) {
+                    Ok(path) => saved.push(path),
+                    Err(error) => {
+                        // Trying again would otherwise save these twice.
+                        for path in saved {
+                            let _ = std::fs::remove_file(path);
+                        }
+                        return Err(error);
+                    }
+                }
+            }
+            Ok(saved)
+        })
+        .await
+    }
+
+    async fn save_as(self, position: u32, path: PathBuf) -> CoreResult<()> {
+        let files = self.pick(&[position]).await?;
+        let content = self.contents(&files).await?.remove(0);
+        blocking(move || received::save_over(&path, &content)).await
+    }
+
+    /// What is stored about the files at these positions, in the same order.
+    async fn pick(&self, positions: &[u32]) -> CoreResult<Vec<MessageAttachment>> {
+        let sync = self.sync.clone();
+        let files = sync.attachments(self.account, self.message.clone()).await?;
+        let find = |position: &u32| files.iter().find(|f| f.position == *position).cloned();
+        let picked: Option<_> = positions.iter().map(find).collect();
+        picked.ok_or(CoreError::NotFound("attachment"))
+    }
+
+    /// The content of each file, from the copies already opened if they are all there.
+    async fn contents(&self, files: &[MessageAttachment]) -> CoreResult<Vec<Vec<u8>>> {
+        if let Some(opened) = self.opened.clone() {
+            let (account, message, files) = (self.account, self.message.clone(), files.to_vec());
+            let read = move || {
+                let read = |file| std::fs::read(opened.find(account, &message, file).ok()??).ok();
+                Ok(files.iter().map(read).collect::<Option<_>>())
+            };
+            if let Some(contents) = blocking(read).await? {
+                return Ok(contents);
+            }
+        }
+        self.download(files).await
+    }
+
+    async fn download(&self, files: &[MessageAttachment]) -> CoreResult<Vec<Vec<u8>>> {
+        let sync = self.sync.clone().prepare(self.account).await?;
+        let positions = files.iter().map(|file| file.position).collect();
+        let contents = sync
+            .fetch_attachments(self.message.clone(), positions)
+            .await?;
+        let sizes = files.iter().map(|file| file.file.size);
+        // The stored list could come from a version that counted the files differently, and then
+        // this would be another file under the wrong name.
+        if !contents
+            .iter()
+            .map(|content| i64::try_from(content.len()).unwrap_or(i64::MAX))
+            .eq(sizes)
+        {
+            tracing::warn!("a message's files are not the ones listed for it");
+            return Err(CoreError::NotFound("attachment"));
+        }
+        Ok(contents)
     }
 }
 
@@ -158,6 +309,109 @@ mod tests {
         let calls = f.mail_provider.take_calls();
         assert_eq!(calls, [MailCall::Body("m0".to_owned())], "downloaded once");
         assert_eq!(read(), Ok(whole));
+    }
+
+    /// A message with the files `a.pdf` and `b.txt` at the provider, whose list is stored.
+    fn with_files(f: &Fixture) -> AccountId {
+        let account = signed_in(f);
+        f.store(account, mailbox(1));
+        let files = [("a.pdf", "application/pdf"), ("b.txt", "text/plain")];
+        let files = (0..).zip(files).map(|(position, (name, mime_type))| {
+            let file = Attachment::received(Some(name), mime_type, 3);
+            MessageAttachment {
+                position,
+                file,
+                inline: false,
+            }
+        });
+        let body = MessageBody {
+            attachments: Some(files.collect()),
+            ..body("Hello")
+        };
+        f.mail.set_body(account, "m0", &body).unwrap();
+        f.mail_provider
+            .set_files("m0", vec![b"PDF".to_vec(), b"TXT".to_vec()]);
+        account
+    }
+
+    fn downloaded(positions: &[u32]) -> MailCall {
+        MailCall::Attachments("m0".to_owned(), positions.to_vec())
+    }
+
+    #[test]
+    fn an_opened_file_is_kept_read_only_until_its_account_signs_out() {
+        let f = Fixture::new();
+        let account = with_files(&f);
+        let open = |position| {
+            let mail = f.core.mail();
+            block_on(mail.open_attachment(account, "m0".to_owned(), position))
+        };
+        let path = open(1).unwrap();
+        assert!(path.ends_with(format!("opened/{}/m0/1/b.txt", account.get())));
+        assert_eq!(std::fs::read(&path).unwrap(), b"TXT");
+        assert!(path.metadata().unwrap().permissions().readonly());
+        assert_eq!(open(1), Ok(path.clone()));
+        assert_eq!(f.mail_provider.take_calls(), [downloaded(&[1])]);
+        assert_eq!(open(2), Err(CoreError::NotFound("attachment")));
+
+        // Half a copy is downloaded again.
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, "T").unwrap();
+        assert_eq!(open(1), Ok(path.clone()));
+        assert_eq!(std::fs::read(&path).unwrap(), b"TXT");
+
+        block_on(f.core.accounts().sign_out(account)).unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn saving_several_files_downloads_the_message_once() {
+        let f = Fixture::new();
+        let account = with_files(&f);
+        let folder = f.folder.path().to_path_buf();
+        let save = || {
+            let (message, folder) = ("m0".to_owned(), folder.clone());
+            let mail = f.core.mail();
+            block_on(mail.save_attachments(account, message, vec![1, 0], folder))
+        };
+        let paths = |names: [&str; 2]| names.map(|name| folder.join(name)).to_vec();
+        assert_eq!(save(), Ok(paths(["b.txt", "a.pdf"])));
+        assert_eq!(f.mail_provider.take_calls(), [downloaded(&[1, 0])]);
+        assert_eq!(save(), Ok(paths(["b 2.txt", "a 2.pdf"])));
+        assert_eq!(std::fs::read(folder.join("a 2.pdf")).unwrap(), b"PDF");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 4);
+    }
+
+    #[test]
+    fn an_opened_file_is_saved_without_another_download() {
+        let f = Fixture::new();
+        let account = with_files(&f);
+        let mail = f.core.mail();
+        block_on(mail.open_attachment(account, "m0".to_owned(), 0)).unwrap();
+        f.mail_provider.take_calls();
+        let path = f.folder.path().join("mine.pdf");
+        std::fs::write(&path, "old").unwrap();
+        block_on(mail.save_attachment_as(account, "m0".to_owned(), 0, path.clone())).unwrap();
+        assert_eq!(f.mail_provider.take_calls(), []);
+        assert_eq!(std::fs::read(&path).unwrap(), b"PDF");
+        assert!(!path.metadata().unwrap().permissions().readonly());
+    }
+
+    #[test]
+    fn a_failed_download_or_another_file_saves_nothing() {
+        let f = Fixture::new();
+        let account = with_files(&f);
+        let folder = f.folder.path();
+        let save = || {
+            let path = folder.join("a.pdf");
+            let mail = f.core.mail();
+            block_on(mail.save_attachment_as(account, "m0".to_owned(), 0, path))
+        };
+        f.mail_provider.set_files("m0", vec![b"other".to_vec()]);
+        assert_eq!(save(), Err(CoreError::NotFound("attachment")));
+        f.mail_provider.set_files("m0", vec![]);
+        assert_eq!(save(), Err(CoreError::NotFound("attachment")));
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0);
     }
 
     #[test]
