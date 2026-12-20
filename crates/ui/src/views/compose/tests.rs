@@ -7,7 +7,10 @@ use std::time::{Duration, Instant};
 use futures::executor::block_on;
 use gpui::{ExternalPaths, FileDropEvent, TestAppContext, VisualContext, VisualTestContext};
 use paperplane_core::test_support::{FakeMailProvider, MailCall};
-use paperplane_core::{Attachment, Core, MessageBody, NewMessage, ReplyHeaders, RichDoc};
+use paperplane_core::{
+    Attachment, CarriedFiles, Core, MessageAttachment, MessageBody, NewMessage, ReplyHeaders,
+    RichDoc,
+};
 
 use super::*;
 use crate::store::Loadable;
@@ -1086,4 +1089,190 @@ async fn sending_big_files_names_their_size(cx: &mut TestAppContext) {
         });
     });
     assert_eq!(label(cx), "Sending 1.2 MB…");
+}
+
+/// Opens a forward of a message to ada@ with `a.pdf`, `logo.png` in its text, and `b.txt`,
+/// after `prepare` has changed what the provider has.
+async fn open_forward(
+    cx: &mut TestAppContext,
+    prepare: impl FnOnce(&FakeMailProvider, &mut MessageBody),
+) -> (
+    Entity<ComposeView>,
+    Arc<FakeMailProvider>,
+    Core,
+    &mut VisualTestContext,
+) {
+    let (core, provider) =
+        core_with_mail(&["ada@example.com", "work@example.com"], vec![answerable()]);
+    let names = ["a.pdf", "logo.png", "b.txt"];
+    let files = (0..).zip(names).map(|(position, name)| MessageAttachment {
+        position,
+        file: Attachment::received(Some(name), "", name.len()),
+        inline: name == "logo.png",
+    });
+    let mut body = MessageBody {
+        text: "Noon?".to_owned(),
+        attachments: Some(files.collect()),
+        ..MessageBody::default()
+    };
+    let store = start(cx, core.clone());
+    wait_for_threads(cx, &store, 1).await;
+    give_files(&provider);
+    prepare(&provider, &mut body);
+    provider.set_body("m1", body);
+    let thread = store.read_with(cx, |store, _| match store.threads_state() {
+        Loadable::Ready(threads) => threads[0].id,
+        _ => unreachable!("the threads are loaded"),
+    });
+    let opening = cx.update(|cx| ComposeView::open_reply(thread, None, ReplyKind::Forward, cx));
+    opening.await.unwrap();
+    let (view, cx) = newest_window(cx);
+    (view, provider, core, cx)
+}
+
+fn give_files(provider: &FakeMailProvider) {
+    let contents = ["a.pdf", "logo.png", "b.txt"].map(|name| name.as_bytes().to_vec());
+    provider.set_files("m1", contents.to_vec());
+}
+
+fn one_file(position: u32, name: &str) -> CarriedFiles {
+    CarriedFiles {
+        account: AccountId::new(1),
+        message: "m1".to_owned(),
+        files: vec![MessageAttachment {
+            position,
+            file: Attachment::received(Some(name), "", name.len()),
+            inline: false,
+        }],
+    }
+}
+
+fn not_carried(view: &Entity<ComposeView>, cx: &mut VisualTestContext) -> Option<&'static str> {
+    view.read_with(cx, |view, _| view.files.not_carried.as_ref().map(|n| n.why))
+}
+
+#[gpui::test]
+async fn a_forward_takes_its_files_along(cx: &mut TestAppContext) {
+    let (view, provider, core, cx) = open_forward(cx, |_, _| {}).await;
+    wait_for_files(&view, cx);
+    assert_eq!(shown_files(&view, cx), ["a.pdf", "b.txt"]);
+    assert_eq!(stored_files(&core), ["a.pdf", "b.txt"]);
+
+    cx.simulate_input("eve@example.com,");
+    finish_animations(cx);
+    click(cx, "remove-file-0");
+    wait_for_files(&view, cx);
+    // The copies are the draft's own, so another sender has them too.
+    click(cx, "from");
+    click(cx, "from-2");
+    assert_eq!(shown_files(&view, cx), ["b.txt"]);
+    provider.take_calls();
+    click(cx, "send");
+    wait_until_closed(cx).await;
+    let sent = sent(&provider);
+    assert!(sent[0].contains("<work@example.com>"), "{}", sent[0]);
+    assert!(sent[0].contains("b.txt") && !sent[0].contains("a.pdf"));
+}
+
+#[gpui::test]
+async fn an_untouched_forward_leaves_no_draft(cx: &mut TestAppContext) {
+    let (view, _provider, core, cx) = open_forward(cx, |_, _| {}).await;
+    wait_for_files(&view, cx);
+    assert_eq!(drafts(&core), 1);
+    assert!(!cx.simulate_close(), "the draft is deleted first");
+    assert!(!cx.cx.has_pending_prompt());
+    wait_until_closed(cx).await;
+    assert_eq!(drafts(&core), 0);
+}
+
+#[gpui::test]
+async fn an_untouched_forward_leaves_no_draft_when_the_app_quits(cx: &mut TestAppContext) {
+    let (view, _provider, core, cx) = open_forward(cx, |_, _| {}).await;
+    wait_for_files(&view, cx);
+    cx.cx.update(ComposeView::save_all);
+    wait_for(cx, |_| drafts(&core) == 0);
+}
+
+#[gpui::test]
+async fn a_forward_can_be_left_during_the_download(cx: &mut TestAppContext) {
+    let (view, _provider, core, cx) = open_forward(cx, |_, _| {}).await;
+    wait_for_files(&view, cx);
+    let carry = |view: &mut ComposeView, cx: &mut Context<ComposeView>| {
+        view.carry_files(one_file(0, "a.pdf"), cx);
+        assert!(view.files.is_waiting() && !view.files.is_reading());
+    };
+    // Saving it waits for the files.
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            carry(view, cx);
+            view.finish(Finish::Save, window, cx);
+        });
+    });
+    wait_until_closed(cx).await;
+    assert_eq!(stored_files(&core), ["a.pdf", "b.txt", "a.pdf"]);
+
+    let (view, cx) = open_window(&mut cx.cx);
+    cx.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            carry(view, cx);
+            assert!(view.may_close(window, cx), "nothing is stored yet");
+            view.finish(Finish::Discard, window, cx);
+        });
+    });
+    wait_until_closed(cx).await;
+    assert_eq!(drafts(&core), 1, "only the one saved before");
+}
+
+#[gpui::test]
+async fn files_that_cannot_be_carried_are_tried_again_or_left(cx: &mut TestAppContext) {
+    let (view, provider, core, cx) =
+        open_forward(cx, |provider, _| provider.go_offline_after(Some(0))).await;
+    wait_for_files(&view, cx);
+    let offline = network_error().user_message();
+    assert_eq!(not_carried(&view, cx), Some(offline));
+    let chips = |cx: &mut VisualTestContext| cx.debug_bounds("files").is_some();
+    assert!(!chips(cx));
+    cx.simulate_input("eve@example.com,");
+    let can_send = |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.can_send(cx));
+    assert!(!can_send(cx), "nobody may miss that the files are gone");
+
+    click(cx, "retry-files");
+    wait_for_files(&view, cx);
+    assert_eq!(not_carried(&view, cx), Some(offline));
+    click(cx, "leave-files");
+    assert!(can_send(cx) && cx.debug_bounds("not-carried").is_none());
+
+    view.update(cx, |view, cx| view.carry_files(one_file(2, "b.txt"), cx));
+    wait_for_files(&view, cx);
+    cx.run_until_parked();
+    provider.go_offline_after(None);
+    click(cx, "retry-files");
+    wait_for_files(&view, cx);
+    assert_eq!(stored_files(&core), ["b.txt"]);
+    assert!(can_send(cx) && chips(cx));
+}
+
+#[gpui::test]
+async fn files_that_are_gone_or_too_large_are_not_tried_again(cx: &mut TestAppContext) {
+    let gone = |provider: &FakeMailProvider, _: &mut MessageBody| {
+        provider.set_files("m1", vec![]);
+    };
+    let (view, _provider, _core, cx) = open_forward(cx, gone).await;
+    wait_for_files(&view, cx);
+    cx.run_until_parked();
+    assert!(not_carried(&view, cx).unwrap().contains("deleted"));
+    assert!(cx.debug_bounds("retry-files").is_none());
+    assert!(cx.debug_bounds("leave-files").is_some());
+}
+
+#[gpui::test]
+async fn files_over_the_limit_are_not_carried(cx: &mut TestAppContext) {
+    let huge = |_: &FakeMailProvider, body: &mut MessageBody| {
+        body.attachments.as_mut().unwrap()[0].file.size = 30_000_000;
+    };
+    let (view, _provider, _core, cx) = open_forward(cx, huge).await;
+    wait_for_files(&view, cx);
+    cx.run_until_parked();
+    assert!(not_carried(&view, cx).unwrap().contains("25 MB"));
+    assert!(cx.debug_bounds("retry-files").is_none());
 }

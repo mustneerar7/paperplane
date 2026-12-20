@@ -9,14 +9,15 @@ use crate::error::{CoreError, CoreResult};
 use crate::events::CoreEvent;
 use crate::mime;
 use crate::model::{
-    AccountId, Attachment, Contact, ContactUse, Draft, DraftAttachment, DraftAttachmentId, DraftId,
-    MAX_ATTACHMENTS_SIZE, MessageHeader, MessageId, MessageKind, NewMessage, Original, ReplyKind,
-    RichDoc, SavedDraft, Signature, SignatureId, Thread, ThreadId, Timestamp,
+    AccountId, Answer, Attachment, CarriedFiles, Contact, ContactUse, Draft, DraftAttachment,
+    DraftAttachmentId, DraftId, MAX_ATTACHMENTS_SIZE, MessageHeader, MessageId, MessageKind,
+    NewMessage, Original, ReplyKind, RichDoc, SavedDraft, Signature, SignatureId, Thread, ThreadId,
+    Timestamp,
 };
 use crate::ports::{ComposeRepository, MailRepository};
 use crate::runtime::{CoreTask, blocking};
-use crate::services::SyncService;
 use crate::services::sync::SyncPorts;
+use crate::services::{MailService, SyncService};
 
 #[derive(Debug, Clone, Copy)]
 pub struct ComposeService<'a> {
@@ -90,12 +91,51 @@ impl<'a> ComposeService<'a> {
         self.change(CoreEvent::DraftsChanged, move |compose| {
             // One at a time, or files added together could each fit but not all of them.
             let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
-            let saved = compose
-                .get_draft(draft)?
-                .ok_or(CoreError::NotFound("draft"))?;
-            let room = MAX_ATTACHMENTS_SIZE.saturating_sub(saved.draft.attachments_size());
-            let (file, content) = read(room)?;
+            let (file, content) = read(room_on(compose, draft)?)?;
             compose.add_draft_attachment(draft, &file, &content)
+        })
+    }
+
+    /// Puts copies of a received message's files on the stored draft, in their order, with one
+    /// download. Puts none there if one of them fails, or if together they do not fit.
+    pub fn attach_from_message(
+        &self,
+        draft: DraftId,
+        carried: CarriedFiles,
+    ) -> CoreTask<Vec<DraftAttachment>> {
+        let size = carried.size();
+        let message = MailService::new(self.inner).files(carried.account, carried.message);
+        let files = carried.files;
+        let (compose, bus) = (self.inner.compose.clone(), self.inner.bus.clone());
+        let lock = self.inner.attach_lock.clone();
+        self.inner.runtime.spawn(async move {
+            // Not worth the download.
+            if size > MAX_ATTACHMENTS_SIZE {
+                return Err(CoreError::TooLarge);
+            }
+            let contents = message.contents(&files).await?;
+            blocking(move || {
+                let _guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+                if size > room_on(&*compose, draft)? {
+                    return Err(CoreError::TooLarge);
+                }
+                let mut added: Vec<DraftAttachment> = Vec::new();
+                for (file, content) in files.iter().zip(&contents) {
+                    match compose.add_draft_attachment(draft, &file.file, content) {
+                        Ok(file) => added.push(file),
+                        Err(error) => {
+                            // Trying again would otherwise add these twice.
+                            for file in added {
+                                let _ = compose.remove_draft_attachment(file.id);
+                            }
+                            return Err(error);
+                        }
+                    }
+                }
+                bus.emit(CoreEvent::DraftsChanged);
+                Ok(added)
+            })
+            .await
         })
     }
 
@@ -154,14 +194,15 @@ impl<'a> ComposeService<'a> {
 
     /// A draft that answers or forwards a message of the thread, the newest one for `None`.
     /// It is not stored, and has no signature yet. `format_date` writes the date the quote
-    /// shows, which depends on the user's time zone.
+    /// shows, which depends on the user's time zone. A forward also names the files to carry
+    /// along, without the pictures in the message's text, for [`Self::attach_from_message`].
     pub fn reply(
         &self,
         thread: ThreadId,
         message: Option<MessageId>,
         kind: ReplyKind,
         format_date: fn(Timestamp) -> String,
-    ) -> CoreTask<Draft> {
+    ) -> CoreTask<Answer> {
         let sync = SyncPorts::new(self.inner);
         self.inner.runtime.spawn(async move {
             let mail = sync.mail.clone();
@@ -178,7 +219,17 @@ impl<'a> ComposeService<'a> {
             let own = blocking(move || accounts.get(account))
                 .await?
                 .ok_or(CoreError::NotFound("account"))?;
-            let body = sync.body(account, message.remote_id.clone()).await?;
+            let body = sync.clone().body(account, message.remote_id.clone());
+            let body = body.await?;
+            let mut files = match (kind, body.attachments) {
+                (ReplyKind::Reply | ReplyKind::ReplyAll, _) => Vec::new(),
+                (ReplyKind::Forward, Some(files)) => files,
+                // Stored before Paperplane looked for files.
+                (ReplyKind::Forward, None) => {
+                    sync.attachments(account, message.remote_id.clone()).await?
+                }
+            };
+            files.retain(|file| !file.inline);
             let headers = message.reply_headers.clone().unwrap_or_default();
             let original = Original {
                 account,
@@ -189,7 +240,13 @@ impl<'a> ComposeService<'a> {
                 text: &body.text,
                 date: &format_date(message.date),
             };
-            Ok(Draft::answering(kind, &original))
+            let draft = Draft::answering(kind, &original);
+            let carried = CarriedFiles {
+                account,
+                message: message.remote_id,
+                files,
+            };
+            Ok(Answer { draft, carried })
         })
     }
 
@@ -279,6 +336,14 @@ impl<'a> ComposeService<'a> {
     }
 }
 
+/// How many bytes of files still fit on the stored draft.
+fn room_on(compose: &dyn ComposeRepository, draft: DraftId) -> CoreResult<u64> {
+    let saved = compose
+        .get_draft(draft)?
+        .ok_or(CoreError::NotFound("draft"))?;
+    Ok(MAX_ATTACHMENTS_SIZE.saturating_sub(saved.draft.attachments_size()))
+}
+
 fn find_message(
     mail: &dyn MailRepository,
     thread: ThreadId,
@@ -322,7 +387,7 @@ mod tests {
 
     use super::*;
     use crate::error::CoreError;
-    use crate::model::{Address, MessageBody, ReplyContext, ReplyHeaders};
+    use crate::model::{Address, MessageAttachment, MessageBody, ReplyContext, ReplyHeaders};
     use crate::services::fixture::{Fixture, signed_in};
     use crate::test_support::MailCall;
 
@@ -587,7 +652,116 @@ mod tests {
     fn reply(f: &Fixture, message: Option<MessageId>) -> CoreResult<Draft> {
         let date = |_| "today".to_owned();
         let compose = f.core.compose();
-        block_on(compose.reply(ThreadId::new(1), message, ReplyKind::Reply, date))
+        let answer = block_on(compose.reply(ThreadId::new(1), message, ReplyKind::Reply, date))?;
+        assert_eq!(answer.carried.files, [], "only a forward carries files");
+        Ok(answer.draft)
+    }
+
+    /// Stores a message's body with the files `a.pdf`, `logo.png` in its text, and `b.txt`.
+    /// The provider has their content, which is their names.
+    fn give_files(f: &Fixture, account: AccountId) {
+        let names = ["a.pdf", "logo.png", "b.txt"];
+        let files = (0..).zip(names).map(|(position, name)| MessageAttachment {
+            position,
+            file: Attachment::received(Some(name), "application/pdf", name.len()),
+            inline: name == "logo.png",
+        });
+        let body = MessageBody {
+            attachments: Some(files.collect()),
+            ..MessageBody::default()
+        };
+        f.mail.set_body(account, "m1", &body).unwrap();
+        let contents = names.map(|name| name.as_bytes().to_vec());
+        f.mail_provider.set_files("m1", contents.to_vec());
+    }
+
+    fn forward(f: &Fixture) -> Answer {
+        let date = |_| "today".to_owned();
+        let compose = f.core.compose();
+        block_on(compose.reply(ThreadId::new(1), None, ReplyKind::Forward, date)).unwrap()
+    }
+
+    #[test]
+    fn a_forward_carries_the_files_that_are_not_in_the_text() {
+        let f = Fixture::new();
+        let (account, _) = one_message(&f);
+        give_files(&f, account);
+        reply(&f, None).unwrap();
+        let Answer { draft, carried } = forward(&f);
+        assert!(draft.attachments.is_empty());
+        assert_eq!(f.mail_provider.take_calls(), [], "the list was stored");
+
+        let compose = f.core.compose();
+        let id = block_on(compose.save_draft(None, draft)).unwrap();
+        let added = block_on(compose.attach_from_message(id, carried)).unwrap();
+        let calls = f.mail_provider.take_calls();
+        assert_eq!(calls, [MailCall::Attachments("m1".to_owned(), vec![0, 2])]);
+        let stored = f.compose.draft_attachment_contents(id).unwrap();
+        let contents: Vec<_> = stored
+            .iter()
+            .map(|(_, content)| content.as_slice())
+            .collect();
+        assert_eq!(contents, [b"a.pdf", b"b.txt"]);
+        let files: Vec<_> = stored.into_iter().map(|(file, _)| file).collect();
+        assert_eq!(added, files);
+        assert_eq!(added[0].file.name, "a.pdf");
+        assert_eq!(added[0].file.mime_type, "application/pdf");
+    }
+
+    #[test]
+    fn a_forward_asks_for_files_that_are_not_listed_yet() {
+        let f = Fixture::new();
+        let (account, _) = one_message(&f);
+        give_files(&f, account);
+        let listed = f.mail.get_body(account, "m1").unwrap().unwrap();
+        let unlisted = MessageBody {
+            attachments: None,
+            ..listed.clone()
+        };
+        f.mail.set_body(account, "m1", &unlisted).unwrap();
+        f.mail_provider.set_body("m1", listed);
+        assert_eq!(forward(&f).carried.files.len(), 2);
+    }
+
+    #[test]
+    fn carried_files_are_added_together_or_not_at_all() {
+        let f = Fixture::new();
+        let (account, _) = one_message(&f);
+        give_files(&f, account);
+        let Answer { draft, carried } = forward(&f);
+        let compose = f.core.compose();
+        let id = block_on(compose.save_draft(None, draft)).unwrap();
+        let add =
+            |carried: &CarriedFiles| block_on(compose.attach_from_message(id, carried.clone()));
+        let on_draft = || {
+            block_on(compose.draft(id))
+                .unwrap()
+                .unwrap()
+                .draft
+                .attachments
+        };
+
+        let mut big = carried.clone();
+        big.files[0].file.size = i64::try_from(MAX_ATTACHMENTS_SIZE).unwrap();
+        assert_eq!(add(&big), Err(CoreError::TooLarge));
+        assert_eq!(f.mail_provider.take_calls(), [], "it was not downloaded");
+
+        f.mail_provider.set_files("m1", vec![b"a.pdf".to_vec()]);
+        assert_eq!(add(&carried), Err(CoreError::NotFound("attachment")));
+        assert_eq!(on_draft(), []);
+
+        // What is on the draft already counts too.
+        give_files(&f, account);
+        let file = carried.files[0].file.clone();
+        let size = usize::try_from(MAX_ATTACHMENTS_SIZE).unwrap() - 9;
+        let own = block_on(compose.attach_bytes(id, file, vec![0; size])).unwrap();
+        assert_eq!(add(&carried), Err(CoreError::TooLarge));
+        assert_eq!(on_draft().len(), 1);
+        block_on(compose.detach(own.id)).unwrap();
+        assert_eq!(add(&carried).unwrap().len(), 2);
+
+        block_on(compose.discard_draft(id)).unwrap();
+        assert_eq!(add(&carried), Err(CoreError::NotFound("draft")));
     }
 
     #[test]

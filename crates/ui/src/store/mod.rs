@@ -9,10 +9,10 @@ use std::path::PathBuf;
 
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task, WindowId};
 use paperplane_core::{
-    Account, AccountId, AccountStatus, Appearance, Contact, Core, CoreError, CoreEvent, CoreResult,
-    CoreTask, Draft, DraftAttachment, DraftAttachmentId, DraftId, MessageAttachment, MessageBody,
-    MessageId, MessageKind, ProviderKind, ReplyKind, RichDoc, SavedDraft, SignOutOutcome,
-    Signature, SignatureId, Thread, ThreadId,
+    Account, AccountId, AccountStatus, Answer, Appearance, CarriedFiles, Contact, Core, CoreError,
+    CoreEvent, CoreResult, CoreTask, Draft, DraftAttachment, DraftAttachmentId, DraftId,
+    MessageAttachment, MessageBody, MessageId, MessageKind, ProviderKind, ReplyKind, RichDoc,
+    SavedDraft, SignOutOutcome, Signature, SignatureId, Thread, ThreadId,
 };
 
 use self::mail::MailState;
@@ -269,13 +269,22 @@ impl AppStore {
         self.core.compose().send(id)
     }
 
+    /// Puts copies of a received message's files on a stored draft, all of them or none.
+    pub(crate) fn attach_from_message(
+        &self,
+        draft: DraftId,
+        carried: CarriedFiles,
+    ) -> CoreTask<Vec<DraftAttachment>> {
+        self.core.compose().attach_from_message(draft, carried)
+    }
+
     /// A draft that answers the message, or the thread's newest one for `None`.
     pub(crate) fn reply_draft(
         &self,
         thread: ThreadId,
         message: Option<MessageId>,
         kind: ReplyKind,
-    ) -> CoreTask<Draft> {
+    ) -> CoreTask<Answer> {
         self.core
             .compose()
             .reply(thread, message, kind, dates::full)

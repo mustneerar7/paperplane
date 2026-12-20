@@ -18,7 +18,7 @@ use gpui::{
     WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, actions, div, px, size,
 };
 use paperplane_core::{
-    AccountId, Address, Block, CoreError, CoreResult, Draft, DraftId, MAX_ATTACHMENTS_SIZE,
+    AccountId, Address, Answer, Block, CoreError, CoreResult, Draft, DraftId, MAX_ATTACHMENTS_SIZE,
     MessageId, MessageKind, ReplyContext, ReplyKind, RichDoc, SavedDraft, SendCheck, Signature,
     SignatureId, ThreadId,
 };
@@ -59,7 +59,7 @@ actions!(
 /// What a compose window starts with.
 enum Opening {
     New,
-    Reply(ReplyKind, Draft),
+    Reply(ReplyKind, Answer),
     Saved(SavedDraft),
 }
 
@@ -158,10 +158,10 @@ impl ComposeView {
         cx: &App,
     ) -> Task<CoreResult<()>> {
         let store = AppStore::global(cx);
-        let draft = store.read(cx).reply_draft(thread, message, kind);
+        let answer = store.read(cx).reply_draft(thread, message, kind);
         cx.spawn(async move |cx| {
-            let draft = draft.await?;
-            cx.update(|cx| Self::open_with(Opening::Reply(kind, draft), cx));
+            let answer = answer.await?;
+            cx.update(|cx| Self::open_with(Opening::Reply(kind, answer), cx));
             Ok(())
         })
     }
@@ -314,9 +314,17 @@ impl ComposeView {
             locked: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
+        let mut carried = None;
         match opening {
             Opening::New => {}
-            Opening::Reply(kind, draft) => {
+            Opening::Reply(
+                kind,
+                Answer {
+                    draft,
+                    carried: files,
+                },
+            ) => {
+                carried = Some(files);
                 view.fill_in(draft, window, cx);
                 // A forward still needs someone to go to.
                 if kind != ReplyKind::Forward {
@@ -327,6 +335,9 @@ impl ComposeView {
         }
         view.check_account(window, cx);
         view.opened = view.message(cx);
+        if let Some(files) = carried {
+            view.carry_files(files, cx);
+        }
         view
     }
 
@@ -823,6 +834,7 @@ impl Render for ComposeView {
             )
         });
         let notice = self.file_notice(&theme, cx);
+        let not_carried = self.not_carried_bar(&theme, cx);
         let files = self.file_row(&theme, window, cx);
         let busy = self.is_busy();
         let content = v_flex()
@@ -897,6 +909,7 @@ impl Render for ComposeView {
             .child(self.title_bar(cx))
             .children(error)
             .children(too_large)
+            .children(not_carried)
             .children(notice)
             .child(content)
             .when(!busy, |this| this.child(self.drop_target(cx)))

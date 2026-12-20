@@ -30,7 +30,7 @@ pub use mail::{
     ThreadId, ThreadSummary,
 };
 pub(crate) use reply::Original;
-pub use reply::ReplyKind;
+pub use reply::{Answer, CarriedFiles, ReplyKind};
 pub use rich_edit::{RunStyle, is_link_target};
 pub use rich_output::ListCounter;
 pub use rich_text::{Block, BlockKind, BlockRole, MAX_LIST_DEPTH, Marks, RichDoc, Run};

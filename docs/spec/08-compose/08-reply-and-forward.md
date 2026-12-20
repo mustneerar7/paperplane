@@ -52,4 +52,4 @@
 - Add "On {date}, {name} wrote:" and the original body as `Quote` blocks below the signature.
 - Build the quote from the plain-text body, since the editor cannot hold arbitrary HTML.
 - For forwards, add a "Forwarded message" header block with From, Date, Subject and To instead.
-- Attachments are not forwarded, since M3 has none.
+- Module 09 adds the files of a forwarded message.

@@ -56,11 +56,23 @@ impl Activity {
 }
 
 impl ComposeView {
-    /// Saves what was written in the last moments, for when the app quits.
+    /// Saves what was written in the last moments, for when the app quits. An untouched forward
+    /// is stored to hold its files, and leaves nothing behind, as when its window closes.
     pub(crate) fn save_all(cx: &mut App) {
         for window in Self::windows(cx) {
-            let _ = window.update(cx, |this, _, cx| this.save(cx));
+            let _ = window.update(cx, |this, _, cx| match this.draft {
+                Some(id) if !this.is_busy() && !this.reopened && this.is_untouched(cx) => {
+                    // Core finishes this even though nobody waits for the answer.
+                    drop(AppStore::global(cx).read(cx).delete_draft(id));
+                }
+                _ => this.save(cx),
+            });
         }
+    }
+
+    /// Whether the user has written nothing since the window opened.
+    fn is_untouched(&self, cx: &App) -> bool {
+        self.message(cx) == self.opened && !self.files.is_reading()
     }
 
     pub(super) fn is_busy(&self) -> bool {
@@ -187,9 +199,8 @@ impl ComposeView {
             return false;
         }
         let message = self.message(cx);
-        let is_reading = self.files.is_reading();
-        let is_untouched = message == self.opened && !is_reading;
-        let is_empty = message.is_empty() && !is_reading;
+        let is_untouched = self.is_untouched(cx);
+        let is_empty = message.is_empty() && !self.files.is_reading();
         let is_stored = self.draft.is_some() || self.saving.is_some();
         if is_empty || (is_untouched && !self.reopened) {
             if is_stored {
@@ -238,9 +249,12 @@ impl ComposeView {
         let saving = self.saving.clone();
         self.files.clear_notice();
         if how == Finish::Discard {
-            self.files.stop_reading();
+            self.files.stop_adding();
         }
-        let files = self.files.work.clone();
+        // Deleting the draft also deletes a file that arrives later, so that need not wait for
+        // a download.
+        let files = self.files.work.clone().filter(|_| how != Finish::Discard);
+        let was_told = self.files.not_carried.is_some();
         let task = cx.spawn_in(window, async move |this, cx| {
             let done = async {
                 if let Some(files) = files {
@@ -251,7 +265,10 @@ impl ComposeView {
                     let _ = saving.await;
                 }
                 let gone = |_| CoreError::Cancelled;
-                let file_failed = this.read_with(cx, |this, _| this.files.notice.is_some());
+                let file_failed = this.read_with(cx, |this, _| {
+                    let left_out = this.files.not_carried.is_some() && !was_told;
+                    this.files.notice.is_some() || left_out
+                });
                 if how != Finish::Discard && file_failed.map_err(gone)? {
                     return Err(CoreError::Cancelled);
                 }
@@ -309,7 +326,7 @@ impl ComposeView {
         };
         if let Activity::Finishing { how, focus, .. } = before {
             // A file that failed has its own bar, and the message can go without it.
-            if how == Finish::Discard || self.files.notice.is_none() {
+            if how == Finish::Discard || error != CoreError::Cancelled {
                 self.activity = Activity::Failed(how, error.user_message());
             }
             if let Some(focus) = focus {

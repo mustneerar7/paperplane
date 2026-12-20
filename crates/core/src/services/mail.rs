@@ -112,7 +112,7 @@ impl<'a> MailService<'a> {
         self.inner.runtime.spawn(files.save_as(position, path))
     }
 
-    fn files(&self, account: AccountId, message: String) -> MessageFiles {
+    pub(super) fn files(&self, account: AccountId, message: String) -> MessageFiles {
         MessageFiles {
             sync: SyncPorts::new(self.inner),
             opened: self.inner.opened_files.clone(),
@@ -141,7 +141,7 @@ impl<'a> MailService<'a> {
 }
 
 /// The files of one message, for tasks that put them on disk.
-struct MessageFiles {
+pub(super) struct MessageFiles {
     sync: SyncPorts,
     opened: Option<OpenedFiles>,
     account: AccountId,
@@ -204,7 +204,7 @@ impl MessageFiles {
     }
 
     /// The content of each file, from the copies already opened if they are all there.
-    async fn contents(&self, files: &[MessageAttachment]) -> CoreResult<Vec<Vec<u8>>> {
+    pub(super) async fn contents(&self, files: &[MessageAttachment]) -> CoreResult<Vec<Vec<u8>>> {
         if let Some(opened) = self.opened.clone() {
             let (account, message, files) = (self.account, self.message.clone(), files.to_vec());
             let read = move || {

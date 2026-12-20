@@ -1,8 +1,8 @@
 //! What a reply or forward starts with: its recipients, subject, quote and threading.
 
 use super::{
-    AccountId, Address, Block, BlockKind, BlockRole, Draft, MessageHeader, ReplyContext,
-    ReplyHeaders, RichDoc,
+    AccountId, Address, Block, BlockKind, BlockRole, Draft, MessageAttachment, MessageHeader,
+    ReplyContext, ReplyHeaders, RichDoc,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -10,6 +10,32 @@ pub enum ReplyKind {
     Reply,
     ReplyAll,
     Forward,
+}
+
+/// A reply or forward that is ready to be written. It is not stored yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answer {
+    pub draft: Draft,
+    /// To put on the draft once it is stored.
+    pub carried: CarriedFiles,
+}
+
+/// The files that go along with a forwarded message. A reply has none.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CarriedFiles {
+    /// The account that has the message.
+    pub account: AccountId,
+    /// The message's id at the provider.
+    pub message: String,
+    pub files: Vec<MessageAttachment>,
+}
+
+impl CarriedFiles {
+    /// In bytes, before encoding.
+    pub fn size(&self) -> u64 {
+        let sizes = self.files.iter().map(|f| f.file.size);
+        sizes.map(|size| u64::try_from(size).unwrap_or(0)).sum()
+    }
 }
 
 /// The message a reply or forward is about.

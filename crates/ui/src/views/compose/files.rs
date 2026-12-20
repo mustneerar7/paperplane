@@ -5,6 +5,9 @@
 //! message without one is stored first. One task adds and removes the files, one at a time:
 //! that keeps them in the order they were picked, and gives a removed file's room back before
 //! the next one needs it. Leaving the window waits for that task, see `delivery.rs`.
+//!
+//! A forward starts with the files of its message. They come in one download, all or none, and
+//! do not count as something the user wrote.
 
 use std::path::PathBuf;
 
@@ -16,7 +19,10 @@ use gpui::{
     IntoElement, KeyBinding, ParentElement, PathPromptOptions, PlatformInput, ScrollHandle,
     SharedString, StatefulInteractiveElement, Styled, Task, Window, actions, div, px,
 };
-use paperplane_core::{CoreResult, DraftAttachment, DraftAttachmentId, DraftId};
+use paperplane_core::{
+    AccountId, CarriedFiles, CoreError, CoreResult, DraftAttachment, DraftAttachmentId, DraftId,
+    MAX_ATTACHMENTS_SIZE, MessageAttachment,
+};
 
 use super::{ComposeView, slide_open};
 use crate::actions::AttachFiles;
@@ -45,6 +51,11 @@ pub(super) struct Files {
     pub(super) notice: Option<SharedString>,
     /// How many files the notice is about.
     refused: usize,
+    /// The files of the forwarded message that could not be added, until the user tries again
+    /// or does without them.
+    pub(super) not_carried: Option<NotCarried>,
+    /// The account and the remote id of the forwarded message.
+    source: Option<(AccountId, String)>,
     /// Counts the chips that show.
     selected: usize,
     focus: FocusHandle,
@@ -58,14 +69,47 @@ struct Chip {
 
 enum State {
     Reading(PathBuf),
+    /// On its way from the forwarded message.
+    Carried(MessageAttachment),
     Added(DraftAttachment),
     /// No longer shown, but core still has it.
     Removing(DraftAttachment),
 }
 
+/// With the keys of the chips it is for.
 enum Job {
-    Add(PathBuf),
-    Remove(DraftAttachmentId),
+    Add(usize, PathBuf),
+    Carry(Vec<usize>, CarriedFiles),
+    Remove(usize, DraftAttachmentId),
+}
+
+pub(super) struct NotCarried {
+    files: CarriedFiles,
+    pub(super) why: &'static str,
+    can_retry: bool,
+}
+
+impl NotCarried {
+    fn new(files: CarriedFiles, error: &CoreError) -> Self {
+        let is_gone = matches!(error, CoreError::NotFound(_));
+        Self {
+            can_retry: !is_gone && files.size() <= MAX_ATTACHMENTS_SIZE,
+            why: if is_gone {
+                "The original message may have been deleted."
+            } else {
+                error.user_message()
+            },
+            files,
+        }
+    }
+
+    fn message(&self) -> String {
+        let what = match self.files.files.as_slice() {
+            [file] => format!("“{}” was not added.", file.file.name),
+            files => format!("{} files were not added.", files.len()),
+        };
+        format!("{what} {}", self.why)
+    }
 }
 
 impl Files {
@@ -77,6 +121,8 @@ impl Files {
             picker: None,
             notice: None,
             refused: 0,
+            not_carried: None,
+            source: None,
             selected: 0,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
@@ -108,6 +154,7 @@ impl Files {
             .collect()
     }
 
+    /// Whether a file that the user picked is still being read.
     pub(super) fn is_reading(&self) -> bool {
         let mut chips = self.chips.iter();
         chips.any(|chip| matches!(chip.state, State::Reading(_)))
@@ -115,12 +162,14 @@ impl Files {
 
     /// Whether the message may still get a file that it does not have yet.
     pub(super) fn is_waiting(&self) -> bool {
-        self.picker.is_some() || self.is_reading()
+        let mut chips = self.chips.iter();
+        let is_carrying = chips.any(|chip| matches!(chip.state, State::Carried(_)));
+        self.picker.is_some() || self.is_reading() || is_carrying || self.not_carried.is_some()
     }
 
-    pub(super) fn stop_reading(&mut self) {
-        self.chips
-            .retain(|chip| !matches!(chip.state, State::Reading(_)));
+    pub(super) fn stop_adding(&mut self) {
+        let is_added = |chip: &Chip| !matches!(chip.state, State::Reading(_) | State::Carried(_));
+        self.chips.retain(is_added);
     }
 
     pub(super) fn clear_notice(&mut self) {
@@ -138,17 +187,33 @@ impl Files {
         self.shown().next().map(|_| self.focus.clone())
     }
 
-    fn next_job(&self) -> Option<(usize, Job)> {
+    fn next_job(&self) -> Option<Job> {
         let removed = self.chips.iter().find_map(|chip| match &chip.state {
-            State::Removing(file) => Some((chip.key, Job::Remove(file.id))),
+            State::Removing(file) => Some(Job::Remove(chip.key, file.id)),
             _ => None,
         });
-        removed.or_else(|| {
+        removed.or_else(|| self.carry_job()).or_else(|| {
             self.chips.iter().find_map(|chip| match &chip.state {
-                State::Reading(path) => Some((chip.key, Job::Add(path.clone()))),
+                State::Reading(path) => Some(Job::Add(chip.key, path.clone())),
                 _ => None,
             })
         })
+    }
+
+    fn carry_job(&self) -> Option<Job> {
+        let (account, message) = self.source.clone()?;
+        let chips = self.chips.iter();
+        let carried = chips.filter_map(|chip| match &chip.state {
+            State::Carried(file) => Some((chip.key, file.clone())),
+            _ => None,
+        });
+        let (keys, files): (Vec<_>, Vec<_>) = carried.unzip();
+        let carried = CarriedFiles {
+            account,
+            message,
+            files,
+        };
+        (!keys.is_empty()).then_some(Job::Carry(keys, carried))
     }
 
     fn take(&mut self, key: usize) -> Option<(usize, Chip)> {
@@ -173,6 +238,7 @@ impl Chip {
                 let name = path.file_name().unwrap_or(path.as_os_str());
                 name.to_string_lossy().into_owned()
             }
+            State::Carried(file) => file.file.name.clone(),
             State::Added(file) | State::Removing(file) => file.file.name.clone(),
         }
     }
@@ -232,6 +298,19 @@ impl ComposeView {
         cx.notify();
     }
 
+    /// Puts the files of the forwarded message on this one.
+    pub(super) fn carry_files(&mut self, carried: CarriedFiles, cx: &mut Context<Self>) {
+        if carried.files.is_empty() {
+            return;
+        }
+        self.files.source = Some((carried.account, carried.message));
+        for file in carried.files {
+            self.files.push(State::Carried(file));
+        }
+        self.work_on_files(cx);
+        cx.notify();
+    }
+
     fn work_on_files(&mut self, cx: &mut Context<Self>) {
         if self.files.work.is_some() {
             return;
@@ -245,9 +324,9 @@ impl ComposeView {
                     }
                     job
                 });
-                let Ok(Some((key, job))) = job else { break };
+                let Ok(Some(job)) = job else { break };
                 let done = match job {
-                    Job::Add(path) => {
+                    Job::Add(key, path) => {
                         let Ok(draft) = this.update(cx, |this, cx| this.stored_draft(cx)) else {
                             break;
                         };
@@ -267,7 +346,34 @@ impl ComposeView {
                             })
                         })
                     }
-                    Job::Remove(id) => this.update(cx, |_, cx| {
+                    Job::Carry(keys, files) => {
+                        let Ok(draft) = this.update(cx, |this, cx| this.stored_draft(cx)) else {
+                            break;
+                        };
+                        let draft = draft.await;
+                        this.update(cx, |_, cx| {
+                            let copies = draft.map(|id| {
+                                let store = AppStore::global(cx);
+                                (id, store.read(cx).attach_from_message(id, files.clone()))
+                            });
+                            cx.spawn(async move |this, cx| {
+                                let added = match copies {
+                                    Ok((id, copies)) => match copies.await {
+                                        Ok(added) => Ok((id, added)),
+                                        Err(error) => Err(NotCarried::new(files, &error)),
+                                    },
+                                    Err(why) => Err(NotCarried {
+                                        files,
+                                        why,
+                                        can_retry: true,
+                                    }),
+                                };
+                                let _ = this
+                                    .update(cx, |this, cx| this.files_carried(&keys, added, cx));
+                            })
+                        })
+                    }
+                    Job::Remove(key, id) => this.update(cx, |_, cx| {
                         let removal = AppStore::global(cx).read(cx).detach(id);
                         cx.spawn(async move |this, cx| {
                             let removed = removal.await;
@@ -307,6 +413,45 @@ impl ComposeView {
         self.files_changed(cx);
     }
 
+    fn files_carried(
+        &mut self,
+        keys: &[usize],
+        added: Result<(DraftId, Vec<DraftAttachment>), NotCarried>,
+        cx: &mut Context<Self>,
+    ) {
+        match added {
+            // Signing out deleted the draft in the meantime, and the files with it.
+            Ok((draft, _)) if self.draft != Some(draft) => {
+                for key in keys {
+                    self.files.take(*key);
+                }
+                self.files.notice = Some(SIGNED_OUT.into());
+            }
+            Ok((_, files)) => self.without_writing(cx, |this, _| {
+                for (key, file) in keys.iter().zip(files) {
+                    match this.files.take(*key) {
+                        Some((index, chip)) => {
+                            let state = State::Added(file);
+                            this.files.chips.insert(index, Chip { state, ..chip });
+                        }
+                        // Its chip was removed during the download.
+                        None => this.files.push(State::Removing(file)),
+                    }
+                }
+            }),
+            Err(mut failed) => {
+                // A file whose chip is gone is not wanted any more.
+                let mut keys = keys.iter();
+                let mut is_wanted = || keys.next().is_some_and(|k| self.files.take(*k).is_some());
+                failed.files.files.retain(|_| is_wanted());
+                if !failed.files.files.is_empty() {
+                    self.files.not_carried = Some(failed);
+                }
+            }
+        }
+        self.files_changed(cx);
+    }
+
     fn file_removed(&mut self, key: usize, removed: CoreResult<()>, cx: &mut Context<Self>) {
         if let (Some((index, chip)), Err(error)) = (self.files.take(key), removed) {
             let (name, why) = (chip.name(), error.user_message());
@@ -333,7 +478,8 @@ impl ComposeView {
         self.files
             .chips
             .retain(|chip| matches!(chip.state, State::Reading(_)));
-        if self.files.chips.len() < before {
+        let not_carried = self.files.not_carried.take();
+        if self.files.chips.len() < before || not_carried.is_some() {
             self.files.notice = Some(SIGNED_OUT.into());
         }
     }
@@ -417,6 +563,26 @@ impl ComposeView {
         Some(error_bar("file-notice", notice, Some(dismiss), theme))
     }
 
+    pub(super) fn not_carried_bar(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<Div> {
+        let failed = self.files.not_carried.as_ref()?;
+        let retry = Button::new("retry-files")
+            .label("Retry")
+            .on_click(cx.listener(|this, _, _, cx| {
+                if let Some(failed) = this.files.not_carried.take() {
+                    this.carry_files(failed.files, cx);
+                }
+            }));
+        let dismiss = Button::new("leave-files")
+            .label("Dismiss")
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.files.not_carried = None;
+                cx.notify();
+            }));
+        let actions = failed.can_retry.then_some(retry).into_iter();
+        let actions = actions.chain([dismiss]);
+        Some(error_bar("not-carried", failed.message(), actions, theme))
+    }
+
     pub(super) fn file_row(
         &self,
         theme: &Theme,
@@ -492,9 +658,13 @@ fn chip(
 ) -> impl IntoElement + use<> {
     let name = SharedString::from(chip.name());
     let size = match &chip.state {
-        State::Added(file) => Some(u64::try_from(file.file.size).unwrap_or(0)),
+        State::Added(DraftAttachment { file, .. })
+        | State::Carried(MessageAttachment { file, .. }) => {
+            Some(u64::try_from(file.size).unwrap_or(0))
+        }
         _ => None,
     };
+    let is_added = matches!(chip.state, State::Added(_));
     let remove = Button::new(format!("remove-file-{index}"))
         .icon(IconName::X)
         .variant(ButtonVariant::OnSurface)
@@ -507,7 +677,7 @@ fn chip(
     let tooltip = name.clone();
     file_chip(("file", chip.key), name, size, selected, remove, theme)
         .debug_selector(|| format!("file-{index}"))
-        .when(size.is_none(), |this| this.opacity(0.5))
+        .when(!is_added, |this| this.opacity(0.5))
         .tooltip(move |_, cx| Tooltip::build(tooltip.clone(), cx))
         .on_click(cx.listener(move |this, _, window, cx| {
             window.focus(&this.files.focus, cx);
