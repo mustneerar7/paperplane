@@ -13,6 +13,7 @@ pub(crate) enum IconName {
     ArrowBendUpRight,
     ArrowClockwise,
     CaretDown,
+    CaretUpDown,
     Check,
     DotsThree,
     DownloadSimple,
@@ -54,13 +55,14 @@ pub(crate) enum IconName {
 
 impl IconName {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 43] = [
+    pub(crate) const ALL: [Self; 44] = [
         Self::Archive,
         Self::ArrowBendDoubleUpLeft,
         Self::ArrowBendUpLeft,
         Self::ArrowBendUpRight,
         Self::ArrowClockwise,
         Self::CaretDown,
+        Self::CaretUpDown,
         Self::Check,
         Self::DotsThree,
         Self::DownloadSimple,
@@ -108,6 +110,7 @@ impl IconName {
             Self::ArrowBendUpRight => "icons/arrow-bend-up-right.svg",
             Self::ArrowClockwise => "icons/arrow-clockwise.svg",
             Self::CaretDown => "icons/caret-down.svg",
+            Self::CaretUpDown => "icons/caret-up-down.svg",
             Self::Check => "icons/check.svg",
             Self::DotsThree => "icons/dots-three.svg",
             Self::DownloadSimple => "icons/download-simple.svg",

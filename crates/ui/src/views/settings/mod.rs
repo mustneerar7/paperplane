@@ -75,11 +75,27 @@ pub(crate) struct SettingsView {
 impl SettingsView {
     /// Opens the window, or brings forward the one that is open.
     pub(crate) fn open(cx: &mut App) {
+        Self::open_on(None, cx);
+    }
+
+    /// Like `open`, and shows the Accounts page.
+    pub(crate) fn open_accounts(cx: &mut App) {
+        Self::open_on(Some(Page::Accounts), cx);
+    }
+
+    /// `page` is the one to show, or `None` for the one the window is on.
+    fn open_on(page: Option<Page>, cx: &mut App) {
         let mut windows = cx.windows().into_iter();
         if let Some(window) = windows.find_map(|window| window.downcast::<Self>()) {
             // Deferred, since the shortcut can come from that window, which is busy until then.
             cx.defer(move |cx| {
-                let _ = window.update(cx, |_, window, _| window.activate_window());
+                let _ = window.update(cx, |view, window, cx| {
+                    if let Some(page) = page {
+                        view.page = page;
+                        cx.notify();
+                    }
+                    window.activate_window();
+                });
             });
             return;
         }
@@ -93,8 +109,14 @@ impl SettingsView {
             titlebar: Some(titlebar("Settings")),
             ..Default::default()
         };
-        cx.open_window(options, |window, cx| cx.new(|cx| Self::new(window, cx)))
-            .detach_and_log_err(cx);
+        cx.open_window(options, move |window, cx| {
+            cx.new(|cx| {
+                let mut view = Self::new(window, cx);
+                view.page = page.unwrap_or(view.page);
+                view
+            })
+        })
+        .detach_and_log_err(cx);
     }
 
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {

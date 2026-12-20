@@ -2,7 +2,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, Context, Div, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Subscription, Window, deferred, div, px,
+    Subscription, Window, deferred, div, px, relative,
 };
 
 use crate::theme::Theme;
@@ -23,9 +23,11 @@ enum Place {
 pub(crate) struct Dropdown {
     id: SharedString,
     trigger: Part,
-    width: Pixels,
+    /// Without one, the menu is as wide as what it holds, and no narrower than what is clicked.
+    width: Option<Pixels>,
     content: Part,
     place: Place,
+    fills: bool,
     open: bool,
     focus_handle: FocusHandle,
     /// What had focus when the menu opened, which gets it back.
@@ -37,7 +39,7 @@ impl Dropdown {
     pub(crate) fn new(
         id: impl Into<SharedString>,
         trigger: impl Fn(&mut Context<Self>) -> AnyElement + 'static,
-        width: Pixels,
+        width: impl Into<Option<Pixels>>,
         content: impl Fn(&mut Context<Self>) -> AnyElement + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -47,9 +49,10 @@ impl Dropdown {
         Self {
             id: id.into(),
             trigger: Box::new(trigger),
-            width,
+            width: width.into(),
             content: Box::new(content),
             place: Place::BelowAppBar,
+            fills: false,
             open: false,
             focus_handle,
             focused_before: None,
@@ -60,6 +63,12 @@ impl Dropdown {
     /// For the bottom left of the window: the menu opens upwards, towards the right.
     pub(crate) fn above(mut self) -> Self {
         self.place = Place::Above;
+        self
+    }
+
+    /// What is clicked takes all the width its row has left, instead of only what it needs.
+    pub(crate) fn fill(mut self) -> Self {
+        self.fills = true;
         self
     }
 
@@ -99,12 +108,16 @@ impl Dropdown {
         v_flex()
             .absolute()
             .map(|this| match self.place {
-                Place::Above => this.bottom(px(40.)).left_0(),
+                // Just above what was clicked, however tall that is.
+                Place::Above => this.bottom(relative(1.)).mb_2().left_0(),
                 Place::BelowAppBar => this.top(px(44.)).right_0(),
                 Place::BelowRight => this.top(px(30.)).right_0(),
                 Place::BelowLeft => this.top(px(30.)).left_0(),
             })
-            .w(self.width)
+            .map(|this| match self.width {
+                Some(width) => this.w(width),
+                None => this.min_w(relative(1.)),
+            })
             .track_focus(&self.focus_handle)
             .debug_selector(|| selector)
             // The menu lies over the page.
@@ -176,7 +189,10 @@ impl Render for Dropdown {
             });
         div()
             .relative()
-            .flex_none()
+            .map(|this| match self.fills {
+                true => this.flex_1().min_w_0(),
+                false => this.flex_none(),
+            })
             // Pressing it in the app bar must not drag the window.
             .occlude()
             .child(trigger)

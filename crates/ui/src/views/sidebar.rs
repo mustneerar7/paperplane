@@ -1,30 +1,15 @@
 use gpui::{
-    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled, div, px,
+    App, Entity, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled, div, px,
 };
-use paperplane_core::Account;
 
-use crate::actions::{Compose, ToggleTheme};
-use crate::store::{AppStore, Loadable};
+use crate::actions::Compose;
+use crate::store::AppStore;
 use crate::theme::Theme;
-use crate::views::components::{
-    Button, ButtonSize, ButtonVariant, Dropdown, IconName, avatar, nav_item,
-};
+use crate::views::components::{Button, ButtonSize, ButtonVariant, Dropdown, IconName, nav_item};
 use crate::views::layout::{h_flex, v_flex};
 use crate::views::navigation::label_look;
 use crate::window::{TITLE_BAR_HEIGHT, moves_window};
-
-fn theme_toggle(theme: &Theme) -> Button {
-    let icon = if theme.is_dark {
-        IconName::Sun
-    } else {
-        IconName::Moon
-    };
-    Button::new("toggle-theme")
-        .icon(icon)
-        .variant(ButtonVariant::Ghost)
-        .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleTheme), cx))
-}
 
 fn compose_button() -> Button {
     Button::new("compose")
@@ -61,23 +46,8 @@ pub(crate) fn sidebar(account_menu: Entity<Dropdown>, cx: &App) -> impl IntoElem
         })
         .collect();
 
-    let accounts = match store.accounts_state() {
-        Loadable::Ready(accounts) if accounts.len() > 1 => accounts.as_slice(),
-        _ => &[],
-    };
-    let current_account = store.selected_account().map(|a| a.id);
-    let switcher = (!accounts.is_empty()).then(|| {
-        let rows = accounts.iter().map(|account| {
-            let id = account.id;
-            account_row(account, Some(id) == current_account, &theme).on_click(move |_, _, cx| {
-                AppStore::global(cx).update(cx, |store, cx| store.select_account(id, cx));
-            })
-        });
-        v_flex().flex_none().gap_0p5().pb_4().children(rows)
-    });
-
     v_flex()
-        .w(px(220.))
+        .w(px(240.))
         .h_full()
         .flex_shrink_0()
         .px_3()
@@ -86,7 +56,6 @@ pub(crate) fn sidebar(account_menu: Entity<Dropdown>, cx: &App) -> impl IntoElem
         .border_color(theme.divider)
         .child(moves_window(div()).flex_none().h(TITLE_BAR_HEIGHT))
         .child(h_flex().flex_none().pb_4().child(compose_button()))
-        .children(switcher)
         .child(
             v_flex()
                 .id("labels")
@@ -96,43 +65,5 @@ pub(crate) fn sidebar(account_menu: Entity<Dropdown>, cx: &App) -> impl IntoElem
                 .gap_0p5()
                 .children(labels),
         )
-        .child(
-            h_flex()
-                .flex_none()
-                .pt_2()
-                .justify_between()
-                // Lines the picture up with the labels' icons.
-                .pl(px(3.))
-                .child(account_menu)
-                .child(theme_toggle(&theme)),
-        )
-}
-
-fn account_row(account: &Account, selected: bool, theme: &Theme) -> gpui::Stateful<gpui::Div> {
-    let selector = format!("account-{}", account.id.get());
-    let (color, weight) = if selected {
-        (theme.text, FontWeight::MEDIUM)
-    } else {
-        (theme.text_muted, FontWeight::NORMAL)
-    };
-    let hover = theme.surface;
-    h_flex()
-        .id(selector.clone())
-        .debug_selector(|| selector)
-        .gap_2p5()
-        .px_2p5()
-        .py_1()
-        .rounded(px(6.))
-        .text_xs()
-        .text_color(color)
-        .font_weight(weight)
-        .hover(move |style| style.bg(hover))
-        .child(avatar(account, px(18.)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .child(account.email.clone()),
-        )
+        .child(h_flex().flex_none().pt_2().child(account_menu))
 }

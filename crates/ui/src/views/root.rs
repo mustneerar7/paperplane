@@ -156,10 +156,6 @@ mod tests {
         let (_root, cx) = cx.add_window_view(RootView::new);
         wait_for_threads(cx, &store, 1).await;
         assert_eq!(title(cx, &store).as_deref(), Some("Inbox"));
-        assert!(
-            cx.debug_bounds("account-1").is_none(),
-            "nothing to switch to"
-        );
 
         for (item, label) in [
             ("label-SENT", "Sent"),
@@ -181,21 +177,6 @@ mod tests {
             cx.simulate_keystrokes(keys);
             assert_eq!(title(cx, &store).as_deref(), Some(label));
         }
-    }
-
-    #[gpui::test]
-    async fn a_second_account_brings_a_switcher(cx: &mut TestAppContext) {
-        let emails = ["ada@example.com", "bob@example.com"];
-        let (core, _provider) = core_with_mail(&emails, vec![inbox_message("m1", "t1", "Hi")]);
-        let store = start(cx, core);
-        let (_root, cx) = cx.add_window_view(RootView::new);
-        wait_for_threads(cx, &store, 1).await;
-        cx.run_until_parked();
-        let bob = cx.debug_bounds("account-2").unwrap();
-        cx.simulate_click(bob.center(), Modifiers::none());
-        store.read_with(cx, |store, _| {
-            assert_eq!(store.selected_account().unwrap().email, emails[1]);
-        });
     }
 
     #[gpui::test]
@@ -231,7 +212,7 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn the_sidebar_button_switches_and_saves_the_theme(cx: &mut TestAppContext) {
+    async fn the_top_bar_button_switches_and_saves_the_theme(cx: &mut TestAppContext) {
         let (core, _provider) = core_with_mail(&["ada@example.com"], vec![]);
         let store = start(cx, core.clone());
         let (_root, cx) = cx.add_window_view(RootView::new);
@@ -240,9 +221,7 @@ mod tests {
         assert!(!is_dark(cx));
 
         for expected in [Appearance::Dark, Appearance::Light] {
-            let toggle = cx.debug_bounds("toggle-theme").unwrap();
-            cx.simulate_click(toggle.center(), Modifiers::none());
-            cx.run_until_parked();
+            click(cx, "toggle-theme");
             assert_eq!(is_dark(cx), expected == Appearance::Dark);
             wait_for_saved(cx, &core, expected).await;
         }

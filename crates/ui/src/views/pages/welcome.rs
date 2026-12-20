@@ -105,8 +105,10 @@ mod tests {
         assert!(shows(cx, "compose"));
         assert!(!shows(cx, "sign-in"));
 
-        click(cx, "accounts");
-        click(cx, "sign-out-1");
+        store.update(cx, |store, cx| {
+            let id = store.selected_account().unwrap().id;
+            store.sign_out(id, cx);
+        });
         wait_for_accounts(cx, &store, 0).await;
         assert!(shows(cx, "sign-in"));
         assert!(!shows(cx, "compose"));

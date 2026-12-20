@@ -24,6 +24,7 @@ actions!(
         Compose,
         AttachFiles,
         OpenSettings,
+        ManageAccounts,
         Refresh,
         TogglePreviews,
         Undo,
@@ -68,6 +69,7 @@ pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &Compose, cx| ComposeView::open(cx));
     cx.on_action(|_: &OpenSettings, cx| SettingsView::open(cx));
+    cx.on_action(|_: &ManageAccounts, cx| SettingsView::open_accounts(cx));
     cx.on_action(|_: &ToggleTheme, cx| {
         let appearance = Theme::toggle(cx);
         AppStore::global(cx).update(cx, |store, cx| store.save_appearance(appearance, cx));

@@ -13,6 +13,7 @@ use paperplane_core::{
     ThreadId, ThreadSummary, Timestamp,
 };
 
+use crate::actions::ToggleTheme;
 use crate::dates;
 use crate::store::{AppStore, Loadable};
 use crate::theme::Theme;
@@ -24,6 +25,18 @@ use crate::views::navigation::label_look;
 use crate::views::pull_to_refresh::{PullToRefresh, pull_to_refresh};
 use crate::views::sync_warning::SyncWarning;
 use crate::views::thread::{ThreadView, subject_label};
+
+fn theme_toggle(theme: &Theme) -> Button {
+    let icon = if theme.is_dark {
+        IconName::Sun
+    } else {
+        IconName::Moon
+    };
+    Button::new("toggle-theme")
+        .icon(icon)
+        .variant(ButtonVariant::Ghost)
+        .on_click(|_, window, cx| window.dispatch_action(Box::new(ToggleTheme), cx))
+}
 
 /// How near the end of the list the next page is asked for, in rows.
 const LOAD_AHEAD: usize = 30;
@@ -112,6 +125,8 @@ impl Render for MailPage {
             .flex_none()
             .gap_1()
             .child(self.warning.clone())
+            // Pressing it must not drag the window.
+            .child(div().occlude().child(theme_toggle(&theme)))
             .child(self.options.clone())
             .into_any_element();
         page_layout(name, Some(trailing), v_flex().child(content), &theme)
