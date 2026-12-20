@@ -26,6 +26,10 @@ pub(crate) use nav_item::nav_item;
 pub(crate) use recipient_input::{RecipientInput, RecipientInputEvent};
 #[cfg(test)]
 pub(crate) use rich_editor::Format;
+pub(crate) use rich_editor::{
+    BodyText, Bold, BulletList, ClearFormatting, Heading1, Heading2, Italic, Link, NumberedList,
+    Quote, Strikethrough, Underline,
+};
 pub(crate) use rich_editor::{RichEditor, RichEditorEvent, format_bar};
 pub(crate) use text_input::{TextInput, TextInputEvent};
 pub(crate) use tooltip::Tooltip;

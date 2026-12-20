@@ -21,8 +21,9 @@ use gpui::{
 };
 use paperplane_core::{AccountId, Address, Contact, CoreResult};
 
-use super::text_input::{Backspace, Delete, Down, Paste, TextInput, TextInputEvent, Up};
+use super::text_input::{Backspace, Delete, Down, TextInput, TextInputEvent, Up};
 use super::tooltip::Tooltip;
+use crate::actions::Paste;
 use crate::store::AppStore;
 use crate::theme::Theme;
 use crate::views::layout::{h_flex, v_flex};

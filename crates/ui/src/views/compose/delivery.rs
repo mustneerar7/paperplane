@@ -16,7 +16,8 @@ use futures::future::Shared;
 use gpui::{App, Context, FocusHandle, Focusable, PromptLevel, Task, Window};
 use paperplane_core::{CoreError, CoreResult, Draft, DraftId, SendCheck};
 
-use super::{CloseMessage, ComposeView, SendMessage};
+use super::{ComposeView, SendMessage};
+use crate::actions::CloseWindow;
 use crate::store::AppStore;
 
 const AUTOSAVE: Duration = Duration::from_secs(2);
@@ -186,7 +187,7 @@ impl ComposeView {
         }));
     }
 
-    pub(super) fn close(&mut self, _: &CloseMessage, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close(&mut self, _: &CloseWindow, window: &mut Window, cx: &mut Context<Self>) {
         if self.may_close(window, cx) {
             window.remove_window();
         }

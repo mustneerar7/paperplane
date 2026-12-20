@@ -27,6 +27,7 @@ use gpui::{
     SharedString, Styled, Subscription, Task, UTF16Selection, Window, actions, div, point, px,
 };
 
+use crate::actions::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use editing::Editing;
 use element::TextElement;
 use history::{EditKind, History};
@@ -57,12 +58,6 @@ actions!(
         SelectWordRight,
         SelectToStart,
         SelectToEnd,
-        SelectAll,
-        Copy,
-        Cut,
-        Paste,
-        Undo,
-        Redo,
         Submit,
         ShowCharacterPalette,
     ]

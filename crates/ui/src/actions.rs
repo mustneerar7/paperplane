@@ -5,7 +5,7 @@
 //! an action means while it has focus. So adding a menu item or a command palette later means
 //! dispatching the same action, not writing new behaviour.
 
-use gpui::{App, KeyBinding, actions};
+use gpui::{App, KeyBinding, Window, actions};
 
 use crate::store::AppStore;
 use crate::theme::Theme;
@@ -25,6 +25,19 @@ actions!(
         AttachFiles,
         OpenSettings,
         Refresh,
+        TogglePreviews,
+        Undo,
+        Redo,
+        Cut,
+        Copy,
+        Paste,
+        SelectAll,
+        CloseWindow,
+        Minimize,
+        Zoom,
+        Hide,
+        HideOthers,
+        ShowAll,
     ]
 );
 
@@ -40,6 +53,10 @@ pub(crate) fn init(cx: &mut App) {
         KeyBinding::new("cmd-n", Compose, None),
         KeyBinding::new("cmd-r", Refresh, None),
         KeyBinding::new("cmd-,", OpenSettings, None),
+        KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-m", Minimize, None),
+        KeyBinding::new("cmd-h", Hide, None),
+        KeyBinding::new("cmd-alt-h", HideOthers, None),
     ]);
 
     TextInput::init(cx);
@@ -60,5 +77,24 @@ pub(crate) fn init(cx: &mut App) {
     });
     cx.on_action(|_: &SignIn, cx| {
         AppStore::global(cx).update(cx, |store, cx| store.start_login(None, cx));
+    });
+    cx.on_action(|_: &TogglePreviews, cx| {
+        AppStore::global(cx).update(cx, |store, cx| {
+            store.set_shows_previews(!store.shows_previews(), cx);
+        });
+    });
+    cx.on_action(|_: &CloseWindow, cx| in_active_window(cx, Window::remove_window));
+    cx.on_action(|_: &Minimize, cx| in_active_window(cx, |window| window.minimize_window()));
+    cx.on_action(|_: &Zoom, cx| in_active_window(cx, |window| window.zoom_window()));
+    cx.on_action(|_: &Hide, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+}
+
+fn in_active_window(cx: &mut App, f: impl FnOnce(&mut Window) + 'static) {
+    cx.defer(move |cx| {
+        if let Some(window) = cx.active_window() {
+            let _ = window.update(cx, |_, window, _| f(window));
+        }
     });
 }

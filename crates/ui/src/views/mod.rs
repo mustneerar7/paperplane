@@ -15,9 +15,13 @@ mod sign_in;
 mod sync_warning;
 mod thread;
 
+pub(crate) use components::{
+    BodyText, Bold, BulletList, ClearFormatting, Heading1, Heading2, Italic, Link, NumberedList,
+    Quote, Strikethrough, Underline,
+};
 pub(crate) use components::{RecipientInput, RichEditor, TextInput};
-pub(crate) use compose::ComposeView;
+pub(crate) use compose::{ComposeView, SendMessage, ShowBcc, ShowCc};
 pub(crate) use navigation::label_look;
 pub(crate) use root::RootView;
 pub(crate) use settings::SettingsView;
-pub(crate) use thread::ThreadView;
+pub(crate) use thread::{Forward, Reply, ReplyAll, SaveFile, ThreadView};

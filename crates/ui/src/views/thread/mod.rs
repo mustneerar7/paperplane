@@ -3,6 +3,8 @@
 
 mod files;
 
+pub(crate) use files::SaveFile;
+
 use std::collections::HashMap;
 use std::rc::Rc;
 

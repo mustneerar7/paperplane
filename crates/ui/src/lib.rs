@@ -9,6 +9,7 @@ mod bridge;
 mod dates;
 mod file_size;
 mod html;
+mod menus;
 mod store;
 #[cfg(test)]
 mod test_support;
@@ -17,12 +18,10 @@ mod views;
 mod window;
 
 use gpui::{
-    App, AppContext, Application, Bounds, Menu, MenuItem, TaskExt as _, WindowBounds,
-    WindowOptions, px, size,
+    App, AppContext, Application, Bounds, TaskExt as _, WindowBounds, WindowOptions, px, size,
 };
 use paperplane_core::{Appearance, Core};
 
-use crate::actions::{AttachFiles, Compose, OpenSettings, Quit, Refresh, SignIn};
 use crate::assets::Assets;
 use crate::store::AppStore;
 use crate::theme::Theme;
@@ -57,20 +56,7 @@ pub fn run(core: Core) {
         .run(move |cx: &mut App| {
             init(cx, core);
 
-            cx.set_menus([Menu {
-                name: "Paperplane".into(),
-                items: vec![
-                    MenuItem::action("Settings…", OpenSettings),
-                    MenuItem::separator(),
-                    MenuItem::action("New Message", Compose),
-                    MenuItem::action("Attach Files…", AttachFiles),
-                    MenuItem::action("Check for New Mail", Refresh),
-                    MenuItem::action("Sign In with Google…", SignIn),
-                    MenuItem::separator(),
-                    MenuItem::action("Quit Paperplane", Quit),
-                ],
-                disabled: false,
-            }]);
+            menus::init(cx);
 
             // Closing the last window quits, as most single-window macOS apps do.
             cx.on_window_closed(|cx, _| {

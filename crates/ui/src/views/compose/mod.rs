@@ -46,14 +46,7 @@ const NO_ACCOUNT: AccountId = AccountId::new(0);
 
 actions!(
     compose,
-    [
-        ShowCc,
-        ShowBcc,
-        SendMessage,
-        CloseMessage,
-        NextField,
-        PreviousField
-    ]
+    [ShowCc, ShowBcc, SendMessage, NextField, PreviousField]
 );
 
 /// What a compose window starts with.
@@ -138,7 +131,6 @@ impl ComposeView {
             KeyBinding::new("cmd-shift-b", ShowBcc, context),
             KeyBinding::new("cmd-shift-a", AttachFiles, context),
             KeyBinding::new("cmd-enter", SendMessage, context),
-            KeyBinding::new("cmd-w", CloseMessage, context),
             KeyBinding::new("tab", NextField, context),
             KeyBinding::new("shift-tab", PreviousField, context),
         ]);

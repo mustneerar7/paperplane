@@ -32,6 +32,7 @@ use gpui::{
 };
 use paperplane_core::{BlockKind, Marks, RichDoc};
 
+use crate::actions::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use body::Body;
 use element::EditorElement;
 pub(crate) use format_bar::format_bar;
@@ -70,7 +71,6 @@ actions!(
         SelectToLineEnd,
         SelectToDocStart,
         SelectToDocEnd,
-        SelectAll,
         Newline,
         Indent,
         Outdent,
@@ -86,11 +86,6 @@ actions!(
         Quote,
         Link,
         ClearFormatting,
-        Undo,
-        Redo,
-        Copy,
-        Cut,
-        Paste,
         ShowCharacterPalette,
     ]
 );
