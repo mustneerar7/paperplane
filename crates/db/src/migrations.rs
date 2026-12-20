@@ -93,7 +93,7 @@ mod tests {
 
     use super::*;
     use crate::Database;
-    use crate::test_util::{query_int, schema_snapshot, temp_db_path};
+    use crate::test_util::{query_int, query_text, schema_snapshot, temp_db_path};
 
     const ONE_MESSAGE: &str = "
         INSERT INTO accounts (id, provider, email, scopes, created_at, updated_at)
@@ -157,9 +157,9 @@ mod tests {
     fn threads_starred_before_the_column_existed_are_found() {
         let db = Database::open_in_memory().unwrap();
         let mut conn = db.pool.get().unwrap();
-        // Back to before `add_thread_starred`, undoing the compose tables, signatures and
-        // attachments that came after it.
-        for _ in 0..4 {
+        // Back to before `add_thread_starred`, undoing the compose tables, signatures,
+        // attachments and thread senders that came after it.
+        for _ in 0..5 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         conn.batch_execute(ONE_MESSAGE).unwrap();
@@ -178,11 +178,42 @@ mod tests {
     fn bodies_from_before_attachments_do_not_know_theirs() {
         let db = Database::open_in_memory().unwrap();
         let mut conn = db.pool.get().unwrap();
-        conn.revert_last_migration(MIGRATIONS).unwrap();
+        // Back to before `add_attachments`, undoing the thread senders that came after it.
+        for _ in 0..2 {
+            conn.revert_last_migration(MIGRATIONS).unwrap();
+        }
         conn.batch_execute(ONE_MESSAGE).unwrap();
         conn.run_pending_migrations(MIGRATIONS).unwrap();
         let unknown = "SELECT count(*) AS v FROM bodies WHERE NOT attachments_known";
         assert_eq!(query_int(&mut conn, unknown), 1);
+    }
+
+    #[test]
+    fn threads_from_before_senders_were_kept_name_theirs() {
+        let db = Database::open_in_memory().unwrap();
+        let mut conn = db.pool.get().unwrap();
+        conn.revert_last_migration(MIGRATIONS).unwrap();
+        conn.batch_execute(ONE_MESSAGE).unwrap();
+        // A second thread, which the account wrote all of.
+        conn.batch_execute(
+            "INSERT INTO labels (id, account_id, remote_id, name, kind)
+                 VALUES (2, 1, 'SENT', 'Sent', 'system');
+             INSERT INTO threads (id, account_id, remote_id, subject, snippet, last_message_at)
+                 VALUES (2, 1, 't2', 'Dinner', 'Seven?', 2000);
+             INSERT INTO messages (id, account_id, thread_id, remote_id, from_addr, to_addrs,
+                                   subject, date, snippet, size)
+                 VALUES (2, 1, 2, 'm2', 'a@example.com', 'c@example.com', 'Dinner', 2000,
+                         'Seven?', 10);
+             INSERT INTO message_labels (message_id, label_id) VALUES (2, 2);",
+        )
+        .unwrap();
+        conn.run_pending_migrations(MIGRATIONS).unwrap();
+        let people = "SELECT group_concat(concat_ws('|', sender, recipients), ';') AS v
+            FROM (SELECT sender, recipients FROM threads ORDER BY id)";
+        assert_eq!(
+            query_text(&mut conn, people),
+            "b@example.com|a@example.com;|c@example.com"
+        );
     }
 
     #[test]

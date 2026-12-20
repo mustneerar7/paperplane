@@ -184,6 +184,11 @@ pub struct ThreadSummary {
     pub last_message_at: Timestamp,
     pub unread: bool,
     pub starred: bool,
+    /// Who the newest message that the account did not write is from, as its From header says.
+    /// Empty when the account wrote them all.
+    pub sender: String,
+    /// Who the newest message is to, as its To header says.
+    pub recipients: String,
 }
 
 impl ThreadSummary {

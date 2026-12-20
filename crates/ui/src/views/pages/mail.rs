@@ -9,8 +9,8 @@ use gpui::{
 };
 use jiff::ZonedDateTime;
 use paperplane_core::{
-    Block, BlockRole, Draft, DraftId, Label, ReplyKind, SavedDraft, SystemLabel, ThreadAction,
-    ThreadId, ThreadSummary, Timestamp,
+    Address, Block, BlockRole, Draft, DraftId, Label, ReplyKind, SavedDraft, SystemLabel,
+    ThreadAction, ThreadId, ThreadSummary, Timestamp,
 };
 
 use crate::actions::ToggleTheme;
@@ -43,6 +43,12 @@ const LOAD_AHEAD: usize = 30;
 
 const ROW_HEIGHT: Pixels = px(40.);
 const PREVIEW_HEIGHT: Pixels = px(20.);
+/// The room a row keeps for who it is from, before the subject.
+const WHO_WIDTH: Pixels = px(168.);
+const WHO_GAP: Pixels = px(16.);
+/// The dot of an unread or starred thread, before all of that.
+const DOT_WIDTH: Pixels = px(7.);
+const DOT_GAP: Pixels = px(12.);
 
 const ACTION_SIZE: Pixels = px(28.);
 const ACTIONS_GAP: Pixels = px(8.);
@@ -306,6 +312,17 @@ impl Item {
         }
     }
 
+    /// Who the row is from, or to.
+    fn who(&self) -> SharedString {
+        match self {
+            Self::Thread(thread) => correspondent(thread).into(),
+            Self::Draft(draft) => match draft_people(&draft.draft) {
+                people if people.is_empty() => "Draft".into(),
+                people => format!("To {people}").into(),
+            },
+        }
+    }
+
     fn subject(&self) -> &str {
         match self {
             Self::Thread(thread) => &thread.subject,
@@ -321,20 +338,36 @@ impl Item {
     }
 }
 
-/// Who a draft is to, and what the user wrote in it.
+/// Each by name, or by email without one.
+fn names<'a>(people: impl IntoIterator<Item = &'a Address>) -> String {
+    let names = people
+        .into_iter()
+        .map(|a| a.name.as_deref().unwrap_or(&a.email));
+    names.collect::<Vec<_>>().join(", ")
+}
+
+/// Whoever last wrote to the account in this thread. Where the account wrote every message,
+/// whom its newest one is to.
+fn correspondent(thread: &ThreadSummary) -> String {
+    if let Some(sender) = Address::parse(&thread.sender) {
+        return names([&sender]);
+    }
+    match names(&Address::parse_list(&thread.recipients)) {
+        to if to.is_empty() => to,
+        to => format!("To {to}"),
+    }
+}
+
+fn draft_people(draft: &Draft) -> String {
+    names(draft.to.iter().chain(&draft.cc).chain(&draft.bcc))
+}
+
+/// What the user wrote in a draft.
 fn draft_preview(draft: &Draft) -> String {
-    let people = draft.to.iter().chain(&draft.cc).chain(&draft.bcc);
-    let people = people.map(|a| a.name.as_deref().unwrap_or(&a.email));
-    let people = people.collect::<Vec<_>>().join(", ");
     let blocks = draft.body.blocks.iter();
     let written = blocks.filter(|block| block.role == BlockRole::Written);
     let lines = written.map(Block::text).filter(|line| !line.is_empty());
-    let text = lines.collect::<Vec<_>>().join(" ");
-    match (people.is_empty(), text.is_empty()) {
-        (true, _) => text,
-        (false, true) => format!("To {people}"),
-        (false, false) => format!("To {people}: {text}"),
-    }
+    lines.collect::<Vec<_>>().join(" ")
 }
 
 #[derive(IntoElement)]
@@ -371,6 +404,7 @@ impl RenderOnce for Row {
             };
             sliding_actions(buttons, actions)
         });
+        let who = item.who();
         let subject = subject_label(item.subject());
         let unread = matches!(&item, Item::Thread(thread) if thread.unread);
         // An unread thread's subject is bold too, so a star can take over its dot.
@@ -379,44 +413,42 @@ impl RenderOnce for Row {
             _ => unread.then_some(theme.text),
         };
         let preview = (previews > 0.).then(|| preview(&name, item.preview(), previews, &theme));
-        let text = h_flex()
+        // The dot is in the line of the subject, so it stays beside it when a preview follows.
+        let dot = div()
+            .debug_selector(|| format!("dot-{name}"))
+            .flex_none()
+            .size(DOT_WIDTH)
+            .rounded_full()
+            .when_some(dot, |this, color| this.bg(color));
+        let title = h_flex()
             .flex_1()
             .min_w_0()
-            .gap_3()
+            .gap(WHO_GAP)
+            .text_sm()
+            .when(unread, |text| text.font_weight(FontWeight::SEMIBOLD))
             .child(
                 div()
-                    .flex_shrink_0()
-                    .size(px(7.))
-                    .rounded_full()
-                    .when_some(dot, |this, color| this.bg(color)),
+                    .debug_selector(|| format!("who-{name}"))
+                    .flex_none()
+                    .w(WHO_WIDTH)
+                    .truncate()
+                    .child(who),
             )
+            .child(div().flex_1().min_w_0().truncate().child(subject))
             .child(
-                v_flex()
-                    .debug_selector(|| format!("text-{name}"))
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        h_flex()
-                            .gap_4()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_sm()
-                                    .when(unread, |text| text.font_weight(FontWeight::SEMIBOLD))
-                                    .child(subject),
-                            )
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_xs()
-                                    .text_color(theme.text_muted)
-                                    .child(date),
-                            ),
-                    )
-                    .children(preview),
+                div()
+                    .flex_none()
+                    .text_xs()
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(theme.text_muted)
+                    .child(date),
             );
+        let text = v_flex()
+            .debug_selector(|| format!("text-{name}"))
+            .flex_1()
+            .min_w_0()
+            .child(h_flex().gap(DOT_GAP).child(dot).child(title))
+            .children(preview);
         h_flex()
             .id(selector.clone())
             .debug_selector(|| selector)
@@ -430,7 +462,14 @@ impl RenderOnce for Row {
                 list.update(cx, |list, cx| list.hover(id, *is_hovered, cx));
             })
             .on_click(move |event, _, cx| match &item {
-                Item::Thread(thread) => ThreadView::open(thread.id, &thread.subject, cx),
+                Item::Thread(thread) => {
+                    ThreadView::open(thread.id, &thread.subject, cx);
+                    if thread.unread {
+                        let (id, read) = (thread.id, ThreadAction::MarkRead);
+                        let store = AppStore::global(cx);
+                        store.update(cx, |store, cx| store.change_thread(id, read, cx));
+                    }
+                }
                 // A second click can come before the first one's window.
                 Item::Draft(draft) if event.click_count() == 1 => {
                     let opening = ComposeView::open_draft(draft.id, cx);
@@ -448,6 +487,7 @@ fn preview(name: &str, text: SharedString, shown: f32, theme: &Theme) -> gpui::D
     // Held at the bottom, so the text slides out from under the subject as this grows.
     div()
         .relative()
+        .ml(DOT_WIDTH + DOT_GAP + WHO_WIDTH + WHO_GAP)
         .h(PREVIEW_HEIGHT * shown)
         .overflow_hidden()
         .opacity(shown)
@@ -589,6 +629,32 @@ mod tests {
         click, core_with_mail, finish_animations, inbox_message, start, wait_for_threads,
     };
     use crate::views::RootView;
+
+    #[gpui::test]
+    async fn a_row_names_the_sender_before_the_subject(cx: &mut TestAppContext) {
+        let (store, _provider, cx) = inbox(cx, 1).await;
+        let mut thread = store.read_with(cx, |store, _| first(store));
+        assert_eq!(correspondent(&thread), "Bob");
+        let [dot, who, preview] =
+            ["dot-1", "who-1", "preview-1"].map(|part| cx.debug_bounds(part).unwrap());
+        assert_eq!(who.size.width, WHO_WIDTH);
+        assert_eq!(who.left(), dot.right() + DOT_GAP);
+        assert_eq!(preview.left(), who.right() + WHO_GAP, "under the subject");
+        let apart = dot.center().y - who.center().y;
+        assert!(
+            apart.abs() < px(1.),
+            "the dot is {apart} off the line of the sender"
+        );
+
+        thread.sender = "bob@example.com".to_owned();
+        assert_eq!(correspondent(&thread), "bob@example.com");
+        // The account wrote every message.
+        thread.sender = String::new();
+        thread.recipients = "Bo <bo@example.com>, cy@example.com".to_owned();
+        assert_eq!(correspondent(&thread), "To Bo, cy@example.com");
+        thread.recipients = String::new();
+        assert_eq!(correspondent(&thread), "");
+    }
 
     #[gpui::test]
     async fn scrolling_near_the_end_loads_the_next_page(cx: &mut TestAppContext) {
@@ -775,7 +841,8 @@ mod tests {
             body: RichDoc::from_plain_text("Noon?\n\nAda"),
             ..Draft::new(AccountId::new(1))
         };
-        assert_eq!(draft_preview(&draft), "To Bo: Noon? Ada");
+        assert_eq!(draft_people(&draft), "Bo");
+        assert_eq!(draft_preview(&draft), "Noon? Ada");
         block_on(core.compose().save_draft(None, draft.clone())).unwrap();
         let store = start(cx, core.clone());
         let (_root, cx) = cx.add_window_view(RootView::new);
@@ -810,6 +877,33 @@ mod tests {
         cx.simulate_prompt_answer("Delete");
         cx.condition(&store, |store, _| store.listed_drafts().len() == 1)
             .await;
+    }
+
+    #[gpui::test]
+    async fn opening_an_unread_thread_marks_it_as_read(cx: &mut TestAppContext) {
+        let (store, provider, cx) = inbox(cx, 1).await;
+        point_at(cx, "thread-1");
+        click(cx, "read-1");
+        cx.condition(&store, |store, _| !store.is_changing()).await;
+        store.read_with(cx, |store, _| assert!(first(store).unread));
+        provider.take_calls();
+        let read_calls = |provider: &FakeMailProvider| {
+            let calls = provider.take_calls().into_iter();
+            let read =
+                |call: &MailCall| matches!(call, MailCall::Change(_, _, ThreadAction::MarkRead));
+            calls.filter(read).count()
+        };
+
+        click(cx, "text-1");
+        store.read_with(cx, |store, _| assert!(!first(store).unread));
+        cx.condition(&store, |store, _| !store.is_changing()).await;
+        assert_eq!(cx.update(|_, cx| cx.windows().len()), 2, "and it opened");
+        assert_eq!(read_calls(&provider), 1);
+
+        // Already read: opening it again tells Gmail nothing.
+        click(cx, "text-1");
+        cx.condition(&store, |store, _| !store.is_changing()).await;
+        assert_eq!(read_calls(&provider), 0);
     }
 
     #[gpui::test]

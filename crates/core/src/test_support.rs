@@ -222,6 +222,12 @@ impl MailState {
             let mut messages = own.iter().map(|i| &self.messages[*i].1);
             messages.any(|m| has_label(m, label.remote_id()))
         };
+        let own_labels = [SystemLabel::Sent, SystemLabel::Draft].map(SystemLabel::remote_id);
+        let received = own.iter().rev().map(|i| &self.messages[*i].1);
+        let sender = received
+            .filter(|m| !own_labels.iter().any(|label| has_label(m, label)))
+            .map(|m| m.from_addr.clone())
+            .next();
         Some(Thread {
             account: *account,
             remote_id: remote_id.clone(),
@@ -232,6 +238,8 @@ impl MailState {
                 last_message_at: self.messages[newest].1.date,
                 unread: any(SystemLabel::Unread),
                 starred: any(SystemLabel::Starred),
+                sender: sender.unwrap_or_default(),
+                recipients: self.messages[newest].1.to_addrs.clone(),
             },
             messages: own.into_iter().map(|i| self.header(i)).collect(),
         })

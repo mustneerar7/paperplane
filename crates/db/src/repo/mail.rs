@@ -24,7 +24,8 @@ use crate::schema::{bodies, labels, message_attachments, message_labels, message
 // every thread: 800 ms instead of 1 ms on 50,000 messages.
 // Ties go by ascending id because that is the order the index already has.
 const LIST_THREADS: &str = "
-    SELECT t.id, t.subject, t.snippet, t.last_message_at, t.unread, t.starred
+    SELECT t.id, t.subject, t.snippet, t.last_message_at, t.unread, t.starred, t.sender,
+           t.recipients
     FROM threads t
     WHERE t.account_id = ?1
       AND t.last_message_at <= ?3
@@ -46,10 +47,19 @@ const ROLL_UP_THREAD: &str = "
         subject = (
             SELECT subject FROM messages WHERE thread_id = ?1 ORDER BY date, id LIMIT 1
         ),
-        (snippet, last_message_at) = (
-            SELECT snippet, date FROM messages WHERE thread_id = ?1
+        (snippet, last_message_at, recipients) = (
+            SELECT snippet, date, to_addrs FROM messages WHERE thread_id = ?1
             ORDER BY date DESC, id DESC LIMIT 1
         ),
+        sender = coalesce((
+            SELECT m.from_addr FROM messages m
+            WHERE m.thread_id = ?1 AND NOT EXISTS (
+                SELECT 1 FROM message_labels ml
+                CROSS JOIN labels l ON l.id = ml.label_id AND l.remote_id IN (?4, ?5)
+                WHERE ml.message_id = m.id
+            )
+            ORDER BY m.date DESC, m.id DESC LIMIT 1
+        ), ''),
         unread = EXISTS (
             SELECT 1 FROM messages m
             CROSS JOIN message_labels ml ON ml.message_id = m.id
@@ -685,6 +695,8 @@ fn roll_up_thread(conn: &mut SqliteConnection, thread: i64) -> QueryResult<()> {
             .bind::<BigInt, _>(thread)
             .bind::<Text, _>(SystemLabel::Unread.remote_id())
             .bind::<Text, _>(SystemLabel::Starred.remote_id())
+            .bind::<Text, _>(SystemLabel::Sent.remote_id())
+            .bind::<Text, _>(SystemLabel::Draft.remote_id())
             .execute(conn)?;
     }
     Ok(())
@@ -708,6 +720,8 @@ fn row_to_summary(row: ThreadRow) -> ThreadSummary {
         last_message_at: Timestamp::from_millis(row.last_message_at),
         unread: row.unread,
         starred: row.starred,
+        sender: row.sender,
+        recipients: row.recipients,
     }
 }
 
@@ -823,7 +837,7 @@ mod tests {
         [
             "SELECT group_concat(concat_ws('|', id, remote_id, name, kind), ';') AS v FROM labels",
             "SELECT group_concat(concat_ws('|', id, remote_id, subject, snippet, last_message_at,
-                unread, starred), ';') AS v FROM threads",
+                unread, starred, sender, recipients), ';') AS v FROM threads",
             "SELECT group_concat(concat_ws('|', id, thread_id, remote_id, from_addr, to_addrs,
                 subject, date, snippet, size, has_body), ';') AS v FROM messages",
             "SELECT group_concat(concat_ws('|', message_id, label_id), ';') AS v
@@ -946,6 +960,50 @@ mod tests {
         assert_eq!(inbox(&db, account).len(), 1);
         mail.set_message_labels(account, "2", &[]).unwrap();
         assert_eq!(inbox(&db, account), []);
+    }
+
+    #[test]
+    fn a_thread_names_who_last_wrote_to_the_account() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "ann@example.com");
+        let mail = db.mail();
+        let own = |id: &str, thread: &str, date: i64, to: &str, label: &str| {
+            let mut message = message(id, thread, date, &[label]);
+            message.from_addr = "ann@example.com".to_owned();
+            message.to_addrs = to.to_owned();
+            message
+        };
+        let people = |label: &str| {
+            let label = label_id(&db, account, label);
+            let threads = mail.list_threads(account, label, 10, None).unwrap();
+            let people = threads.into_iter().map(|t| (t.sender, t.recipients));
+            people.collect::<Vec<_>>()
+        };
+        let pair = |sender: &str, recipients: &str| (sender.to_owned(), recipients.to_owned());
+
+        let received = message("1", "t1", 1000, &["INBOX"]);
+        mail.upsert_messages(account, &batch(&[received])).unwrap();
+        assert_eq!(
+            people("INBOX"),
+            [pair("Bob <bob@example.com>", "ann@example.com")]
+        );
+        // The account's own reply and draft change who the newest message is to, and no more.
+        let reply = own("2", "t1", 2000, "bob@example.com", "SENT");
+        let draft = own("3", "t1", 3000, "cy@example.com", "DRAFT");
+        let alone = own("4", "t2", 4000, "dee@example.com", "SENT");
+        let written = batch(&[reply, draft, alone]);
+        mail.upsert_messages(account, &written).unwrap();
+        assert_eq!(
+            people("INBOX"),
+            [pair("Bob <bob@example.com>", "cy@example.com")]
+        );
+        assert_eq!(
+            people("SENT"),
+            [
+                pair("", "dee@example.com"),
+                pair("Bob <bob@example.com>", "cy@example.com")
+            ]
+        );
     }
 
     #[test]

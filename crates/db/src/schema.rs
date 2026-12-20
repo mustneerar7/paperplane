@@ -154,6 +154,8 @@ diesel::table! {
         last_message_at -> BigInt,
         unread -> Bool,
         starred -> Bool,
+        sender -> Text,
+        recipients -> Text,
     }
 }
 
