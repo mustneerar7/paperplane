@@ -17,6 +17,7 @@ const FILES: &[(&str, &[u8])] = embed![
     "icons/caret-down.svg",
     "icons/check.svg",
     "icons/dots-three.svg",
+    "icons/download-simple.svg",
     "icons/envelope-open.svg",
     "icons/envelope-simple.svg",
     "icons/file.svg",

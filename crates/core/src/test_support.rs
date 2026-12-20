@@ -841,6 +841,17 @@ pub enum MailCall {
     Change(String, String, ThreadAction),
 }
 
+impl FakeMailbox {
+    fn count_fetch(&mut self) -> CoreResult<()> {
+        if let Some(left) = &mut self.fetches_left {
+            *left = left
+                .checked_sub(1)
+                .ok_or_else(|| CoreError::Network("FakeMailProvider: offline".to_owned()))?;
+        }
+        Ok(())
+    }
+}
+
 impl FakeMailProvider {
     pub fn new() -> Self {
         Self::default()
@@ -892,7 +903,8 @@ impl FakeMailProvider {
         lock(&self.state).sends.push_back(result);
     }
 
-    /// Makes fetches fail as offline after the next `count`, or never for `None`.
+    /// Makes fetching messages or their files fail as offline after the next `count` times, or
+    /// never for `None`.
     pub fn go_offline_after(&self, count: Option<usize>) {
         lock(&self.state).fetches_left = count;
     }
@@ -990,11 +1002,7 @@ impl MailProvider for FakeMailProvider {
     ) -> ProviderFuture<Vec<NewMessage>> {
         let call = MailCall::Fetch(remote_ids.clone());
         self.answer(account, tokens, call, move |mailbox| {
-            if let Some(left) = &mut mailbox.fetches_left {
-                *left = left
-                    .checked_sub(1)
-                    .ok_or_else(|| CoreError::Network("FakeMailProvider: offline".to_owned()))?;
-            }
+            mailbox.count_fetch()?;
             let find = |id: &String| mailbox.messages.iter().find(|m| m.remote_id == *id);
             Ok(remote_ids.iter().filter_map(find).cloned().collect())
         })
@@ -1021,6 +1029,7 @@ impl MailProvider for FakeMailProvider {
     ) -> ProviderFuture<Option<Vec<Vec<u8>>>> {
         let call = MailCall::Attachments(remote_id.clone(), positions.clone());
         self.answer(account, tokens, call, move |mailbox| {
+            mailbox.count_fetch()?;
             let Some(files) = mailbox.files.get(&remote_id) else {
                 return Ok(None);
             };

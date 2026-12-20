@@ -24,12 +24,11 @@ use crate::file_size::format_size;
 use crate::store::AppStore;
 use crate::theme::Theme;
 use crate::views::components::{
-    Button, ButtonSize, ButtonVariant, IconName, Tooltip, error_bar, icon,
+    Button, ButtonSize, ButtonVariant, CHIP_HEIGHT, IconName, Tooltip, error_bar, file_chip,
 };
 use crate::views::layout::h_flex;
 
 const CONTEXT: &str = "ComposeFiles";
-const CHIP_HEIGHT: f32 = 28.;
 const GAP: f32 = 6.;
 const MAX_LINES: f32 = 3.;
 const SIGNED_OUT: &str = "The attached files were deleted when their account signed out.";
@@ -432,7 +431,7 @@ impl ComposeView {
             .enumerate()
             .map(|(index, chip)| {
                 let selected = focused && index == self.files.selected;
-                file_chip(index, chip, selected, theme, cx)
+                self::chip(index, chip, selected, theme, cx)
             })
             .collect();
         let added = self.files.added();
@@ -484,7 +483,7 @@ impl ComposeView {
     }
 }
 
-fn file_chip(
+fn chip(
     index: usize,
     chip: &Chip,
     selected: bool,
@@ -493,7 +492,7 @@ fn file_chip(
 ) -> impl IntoElement + use<> {
     let name = SharedString::from(chip.name());
     let size = match &chip.state {
-        State::Added(file) => Some(format_size(u64::try_from(file.file.size).unwrap_or(0))),
+        State::Added(file) => Some(u64::try_from(file.file.size).unwrap_or(0)),
         _ => None,
     };
     let remove = Button::new(format!("remove-file-{index}"))
@@ -506,41 +505,9 @@ fn file_chip(
             this.remove_file(index, window, cx);
         }));
     let tooltip = name.clone();
-    h_flex()
-        .id(("file", chip.key))
+    file_chip(("file", chip.key), name, size, selected, remove, theme)
         .debug_selector(|| format!("file-{index}"))
-        .max_w_full()
-        .h(px(CHIP_HEIGHT))
-        .pl_2()
-        .pr(px(1.))
-        .gap_1p5()
-        .rounded(px(8.))
-        .border_1()
-        .border_color(if selected {
-            theme.accent
-        } else {
-            theme.surface
-        })
-        .bg(theme.surface)
-        .text_size(px(13.))
         .when(size.is_none(), |this| this.opacity(0.5))
-        .child(icon(IconName::File, px(16.), theme.text_muted))
-        .child(
-            div()
-                .min_w_0()
-                .max_w(px(220.))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis_middle()
-                .child(name),
-        )
-        .children(size.map(|size| {
-            div()
-                .flex_none()
-                .text_color(theme.text_muted)
-                .child(format!("· {size}"))
-        }))
-        .child(remove)
         .tooltip(move |_, cx| Tooltip::build(tooltip.clone(), cx))
         .on_click(cx.listener(move |this, _, window, cx| {
             window.focus(&this.files.focus, cx);

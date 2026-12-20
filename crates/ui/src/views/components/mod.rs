@@ -4,6 +4,7 @@ mod button;
 mod collapsing_title;
 mod dropdown;
 mod error_bar;
+mod file_chip;
 mod heading;
 mod icon;
 mod nav_item;
@@ -18,8 +19,9 @@ pub(crate) use button::{Button, ButtonSize, ButtonVariant};
 pub(crate) use collapsing_title::CollapsingTitle;
 pub(crate) use dropdown::{Dropdown, choice, menu_entry};
 pub(crate) use error_bar::error_bar;
+pub(crate) use file_chip::{CHIP_HEIGHT, file_chip};
 pub(crate) use heading::heading;
-pub(crate) use icon::{IconName, icon};
+pub(crate) use icon::{IconName, icon, spinning_arrow};
 pub(crate) use nav_item::nav_item;
 pub(crate) use recipient_input::{RecipientInput, RecipientInputEvent};
 #[cfg(test)]

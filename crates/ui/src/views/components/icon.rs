@@ -1,4 +1,9 @@
-use gpui::{Hsla, Pixels, Styled, Svg, svg};
+use std::time::Duration;
+
+use gpui::{
+    Animation, AnimationExt as _, AnyElement, ElementId, Hsla, IntoElement, Pixels, Styled, Svg,
+    Transformation, percentage, svg,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum IconName {
@@ -10,6 +15,7 @@ pub(crate) enum IconName {
     CaretDown,
     Check,
     DotsThree,
+    DownloadSimple,
     EnvelopeOpen,
     EnvelopeSimple,
     File,
@@ -45,7 +51,7 @@ pub(crate) enum IconName {
 
 impl IconName {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 39] = [
+    pub(crate) const ALL: [Self; 40] = [
         Self::Archive,
         Self::ArrowBendDoubleUpLeft,
         Self::ArrowBendUpLeft,
@@ -54,6 +60,7 @@ impl IconName {
         Self::CaretDown,
         Self::Check,
         Self::DotsThree,
+        Self::DownloadSimple,
         Self::EnvelopeOpen,
         Self::EnvelopeSimple,
         Self::File,
@@ -97,6 +104,7 @@ impl IconName {
             Self::CaretDown => "icons/caret-down.svg",
             Self::Check => "icons/check.svg",
             Self::DotsThree => "icons/dots-three.svg",
+            Self::DownloadSimple => "icons/download-simple.svg",
             Self::EnvelopeOpen => "icons/envelope-open.svg",
             Self::EnvelopeSimple => "icons/envelope-simple.svg",
             Self::File => "icons/file.svg",
@@ -139,6 +147,16 @@ pub(crate) fn icon(name: IconName, size: Pixels, color: Hsla) -> Svg {
         .size(size)
         .flex_none()
         .text_color(color)
+}
+
+/// Shows that something is being loaded.
+pub(crate) fn spinning_arrow(id: impl Into<ElementId>, size: Pixels, color: Hsla) -> AnyElement {
+    let spin = Animation::new(Duration::from_millis(800)).repeat();
+    icon(IconName::ArrowClockwise, size, color)
+        .with_animation(id, spin, |arrow, turn| {
+            arrow.with_transformation(Transformation::rotate(percentage(turn)))
+        })
+        .into_any_element()
 }
 
 #[cfg(test)]

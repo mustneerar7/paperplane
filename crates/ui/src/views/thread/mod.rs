@@ -1,5 +1,7 @@
 //! A window with the messages of one thread, each with buttons to answer it. The shortcuts
-//! answer the newest message.
+//! answer the newest message. `files.rs` has the files that came with them.
+
+mod files;
 
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -14,6 +16,7 @@ use paperplane_core::{
     CoreResult, MessageBody, MessageHeader, MessageId, ReplyKind, Thread, ThreadId,
 };
 
+use self::files::Files;
 use crate::bridge;
 use crate::dates;
 use crate::html;
@@ -24,7 +27,7 @@ use crate::views::compose::ComposeView;
 use crate::views::layout::{h_flex, v_flex};
 use crate::window::{report_focus, titlebar};
 
-actions!(thread, [Reply, ReplyAll, Forward]);
+actions!(thread, [Reply, ReplyAll, Forward, NextFiles, PreviousFiles]);
 
 const CONTEXT: &str = "Thread";
 
@@ -43,6 +46,9 @@ pub(crate) struct ThreadView {
     thread: Loadable<Thread>,
     thread_task: Task<()>,
     bodies: HashMap<MessageId, Loadable<Body>>,
+    /// Only of messages that have some.
+    files: HashMap<MessageId, Files>,
+    save_panel: Option<Task<()>>,
     answering: Answering,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -67,7 +73,10 @@ impl ThreadView {
             KeyBinding::new("cmd-r", Reply, context),
             KeyBinding::new("cmd-shift-r", ReplyAll, context),
             KeyBinding::new("cmd-shift-f", Forward, context),
+            KeyBinding::new("tab", NextFiles, context),
+            KeyBinding::new("shift-tab", PreviousFiles, context),
         ]);
+        Self::bind_file_keys(cx);
     }
 
     /// Opens a window for the thread, or brings forward the one it already has.
@@ -122,6 +131,8 @@ impl ThreadView {
             thread: Loadable::Loading,
             thread_task: Task::ready(()),
             bodies: HashMap::new(),
+            files: HashMap::new(),
+            save_panel: None,
             answering: Answering::Idle,
             focus_handle: cx.focus_handle(),
             _subscriptions: vec![changes],
@@ -204,8 +215,13 @@ impl ThreadView {
                     }
                     self.bodies.insert(id, Loadable::Loading);
                     let store = self.store.read(cx);
-                    let body = store.message_body(thread.account, message.remote_id.clone());
-                    bridge::run_core_with(cx, body, move |view: &mut Self, result, cx| {
+                    let (account, remote_id) = (thread.account, message.remote_id.clone());
+                    let body = store.message_body(account, remote_id.clone());
+                    bridge::run_core_with(cx, body, move |view: &mut Self, mut result, cx| {
+                        if let Ok(body) = &mut result {
+                            let files = body.attachments.take();
+                            view.load_files(id, account, remote_id, files, cx);
+                        }
                         view.apply_body(id, result, cx);
                     })
                     .detach();
@@ -266,7 +282,13 @@ impl ThreadView {
         .detach();
     }
 
-    fn message(&self, message: &MessageHeader, theme: &Theme, cx: &mut Context<Self>) -> Div {
+    fn message(
+        &self,
+        message: &MessageHeader,
+        theme: &Theme,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let plain = |text: SharedString, color| {
             let text = div().w_full().text_sm().text_color(color).child(text);
             text.into_any_element()
@@ -282,6 +304,11 @@ impl ThreadView {
             Some(Loadable::Ready(Body::Text(text))) => plain(text.clone(), theme.text),
             Some(Loadable::Failed(error)) => plain(error.clone().into(), theme.danger),
             Some(Loadable::Loading) | None => plain("Loading…".into(), theme.text_muted),
+        };
+        // Not before the text, which would push them down.
+        let files = match self.bodies.get(&message.id) {
+            Some(Loadable::Ready(_)) => self.file_row(message.id, theme, window, cx),
+            _ => None,
         };
         v_flex()
             .w_full()
@@ -328,6 +355,7 @@ impl ThreadView {
                     ),
             )
             .child(body)
+            .children(files)
     }
 }
 
@@ -358,7 +386,7 @@ impl Render for ThreadView {
                 let messages = thread.messages.iter();
                 content.children(
                     messages
-                        .map(|m| self.message(m, &theme, cx))
+                        .map(|m| self.message(m, &theme, window, cx))
                         .collect::<Vec<_>>(),
                 )
             }
@@ -392,6 +420,12 @@ impl Render for ThreadView {
             }))
             .on_action(cx.listener(|this, _: &Forward, window, cx| {
                 this.answer((None, ReplyKind::Forward), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &NextFiles, window, cx| {
+                this.move_focus(1, window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &PreviousFiles, window, cx| {
+                this.move_focus(-1, window, cx);
             }))
             .relative()
             .size_full()

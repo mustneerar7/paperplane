@@ -53,8 +53,16 @@ pub(crate) fn core_with_provider() -> (Core, Arc<FakeAuthProvider>) {
 /// The bodies are up to the test.
 pub(crate) fn core_with_mail(
     emails: &[&str],
-    mut messages: Vec<NewMessage>,
+    messages: Vec<NewMessage>,
 ) -> (Core, Arc<FakeMailProvider>) {
+    let (core, provider) = builder_with_mail(emails, messages);
+    (core.build().unwrap(), provider)
+}
+
+pub(crate) fn builder_with_mail(
+    emails: &[&str],
+    mut messages: Vec<NewMessage>,
+) -> (CoreBuilder, Arc<FakeMailProvider>) {
     let accounts = Arc::new(InMemoryAccounts::new());
     let secrets = Arc::new(InMemorySecretStore::new());
     let auth = FakeAuthProvider::new();
@@ -101,9 +109,7 @@ pub(crate) fn core_with_mail(
         .sync_state(sync_state)
         .secrets(secrets)
         .auth_provider(Arc::new(auth))
-        .mail_provider(provider.clone())
-        .build()
-        .unwrap();
+        .mail_provider(provider.clone());
     (core, provider)
 }
 

@@ -1,14 +1,14 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt, Context, DispatchPhase, Entity, HitboxBehavior, InteractiveElement,
-    IntoElement, ParentElement, Pixels, ScrollEvent, Styled, Subscription, Task, TouchPhase,
-    Transformation, Window, canvas, div, percentage, px,
+    Context, DispatchPhase, Entity, HitboxBehavior, InteractiveElement, IntoElement, ParentElement,
+    Pixels, ScrollEvent, Styled, Subscription, Task, TouchPhase, Transformation, Window, canvas,
+    div, percentage, px,
 };
 
 use crate::store::AppStore;
 use crate::theme::Theme;
-use crate::views::components::{IconName, icon};
+use crate::views::components::{IconName, icon, spinning_arrow};
 use crate::views::layout::v_flex;
 
 const MAX_HEIGHT: Pixels = px(120.);
@@ -154,19 +154,13 @@ impl PullToRefresh {
     fn indicator(&self, theme: &Theme) -> impl IntoElement + use<> {
         let armed = self.stage != Stage::Pulling || self.height >= TRIGGER_HEIGHT;
         let color = if armed { theme.text } else { theme.text_muted };
-        let arrow = icon(IconName::ArrowClockwise, px(18.), color);
         let arrow = if self.stage == Stage::Pulling {
             let turn = percentage(self.height / MAX_HEIGHT);
-            arrow
+            icon(IconName::ArrowClockwise, px(18.), color)
                 .with_transformation(Transformation::rotate(turn))
                 .into_any_element()
         } else {
-            let spin = Animation::new(Duration::from_millis(800)).repeat();
-            arrow
-                .with_animation("refresh-spin", spin, |arrow, turn| {
-                    arrow.with_transformation(Transformation::rotate(percentage(turn)))
-                })
-                .into_any_element()
+            spinning_arrow("refresh-spin", px(18.), color)
         };
         div()
             .debug_selector(|| "refresh-indicator".to_owned())

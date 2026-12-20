@@ -10,9 +10,9 @@ use std::path::PathBuf;
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task, WindowId};
 use paperplane_core::{
     Account, AccountId, AccountStatus, Appearance, Contact, Core, CoreError, CoreEvent, CoreResult,
-    CoreTask, Draft, DraftAttachment, DraftAttachmentId, DraftId, MessageBody, MessageId,
-    MessageKind, ProviderKind, ReplyKind, RichDoc, SavedDraft, SignOutOutcome, Signature,
-    SignatureId, Thread, ThreadId,
+    CoreTask, Draft, DraftAttachment, DraftAttachmentId, DraftId, MessageAttachment, MessageBody,
+    MessageId, MessageKind, ProviderKind, ReplyKind, RichDoc, SavedDraft, SignOutOutcome,
+    Signature, SignatureId, Thread, ThreadId,
 };
 
 use self::mail::MailState;
@@ -190,6 +190,47 @@ impl AppStore {
         message: String,
     ) -> CoreTask<MessageBody> {
         self.core.mail().body(account, message)
+    }
+
+    /// The files of a message whose body came without a list of them.
+    pub(crate) fn message_files(
+        &self,
+        account: AccountId,
+        message: String,
+    ) -> CoreTask<Vec<MessageAttachment>> {
+        self.core.mail().attachments(account, message)
+    }
+
+    /// Answers with a copy that another app can open.
+    pub(crate) fn open_file(
+        &self,
+        account: AccountId,
+        message: String,
+        position: u32,
+    ) -> CoreTask<PathBuf> {
+        self.core.mail().open_attachment(account, message, position)
+    }
+
+    pub(crate) fn save_file(
+        &self,
+        account: AccountId,
+        message: String,
+        position: u32,
+        path: PathBuf,
+    ) -> CoreTask<()> {
+        let mail = self.core.mail();
+        mail.save_attachment_as(account, message, position, path)
+    }
+
+    pub(crate) fn save_files(
+        &self,
+        account: AccountId,
+        message: String,
+        positions: Vec<u32>,
+        folder: PathBuf,
+    ) -> CoreTask<Vec<PathBuf>> {
+        let mail = self.core.mail();
+        mail.save_attachments(account, message, positions, folder)
     }
 
     /// Up to `limit` people the account has mail with who match what the user typed.
