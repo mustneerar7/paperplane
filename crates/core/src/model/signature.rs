@@ -38,35 +38,35 @@ impl Signature {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageKind {
     New,
-    /// Replies and forwards.
     Reply,
 }
 
 impl RichDoc {
-    /// The blocks of the signature that is in this message.
     pub fn signature_blocks(&self) -> impl Iterator<Item = &Block> {
         self.blocks
             .iter()
             .filter(|block| block.role == BlockRole::Signature)
     }
 
-    /// Puts `signature` where the current one is, or else above the quote, or at the end. `None`
-    /// takes the current one out. There is always a block before it to write the message in.
     pub fn set_signature(&mut self, signature: Option<&RichDoc>) {
         let start_of = |role| self.blocks.iter().position(|block| block.role == role);
         let at = start_of(BlockRole::Signature).or(start_of(BlockRole::Quoted));
+
         self.blocks
             .retain(|block| block.role != BlockRole::Signature);
+
         let mut at = at.unwrap_or(self.blocks.len());
         if at == 0 {
             self.blocks.insert(0, Block::empty());
             at = 1;
         }
+
         let blocks = signature.into_iter().flat_map(|doc| &doc.blocks);
         let blocks = blocks.cloned().map(|block| Block {
             role: BlockRole::Signature,
             ..block
         });
+
         self.blocks.splice(at..at, blocks);
     }
 }

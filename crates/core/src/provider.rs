@@ -18,35 +18,15 @@ use crate::model::{
 /// What provider methods return: a `Send` future that owns everything it needs.
 pub type ProviderFuture<T> = Pin<Box<dyn Future<Output = CoreResult<T>> + Send + 'static>>;
 
-/// Signs a user in to a provider and keeps their access fresh.
-///
-/// Providers only talk to the network. Core keeps the refresh tokens, caches access tokens
-/// and decides what a failure means for the account.
 pub trait AuthProvider: Send + Sync {
     fn kind(&self) -> ProviderKind;
-
-    /// Gets ready for a login, such as opening a loopback listener, and returns the URL to
-    /// open plus the rest of the login. `login_hint` names the account when a known one
-    /// signs in again.
     fn begin_login(&self, login_hint: Option<String>) -> ProviderFuture<LoginSession>;
-
-    /// Swaps a refresh token for a fresh access token. Fails with `AuthError::Expired` when
-    /// the provider no longer accepts the refresh token.
     fn refresh_access_token(&self, refresh_token: Secret) -> ProviderFuture<AccessGrant>;
-
-    /// Revokes the grant behind a refresh token at the provider. A token the provider
-    /// already forgot counts as revoked.
     fn revoke(&self, refresh_token: Secret) -> ProviderFuture<()>;
 }
 
-/// Hands access tokens to providers, so they never see a refresh token. The futures must run
-/// on core's runtime.
 pub trait AccessTokens: Send + Sync {
-    /// Fails with `AuthError::Expired` once the account needs a new sign-in.
     fn get(&self, account: AccountId) -> ProviderFuture<Secret>;
-
-    /// A token to use instead of one the provider rejected before it ran out. Callers that
-    /// had the same token rejected share one refresh.
     fn replace(&self, account: AccountId, rejected: Secret) -> ProviderFuture<Secret>;
 }
 
@@ -54,14 +34,10 @@ pub trait AccessTokens: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessGrant {
     pub access_token: Secret,
-    /// When to stop using the access token, with any safety margin already taken off.
     pub expires_at: Instant,
-    /// A replacement refresh token, if the provider rotated it.
     pub refresh_token: Option<Secret>,
 }
 
-/// A login waiting on the user: the URL to open in the browser, and the work that finishes
-/// once they are done there. Dropping it cancels the login.
 pub struct LoginSession {
     url: String,
     outcome: ProviderFuture<LoginOutcome>,
@@ -82,7 +58,6 @@ impl LoginSession {
         &self.url
     }
 
-    /// Waits for the user to finish in the browser, then completes the login.
     pub async fn finish(self) -> CoreResult<LoginOutcome> {
         self.outcome.await
     }

@@ -16,21 +16,15 @@ pub enum CoreEvent {
     CounterChanged(i64),
     AccountsChanged,
     AccountStatusChanged(AccountId, AccountStatus),
-    /// Labels, threads or messages of the account changed.
     MailChanged(AccountId),
-    /// A signature was added, changed or deleted, or became a default.
     SignaturesChanged,
-    /// A draft was saved or deleted.
     DraftsChanged,
     SyncStarted(AccountId),
-    /// How many of the messages a full sync covers are stored so far.
     SyncProgress {
         account: AccountId,
         done: usize,
         total: usize,
     },
-    /// The account is up to date. Every `SyncStarted` ends in this or in `SyncFailed`, unless
-    /// the account is signed out first.
     SyncFinished(AccountId),
     SyncFailed(AccountId, CoreError),
 }

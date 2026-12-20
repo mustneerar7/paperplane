@@ -116,7 +116,6 @@ impl SystemLabel {
 pub enum ThreadAction {
     Archive,
     Trash,
-    /// Out of the trash and into the inbox, wherever the thread was before.
     Restore,
     Star,
     Unstar,
@@ -223,7 +222,6 @@ pub struct MessageHeader {
     pub snippet: String,
     pub size: i64,
     pub has_body: bool,
-    /// `None` for a message stored before these headers were synced.
     pub reply_headers: Option<ReplyHeaders>,
 }
 
@@ -239,13 +237,9 @@ pub struct ReplyHeaders {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MessageBody {
-    /// Plain text to show and search, taken from the HTML when the message has no other.
     pub text: String,
-    /// As the sender wrote it, so it can hold scripts and trackers. Never render it as is.
     pub html: Option<String>,
-    /// The size of the whole message, attachments included, in bytes.
     pub raw_size: i64,
-    /// By position. `None` if nobody has looked for files in this message yet.
     pub attachments: Option<Vec<MessageAttachment>>,
 }
 

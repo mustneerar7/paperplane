@@ -7,15 +7,13 @@
 
 use super::{Block, BlockKind, BlockRole, MAX_LIST_DEPTH, Marks, RichDoc, Run, is_link_target};
 
-const BODY_STYLE: &str = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,\
-    Helvetica,Arial,sans-serif;font-size:14px;line-height:1.4";
+const BODY_STYLE: &str = "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.4";
 const H1_STYLE: &str = "margin:12px 0 0;font-size:20px;font-weight:600";
 const H2_STYLE: &str = "margin:12px 0 0;font-size:16px;font-weight:600";
 const LIST_STYLE: &str = "margin:0;padding-left:24px";
 const SIGNATURE_STYLE: &str = "margin-top:12px";
 const QUOTE_STYLE: &str = "margin:0;padding-left:12px;border-left:3px solid #ccc";
 
-/// The longest line of plain text, counting the space that marks a wrapped line.
 const LINE_LENGTH: usize = 78;
 const SIGNATURE_DELIMITER: &str = "-- ";
 

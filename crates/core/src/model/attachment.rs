@@ -1,19 +1,11 @@
 //! Files that travel with a message: on a draft being written, or in a received message.
 
-/// The most that all files on one message may have together, in bytes before encoding. It is
-/// Gmail's limit for personal accounts. Encoded for mail it is about 34 MB, which still fits in
-/// the 36.7 MB Gmail's API takes.
 pub const MAX_ATTACHMENTS_SIZE: u64 = 25_000_000;
 
-/// The type of a file nobody knows more about.
 pub(crate) const UNKNOWN_TYPE: &str = "application/octet-stream";
 
-/// The longest name a received file keeps, in bytes. macOS allows 255, and this leaves room for
-/// a number after a name that is taken.
 const MAX_NAME: usize = 200;
 
-/// Leaves out `html` and `svg`, which run scripts, Office files with macros, and everything
-/// macOS or another app would execute or install.
 const MAY_OPEN: &[&str] = &[
     // Documents.
     "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "pages", "numbers",
@@ -29,13 +21,10 @@ const MAY_OPEN: &[&str] = &[
     "zip", "gz", "tgz", "tar", "bz2", "xz", "7z", "rar",
 ];
 
-/// What is known about a file without its content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Attachment {
     pub name: String,
-    /// Such as `application/pdf`.
     pub mime_type: String,
-    /// In bytes, before the encoding that mail needs.
     pub size: i64,
 }
 
@@ -57,8 +46,6 @@ impl Attachment {
         }
     }
 
-    /// Whether a received file may be handed to its usual app. Any other file is only shown in
-    /// its folder, as opening it could run a program or a page the sender wrote.
     pub fn may_open(&self) -> bool {
         // The name decides which app opens it, so the type the sender gave does not count.
         self.name.rsplit_once('.').is_some_and(|(_, extension)| {
@@ -92,22 +79,25 @@ fn received_name(name: &str) -> Option<String> {
     let name: String = plain_name(name)
         .chars()
         .filter(|c| !turns_text(*c))
-        // Finder shows a colon as a slash.
         .map(|c| if c == ':' { '_' } else { c })
         .collect();
-    // A leading dot would hide the file.
+
     let name = name.trim_matches(|c: char| c == '.' || c.is_whitespace());
     if name.is_empty() {
         return None;
     }
+
     if name.len() <= MAX_NAME {
         return Some(name.to_owned());
     }
+
     let (stem, extension) = match name.rsplit_once('.') {
         Some((stem, extension)) if extension.len() <= 20 => (stem, format!(".{extension}")),
         _ => (name, String::new()),
     };
+
     let end = stem.floor_char_boundary(MAX_NAME - extension.len());
+
     Some(format!("{}{extension}", stem[..end].trim_end()))
 }
 
@@ -148,21 +138,18 @@ impl DraftAttachmentId {
     }
 }
 
-/// A file on a draft. Its content is a copy, so the original can be moved or deleted.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DraftAttachment {
     pub id: DraftAttachmentId,
     pub file: Attachment,
 }
 
-/// A file in a received message. Its content stays at the provider.
+/// A file in a received message.
+/// Its content stays at the provider.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageAttachment {
-    /// Which of the message's files this is, from 0, in the order the message has them. Messages
-    /// never change, so it names the file for good.
     pub position: u32,
     pub file: Attachment,
-    /// The message's HTML shows it in the text, as it does a picture.
     pub inline: bool,
 }
 

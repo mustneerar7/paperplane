@@ -2,10 +2,8 @@
 //! text. Only the data lives here; `rich_edit.rs` holds the editing rules and `rich_output.rs`
 //! writes it as HTML and plain text.
 
-/// The deepest level of a list, counting from 0.
 pub const MAX_LIST_DEPTH: u8 = 3;
 
-/// A body as blocks, top to bottom. An empty document has no blocks.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RichDoc {
     pub blocks: Vec<Block>,
@@ -47,7 +45,6 @@ pub enum BlockRole {
     #[default]
     Written,
     Signature,
-    /// The message a reply or forward is about, with the lines that introduce it.
     Quoted,
 }
 

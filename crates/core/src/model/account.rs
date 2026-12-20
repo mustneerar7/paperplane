@@ -17,22 +17,18 @@ impl AccountId {
     }
 }
 
-/// Which mail service an account belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ProviderKind {
     Gmail,
 }
 
-/// Whether an account can be used right now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AccountStatus {
     Active,
-    /// The provider rejected the stored grant, so the user must sign in again.
     NeedsReauth,
     Disabled,
 }
 
-/// A profile picture, in whatever image format the provider served.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Avatar(Arc<[u8]>);
 
@@ -46,8 +42,8 @@ impl Avatar {
     }
 }
 
-// Image bytes would flood any log line that prints an account.
 impl fmt::Debug for Avatar {
+    // Image bytes would flood any log line that prints an account.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Avatar({} bytes)", self.0.len())
     }
