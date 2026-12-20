@@ -4,10 +4,12 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE;
 use paperplane_core::test_support::{FakeAuthProvider, InMemorySecretStore};
 use paperplane_core::{
-    AccessGrant, AccountId, AccountStatus, Core, CoreBuilder, CoreError, CoreRuntime, Label,
-    NewAccount, ProviderKind, Secret, SecretStore, ThreadSummary,
+    AccessGrant, AccountId, AccountStatus, Address, CarriedFiles, Core, CoreBuilder, CoreError,
+    CoreRuntime, Draft, Label, NewAccount, ProviderKind, Secret, SecretStore, ThreadSummary,
 };
 use paperplane_db::Database;
 use wiremock::matchers::{method, path, query_param};
@@ -319,4 +321,96 @@ async fn a_rate_limit_that_stays_ends_in_a_recorded_error() {
     assert!(matches!(error, CoreError::Network(_)), "{error:?}");
     assert_eq!(s.last_error().as_deref(), Some(error.user_message()));
     assert_eq!(s.cursor(), None);
+}
+
+/// A file picked from the disk, sent, received, saved and forwarded is the same at every stop.
+#[tokio::test]
+async fn files_survive_the_whole_trip() {
+    let s = Synced::start().await;
+    s.sync().await.unwrap();
+    Mock::given(method("POST"))
+        .and(path("/upload/me/messages/send"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw("{}", "application/json"))
+        .mount(&s.server)
+        .await;
+    let folder = tempfile::tempdir().unwrap();
+    let picture: Vec<u8> = (0..=255).cycle().take(1_200_000).collect();
+    let files: [(&str, &str, &[u8]); 4] = [
+        (
+            "R\u{e9}sum\u{e9} \"final\".pdf",
+            "application/pdf",
+            b"%PDF-1.7\r\n\0\xff\n",
+        ),
+        ("\u{65e5}\u{672c}.png", "image/png", &picture),
+        ("notes.txt", "text/plain", b"one \r\ntwo\n--b\n.\nFrom me\n"),
+        ("empty.txt", "text/plain", b""),
+    ];
+
+    let compose = s.core.compose();
+    let mut draft = Draft::new(s.account);
+    draft.to = Address::parse_list("bo@example.com");
+    draft.subject = "Papers".to_owned();
+    let id = compose.save_draft(None, draft).await.unwrap();
+    for (name, _, content) in files {
+        let picked = folder.path().join(name);
+        std::fs::write(&picked, content).unwrap();
+        compose.attach(id, picked.clone()).await.unwrap();
+        std::fs::remove_file(picked).unwrap();
+    }
+    compose.send(id).await.unwrap();
+
+    // What Gmail got comes back as a message that has not been opened yet.
+    let requests = s.server.received_requests().await.unwrap();
+    let is_upload = |r: &&wiremock::Request| r.url.path() == "/upload/me/messages/send";
+    let upload = requests.iter().find(is_upload).unwrap();
+    let find = |text: &[u8], part: &[u8]| text.windows(part.len()).position(|w| w == part);
+    let marker = b"Content-Type: message/rfc822\r\n\r\n";
+    let start = find(&upload.body, marker).unwrap() + marker.len();
+    let end = upload.body.len() - b"--\r\n".len();
+    let last_line = upload.body[..end]
+        .iter()
+        .rposition(|b| *b == b'\n')
+        .unwrap();
+    let raw = &upload.body[start..last_line - 1];
+    let body = serde_json::json!({"id": "m5", "raw": URL_SAFE.encode(raw)});
+    get("messages/m5")
+        .and(query_param("format", "raw"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&s.server)
+        .await;
+
+    let mail = s.core.mail();
+    let received = mail.attachments(s.account, "m5".to_owned()).await.unwrap();
+    let listed = received.iter().map(|f| {
+        assert!(!f.inline);
+        (f.file.name.as_str(), f.file.mime_type.as_str(), f.file.size)
+    });
+    let expected =
+        files.map(|(name, kind, content)| (name, kind, i64::try_from(content.len()).unwrap()));
+    assert_eq!(listed.collect::<Vec<_>>(), expected);
+
+    let positions = received.iter().map(|f| f.position).collect();
+    let target = folder.path().to_path_buf();
+    let saved = mail.save_attachments(s.account, "m5".to_owned(), positions, target);
+    for (path, (name, _, content)) in saved.await.unwrap().iter().zip(files) {
+        assert_eq!(path, &folder.path().join(name));
+        assert!(std::fs::read(path).unwrap() == content, "{name} changed");
+    }
+
+    let carried = CarriedFiles {
+        account: s.account,
+        message: "m5".to_owned(),
+        files: received,
+    };
+    let forward = compose
+        .save_draft(None, Draft::new(s.account))
+        .await
+        .unwrap();
+    compose.attach_from_message(forward, carried).await.unwrap();
+    let stored = s.db.compose().draft_attachment_contents(forward).unwrap();
+    assert_eq!(stored.len(), files.len());
+    for ((file, stored), (name, _, content)) in stored.iter().zip(files) {
+        assert_eq!(file.file.name, name);
+        assert!(stored == content, "{name} changed");
+    }
 }

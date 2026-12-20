@@ -383,6 +383,25 @@ mod tests {
     }
 
     #[test]
+    fn if_one_file_cannot_be_saved_the_others_are_taken_back() {
+        let f = Fixture::new();
+        let account = with_files(&f);
+        let mut body = f.mail.get_body(account, "m0").unwrap().unwrap();
+        // No cleaned name looks like this, and the disk is hard to fill.
+        let files = body.attachments.as_mut().unwrap();
+        files[1].file.name = "no/folder.txt".to_owned();
+        f.mail.set_body(account, "m0", &body).unwrap();
+        let folder = f.folder.path().to_path_buf();
+        std::fs::write(folder.join("a.pdf"), "mine").unwrap();
+
+        let mail = f.core.mail();
+        let save = mail.save_attachments(account, "m0".to_owned(), vec![0, 1], folder.clone());
+        assert!(matches!(block_on(save), Err(CoreError::FileNotSaved(_))));
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        assert_eq!(std::fs::read(folder.join("a.pdf")).unwrap(), b"mine");
+    }
+
+    #[test]
     fn an_opened_file_is_saved_without_another_download() {
         let f = Fixture::new();
         let account = with_files(&f);

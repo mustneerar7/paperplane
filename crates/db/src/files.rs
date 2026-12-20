@@ -234,6 +234,9 @@ mod tests {
 
         let read = compose.draft_attachment_contents(draft);
         assert_eq!(read, Err(CoreError::AttachmentMissing));
+        // Listing drafts needs no content, so it names the file all the same.
+        let listed = compose.list_drafts(account).unwrap();
+        assert_eq!(listed[0].draft.attachments[0].file, text_file());
         // The draft still opens, and the file can be taken off it.
         let saved = compose.get_draft(draft).unwrap().unwrap().draft;
         compose

@@ -482,6 +482,8 @@ struct ComposeState {
     contents: HashMap<DraftAttachmentId, Vec<u8>>,
     contacts: Vec<(AccountId, Contact)>,
     signatures: Vec<Signature>,
+    /// How many more files can be added, or `None` for any number.
+    additions_left: Option<usize>,
 }
 
 impl InMemoryCompose {
@@ -492,6 +494,12 @@ impl InMemoryCompose {
     /// Loses the content of a file on a draft, as when its copy was deleted from the disk.
     pub fn lose_attachment(&self, id: DraftAttachmentId) {
         lock(&self.state).contents.remove(&id);
+    }
+
+    /// Makes adding a file fail as if the disk was full after the next `count`, or never for
+    /// `None`.
+    pub fn refuse_attachments_after(&self, count: Option<usize>) {
+        lock(&self.state).additions_left = count;
     }
 
     /// Every contact of the account, in the order first seen.
@@ -587,6 +595,11 @@ impl ComposeRepository for InMemoryCompose {
             .iter_mut()
             .find(|d| d.id == draft)
             .ok_or(CoreError::NotFound("draft"))?;
+        if let Some(left) = &mut state.additions_left {
+            *left = left
+                .checked_sub(1)
+                .ok_or_else(|| CoreError::Storage("InMemoryCompose: full".to_owned()))?;
+        }
         state.last_id += 1;
         let added = DraftAttachment {
             id: DraftAttachmentId::new(state.last_id),
@@ -821,6 +834,8 @@ struct FakeMailbox {
     fetches_left: Option<usize>,
     tokens_used: Vec<Secret>,
     calls: Vec<MailCall>,
+    /// The next download of files waits for this.
+    held: Option<oneshot::Receiver<()>>,
 }
 
 /// One call a [`FakeMailProvider`] answered.
@@ -887,6 +902,18 @@ impl FakeMailProvider {
         lock(&self.state)
             .files
             .insert(remote_id.to_owned(), contents);
+    }
+
+    /// Makes the next download of files take until the returned sender is used or dropped.
+    pub fn hold_files(&self) -> oneshot::Sender<()> {
+        let (release, held) = oneshot::channel();
+        lock(&self.state).held = Some(held);
+        release
+    }
+
+    /// Whether a download has started to wait since `hold_files`.
+    pub fn is_holding_files(&self) -> bool {
+        lock(&self.state).held.is_none()
     }
 
     pub fn set_signature(&self, html: &str) {
@@ -1028,7 +1055,8 @@ impl MailProvider for FakeMailProvider {
         positions: Vec<u32>,
     ) -> ProviderFuture<Option<Vec<Vec<u8>>>> {
         let call = MailCall::Attachments(remote_id.clone(), positions.clone());
-        self.answer(account, tokens, call, move |mailbox| {
+        let held = lock(&self.state).held.take();
+        let answer = self.answer(account, tokens, call, move |mailbox| {
             mailbox.count_fetch()?;
             let Some(files) = mailbox.files.get(&remote_id) else {
                 return Ok(None);
@@ -1039,6 +1067,12 @@ impl MailProvider for FakeMailProvider {
             };
             let contents: Option<_> = positions.iter().map(content).collect();
             contents.ok_or(CoreError::NotFound("attachment")).map(Some)
+        });
+        Box::pin(async move {
+            if let Some(held) = held {
+                let _ = held.await;
+            }
+            answer.await
         })
     }
 

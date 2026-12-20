@@ -1224,6 +1224,66 @@ async fn a_forward_can_be_left_during_the_download(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn a_chip_taken_off_during_the_download_leaves_its_file_out(cx: &mut TestAppContext) {
+    let mut release = None;
+    let hold = |provider: &FakeMailProvider, _: &mut MessageBody| {
+        release = Some(provider.hold_files());
+    };
+    let (view, _provider, core, cx) = open_forward(cx, hold).await;
+    cx.simulate_input("eve@example.com,");
+    assert!(!view.read_with(cx, |view, cx| view.can_send(cx)));
+    finish_animations(cx);
+    click(cx, "remove-file-0");
+    release.unwrap().send(()).unwrap();
+    wait_for_files(&view, cx);
+    assert_eq!(shown_files(&view, cx), ["b.txt"]);
+    assert_eq!(stored_files(&core), ["b.txt"]);
+    assert!(view.read_with(cx, |view, cx| view.can_send(cx)));
+}
+
+#[gpui::test]
+async fn closing_an_untouched_forward_does_not_wait_for_the_download(cx: &mut TestAppContext) {
+    let mut release = None;
+    let hold = |provider: &FakeMailProvider, _: &mut MessageBody| {
+        release = Some(provider.hold_files());
+    };
+    let (_view, _provider, core, cx) = open_forward(cx, hold).await;
+    wait_for(cx, |_| drafts(&core) == 1);
+    cx.simulate_close();
+    assert!(!cx.cx.has_pending_prompt(), "its files are not writing");
+    wait_until_closed(cx).await;
+    assert_eq!(drafts(&core), 0);
+}
+
+#[gpui::test]
+async fn a_forward_stays_open_when_its_files_fail_while_it_is_saved(cx: &mut TestAppContext) {
+    let mut release = None;
+    let hold = |provider: &FakeMailProvider, _: &mut MessageBody| {
+        release = Some(provider.hold_files());
+    };
+    let (view, provider, core, cx) = open_forward(cx, hold).await;
+    write(&view, "See below", cx);
+    cx.simulate_close();
+    cx.simulate_prompt_answer("Save Draft");
+    cx.run_until_parked();
+    assert!(view.read_with(cx, |view, _| view.is_busy()));
+    provider.go_offline_after(Some(0));
+    release.unwrap().send(()).unwrap();
+    wait_for(cx, |cx| view.read_with(cx, |view, _| !view.is_busy()));
+    assert!(is_open(cx));
+    assert!(not_carried(&view, cx).is_some());
+    let failed = view.read_with(cx, |view, _| matches!(view.activity, Activity::Failed(..)));
+    assert!(!failed, "one bar is enough");
+
+    // Now that the user knows, saving does not ask about the files again.
+    cx.simulate_close();
+    cx.simulate_prompt_answer("Save Draft");
+    wait_until_closed(cx).await;
+    assert_eq!(drafts(&core), 1);
+    assert!(stored_files(&core).is_empty());
+}
+
+#[gpui::test]
 async fn files_that_cannot_be_carried_are_tried_again_or_left(cx: &mut TestAppContext) {
     let (view, provider, core, cx) =
         open_forward(cx, |provider, _| provider.go_offline_after(Some(0))).await;

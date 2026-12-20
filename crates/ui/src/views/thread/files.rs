@@ -499,6 +499,7 @@ fn show(path: &Path, opens: bool, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, size};
     use paperplane_core::test_support::{FakeMailProvider, MailCall};
@@ -550,7 +551,19 @@ mod tests {
         files: &[(&str, bool)],
         lists_files: bool,
     ) -> Opened {
-        let messages = vec![inbox_message("m1", "t1", "Hello")];
+        open_thread(cx, &["m1"], text, files, lists_files).await
+    }
+
+    /// Like `open`, with several messages that are all the same.
+    async fn open_thread(
+        cx: &mut TestAppContext,
+        ids: &[&str],
+        text: &str,
+        files: &[(&str, bool)],
+        lists_files: bool,
+    ) -> Opened {
+        let messages = ids.iter().map(|id| inbox_message(id, "t1", "Hello"));
+        let messages = messages.collect();
         let (core, provider) = builder_with_mail(&["ada@example.com"], messages);
         let folder = tempfile::tempdir().unwrap();
         let core = core.opened_files(folder.path().join("opened"));
@@ -568,9 +581,12 @@ mod tests {
             attachments: lists_files.then(|| list.clone()),
             ..MessageBody::default()
         };
-        provider.set_body("m1", body.clone());
         let contents = files.iter().map(|(name, _)| name.as_bytes().to_vec());
-        provider.set_files("m1", contents.collect());
+        let contents: Vec<_> = contents.collect();
+        for id in ids {
+            provider.set_body(id, body.clone());
+            provider.set_files(id, contents.clone());
+        }
 
         let store = start(cx, core.build().unwrap());
         let (_root, cx) = cx.add_window_view(RootView::new);
@@ -582,8 +598,10 @@ mod tests {
             .find_map(|window| window.downcast::<ThreadView>())
             .unwrap();
         let view = window.root(cx).unwrap();
-        cx.condition(&view, |view, _| {
-            matches!(view.bodies.values().next(), Some(Loadable::Ready(_)))
+        let count = ids.len();
+        cx.condition(&view, move |view, _| {
+            let is_ready = |body: &&Loadable<_>| matches!(body, Loadable::Ready(_));
+            view.bodies.values().filter(is_ready).count() == count
         })
         .await;
         let cx = VisualTestContext::from_window(window.into(), cx);
@@ -593,6 +611,16 @@ mod tests {
             view,
             provider,
             folder,
+        }
+    }
+
+    /// For what happens outside the window, which `Opened::wait` cannot see.
+    fn wait_until(cx: &mut VisualTestContext, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !done() {
+            assert!(Instant::now() < deadline, "it never happened");
+            cx.background_executor.run_until_parked();
+            std::thread::sleep(Duration::from_millis(5));
         }
     }
 
@@ -702,6 +730,91 @@ mod tests {
         click(&mut t.cx, "file-action-1");
         assert_eq!(t.shown().await, [], "dismissed, not tried again");
         assert_eq!(t.failure(), None);
+    }
+
+    #[gpui::test]
+    async fn a_failed_save_is_tried_again_in_the_same_place(cx: &mut TestAppContext) {
+        let mut t = open(cx, "Dear Ada", FILES, true).await;
+        t.view.update(&mut t.cx, |view, cx| {
+            view.save_file(MessageId::new(1), 1, cx);
+            view.save_file(MessageId::new(1), 2, cx);
+        });
+        let path = t.path("later/mine.pdf");
+        t.cx.simulate_new_path_selection(|_| Some(path.clone()));
+        assert!(!t.cx.did_prompt_for_new_path(), "one panel at a time");
+        t.cx.run_until_parked();
+        assert_eq!(t.shown().await, []);
+        let why = "“report.pdf” was not saved. \
+            The disk may be full, or the folder may not allow it.";
+        assert_eq!(t.failure().as_deref(), Some(why));
+
+        std::fs::create_dir(t.path("later")).unwrap();
+        click(&mut t.cx, "file-action-1");
+        assert!(!t.cx.did_prompt_for_new_path());
+        assert_eq!(t.shown().await, [(path.clone(), false)]);
+        assert_eq!(std::fs::read(path).unwrap(), b"report.pdf");
+    }
+
+    #[gpui::test]
+    async fn closing_the_window_drops_a_download(cx: &mut TestAppContext) {
+        let mut t = open(cx, "Dear Ada", FILES, true).await;
+        let release = t.provider.hold_files();
+        click(&mut t.cx, "file-1-1");
+        let provider = t.provider.clone();
+        wait_until(&mut t.cx, || provider.is_holding_files());
+        t.view.update(&mut t.cx, |view, cx| view.reload(cx));
+        t.cx.run_until_parked();
+        let busy = t
+            .view
+            .read_with(&t.cx, |view, _| view.files[&MessageId::new(1)].is_busy(1));
+        assert!(busy && !release.is_canceled(), "a reload leaves it alone");
+
+        drop(t.view);
+        t.cx.update(|window, _| window.remove_window());
+        wait_until(&mut t.cx, || release.is_canceled());
+    }
+
+    #[gpui::test]
+    async fn tab_goes_round_the_messages_and_an_error_stays_with_its_own(cx: &mut TestAppContext) {
+        let text = "A line\n".repeat(60);
+        let mut t = open_thread(cx, &["m1", "m2", "m3"], &text, FILES, true).await;
+        t.cx.update(|window, _| window.activate_window());
+        // The message whose files have the focus, counted from the top.
+        let focused = |t: &mut Opened| {
+            let view = t.view.clone();
+            t.cx.update(|window, cx| {
+                let view = view.read(cx);
+                let Loadable::Ready(thread) = &view.thread else {
+                    panic!("the thread is open");
+                };
+                let mut messages = thread.messages.iter();
+                messages.position(|m| view.files[&m.id].focus.is_focused(window))
+            })
+        };
+        assert_eq!(focused(&mut t), None);
+        for (key, message) in [
+            ("tab", 0),
+            ("tab", 1),
+            ("tab", 2),
+            ("tab", 0),
+            ("shift-tab", 2),
+        ] {
+            t.cx.simulate_keystrokes(key);
+            assert_eq!(focused(&mut t), Some(message), "{key}");
+        }
+
+        t.provider.go_offline_after(Some(0));
+        t.cx.simulate_keystrokes("enter");
+        t.wait(|files| files.failure.is_some()).await;
+        let failed = t.view.read_with(&t.cx, |view, _| {
+            let Loadable::Ready(thread) = &view.thread else {
+                panic!("the thread is open");
+            };
+            let messages = thread.messages.iter();
+            let failed = messages.map(|m| view.files[&m.id].failure.is_some());
+            failed.collect::<Vec<_>>()
+        });
+        assert_eq!(failed, [false, false, true]);
     }
 
     #[gpui::test]

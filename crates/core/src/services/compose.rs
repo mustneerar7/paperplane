@@ -750,8 +750,13 @@ mod tests {
         assert_eq!(add(&carried), Err(CoreError::NotFound("attachment")));
         assert_eq!(on_draft(), []);
 
-        // What is on the draft already counts too.
         give_files(&f, account);
+        f.compose.refuse_attachments_after(Some(1));
+        assert!(matches!(add(&carried), Err(CoreError::Storage(_))));
+        assert_eq!(on_draft(), [], "the first one was taken back");
+        f.compose.refuse_attachments_after(None);
+
+        // What is on the draft already counts too.
         let file = carried.files[0].file.clone();
         let size = usize::try_from(MAX_ATTACHMENTS_SIZE).unwrap() - 9;
         let own = block_on(compose.attach_bytes(id, file, vec![0; size])).unwrap();

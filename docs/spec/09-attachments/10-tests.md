@@ -24,6 +24,7 @@
 - A file over the limit is refused, and so is one that takes the total over it.
 - A folder and a missing path fail with `FileUnreadable`, and store nothing.
 - Known extensions get their type, and unknown ones get `application/octet-stream`.
+- The files of a forwarded message are added together, or none of them when one fails.
 
 ### 3. MIME
 - A draft with two files builds `multipart/mixed` with the alternative first, read back by `mail-parser`.
@@ -50,6 +51,7 @@
 - A name that would leave its folder is refused.
 - `pdf` and `png` may open, while `html`, `svg`, `command`, `app` and a name with no extension may not.
 - A failed download leaves no partial file.
+- When one of several files cannot be saved, the ones already saved are removed.
 
 ### 7. Windows
 - Using `TestAppContext`, dropping two paths on the compose window shows two chips and stores two files.
@@ -57,8 +59,19 @@
 - Send stays disabled while a file is being read, and the fake provider gets a message with the files.
 - A forward of a message with files opens with their chips, and can be sent after one is removed.
 - The thread window shows a chip per file, and a failed open offers Retry.
+- Retrying a failed save uses the place the user already picked, and only one save panel opens at a time.
+- Tab and shift-tab go round the messages with files, and an error shows on the message it belongs to.
+- Closing the thread window stops its download, while a reload leaves it alone.
+- A chip removed while a forward's files download leaves that file out.
+- A forward whose files fail while it is saved stays open and says so once.
+- Closing an untouched forward deletes its draft without waiting for the download.
 
-### 8. Manual check
+### 8. The whole trip
+- One test sends files from the disk through the real database and the real upload to a `wiremock` server.
+- The uploaded message is served back as a received one, and its files are listed, saved and forwarded.
+- Every name, type and byte is the same at each stop, for a non-ASCII name, an empty file and a file over 1 MB.
+
+### 9. Manual check
 - Send a PDF, a photo and a file with a non-ASCII name to Gmail, Outlook web and Apple Mail.
 - Send one message with 24 MB of files, and a reply with a 5 MB file, which must stay in its thread.
 - Open and save files received from each of those clients.
