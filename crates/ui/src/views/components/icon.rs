@@ -19,7 +19,9 @@ pub(crate) enum IconName {
     EnvelopeOpen,
     EnvelopeSimple,
     File,
+    GearSix,
     Google,
+    Info,
     LinkSimple,
     ListBullets,
     ListNumbers,
@@ -29,6 +31,7 @@ pub(crate) enum IconName {
     Paperclip,
     Plus,
     Quotes,
+    Signature,
     Star,
     StarFill,
     Sun,
@@ -51,7 +54,7 @@ pub(crate) enum IconName {
 
 impl IconName {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 40] = [
+    pub(crate) const ALL: [Self; 43] = [
         Self::Archive,
         Self::ArrowBendDoubleUpLeft,
         Self::ArrowBendUpLeft,
@@ -64,7 +67,9 @@ impl IconName {
         Self::EnvelopeOpen,
         Self::EnvelopeSimple,
         Self::File,
+        Self::GearSix,
         Self::Google,
+        Self::Info,
         Self::LinkSimple,
         Self::ListBullets,
         Self::ListNumbers,
@@ -74,6 +79,7 @@ impl IconName {
         Self::Paperclip,
         Self::Plus,
         Self::Quotes,
+        Self::Signature,
         Self::Star,
         Self::StarFill,
         Self::Sun,
@@ -108,7 +114,9 @@ impl IconName {
             Self::EnvelopeOpen => "icons/envelope-open.svg",
             Self::EnvelopeSimple => "icons/envelope-simple.svg",
             Self::File => "icons/file.svg",
+            Self::GearSix => "icons/gear-six.svg",
             Self::Google => "icons/google.svg",
+            Self::Info => "icons/info.svg",
             Self::LinkSimple => "icons/link-simple.svg",
             Self::ListBullets => "icons/list-bullets.svg",
             Self::ListNumbers => "icons/list-numbers.svg",
@@ -118,6 +126,7 @@ impl IconName {
             Self::Paperclip => "icons/paperclip.svg",
             Self::Plus => "icons/plus.svg",
             Self::Quotes => "icons/quotes.svg",
+            Self::Signature => "icons/signature.svg",
             Self::Star => "icons/star.svg",
             Self::StarFill => "icons/star-fill.svg",
             Self::Sun => "icons/sun.svg",

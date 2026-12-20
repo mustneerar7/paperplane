@@ -10,6 +10,7 @@ mod icon;
 mod nav_item;
 mod recipient_input;
 mod rich_editor;
+mod switch;
 mod text_input;
 mod tooltip;
 
@@ -31,5 +32,6 @@ pub(crate) use rich_editor::{
     Quote, Strikethrough, Underline,
 };
 pub(crate) use rich_editor::{RichEditor, RichEditorEvent, format_bar};
+pub(crate) use switch::switch;
 pub(crate) use text_input::{TextInput, TextInputEvent};
 pub(crate) use tooltip::Tooltip;

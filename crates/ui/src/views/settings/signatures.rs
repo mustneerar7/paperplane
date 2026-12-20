@@ -1,31 +1,32 @@
-//! The Settings window. So far it has one page, for signatures: the list by account on the
-//! left, and the selected one on the right. Every change is saved as it is made.
+//! The Signatures page of Settings: the list by account on the left, and the selected one on
+//! the right.
 
 use std::collections::HashMap;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, App, AppContext, Bounds, Context, Entity, Focusable, FontWeight,
-    InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, TaskExt as _, WeakEntity, Window,
-    WindowBounds, WindowOptions, div, px, size,
+    AnyElement, App, AppContext, Context, Entity, Focusable, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Pixels, Render, SharedString, StatefulInteractiveElement, Styled,
+    Subscription, Task, WeakEntity, Window, div, px,
 };
 use paperplane_core::{Account, AccountId, MessageKind, RichDoc, Signature, SignatureId};
 
 use crate::html;
 use crate::store::{AppStore, StoreEvent};
-use crate::theme::{BODY_FONT, Theme};
+use crate::theme::Theme;
 use crate::views::components::{
     Button, ButtonSize, ButtonVariant, Dropdown, IconName, RichEditor, RichEditorEvent, TextInput,
-    TextInputEvent, choice, heading, menu_entry,
+    TextInputEvent, choice, menu_entry,
 };
 use crate::views::layout::{h_flex, v_flex};
-use crate::window::{TITLE_BAR_HEIGHT, report_focus, titlebar};
 
 const NO_SIGNATURE: &str = "No signature";
 const NOTHING_TO_IMPORT: &str = "Gmail has no signature with text for this account.";
+const LIST_WIDTH: Pixels = px(200.);
+/// Past this, a wider window leaves room beside the signature instead of stretching it.
+const EDITOR_WIDTH: Pixels = px(620.);
 
-pub(crate) struct SettingsView {
+pub(crate) struct SignaturesPage {
     selected: Option<(AccountId, SignatureId)>,
     /// Just added, and selected once the store lists it.
     added: Option<SignatureId>,
@@ -44,33 +45,8 @@ enum Import {
     Failed(SharedString),
 }
 
-impl SettingsView {
-    /// Opens the window, or brings forward the one that is open.
-    pub(crate) fn open(cx: &mut App) {
-        let mut windows = cx.windows().into_iter();
-        if let Some(window) = windows.find_map(|window| window.downcast::<Self>()) {
-            // Deferred, since the shortcut can come from that window, which is busy until then.
-            cx.defer(move |cx| {
-                let _ = window.update(cx, |_, window, _| window.activate_window());
-            });
-            return;
-        }
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(760.), px(520.)),
-                cx,
-            ))),
-            window_min_size: Some(size(px(640.), px(420.))),
-            titlebar: Some(titlebar("Settings")),
-            ..Default::default()
-        };
-        cx.open_window(options, |window, cx| cx.new(|cx| Self::new(window, cx)))
-            .detach_and_log_err(cx);
-    }
-
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        report_focus(window, cx);
+impl SignaturesPage {
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let name = cx.new(|cx| TextInput::new(window, cx));
         let body = cx.new(|cx| RichEditor::new(window, cx));
         let this = cx.weak_entity();
@@ -321,9 +297,10 @@ impl SettingsView {
     fn editor(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let Some((account, _)) = self.selected else {
             return v_flex()
-                .flex_1()
+                .size_full()
                 .justify_center()
                 .items_center()
+                .text_center()
                 .text_color(theme.text_muted)
                 .child("Add a signature to have it at the end of your messages.")
                 .into_any_element();
@@ -348,14 +325,14 @@ impl SettingsView {
                 .child(menu.clone())
         };
         v_flex()
-            .flex_1()
-            .min_w_0()
+            .w_full()
+            .max_w(EDITOR_WIDTH)
             .h_full()
             .gap_3()
             .child(
                 h_flex()
                     .flex_none()
-                    .gap_2()
+                    .gap_1()
                     .child(
                         h_flex()
                             .flex_1()
@@ -380,6 +357,7 @@ impl SettingsView {
             .child(
                 v_flex()
                     .flex_none()
+                    .pt_1()
                     .gap_1()
                     .child(
                         div()
@@ -414,7 +392,7 @@ pub(crate) fn shown_name(signature: &Signature) -> SharedString {
 
 /// The menu that picks which signature the account's messages of one kind start with.
 fn default_menu(
-    settings: &WeakEntity<SettingsView>,
+    settings: &WeakEntity<SignaturesPage>,
     kind: MessageKind,
     window: &mut Window,
     cx: &mut Context<Dropdown>,
@@ -469,7 +447,7 @@ fn default_menu(
     .above()
 }
 
-impl Render for SettingsView {
+impl Render for SignaturesPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *Theme::get(cx);
         let store = AppStore::global(cx);
@@ -486,36 +464,35 @@ impl Render for SettingsView {
                 .text_color(theme.danger)
                 .child(message)
         });
-        h_flex()
-            .items_start()
-            .size_full()
-            .pt(TITLE_BAR_HEIGHT)
-            .px_4()
-            .pb_4()
+        let list = v_flex()
+            .flex_none()
+            .w(LIST_WIDTH)
+            .h_full()
+            // The rows keep their text in line with the page's heading.
+            .ml(px(-8.))
             .gap_4()
-            .bg(theme.background)
-            .font_family(BODY_FONT)
-            .text_sm()
-            .text_color(theme.text)
             .child(
                 v_flex()
-                    .flex_none()
-                    .w(px(220.))
-                    .h_full()
-                    .gap_4()
-                    .child(heading("Signatures").px_2())
-                    .child(
-                        v_flex()
-                            .id("signatures")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .gap_5()
-                            .children(groups),
-                    )
-                    .children(error),
+                    .id("signatures")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .gap_5()
+                    .children(groups),
             )
-            .child(self.editor(&theme, cx))
+            .children(error);
+        h_flex()
+            .size_full()
+            .items_start()
+            .gap_4()
+            .child(list)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(self.editor(&theme, cx)),
+            )
     }
 }
 
@@ -529,9 +506,9 @@ mod tests {
     use paperplane_core::Core;
     use paperplane_core::test_support::FakeMailProvider;
 
+    use super::super::tests::open_settings;
     use super::*;
-    use crate::actions::OpenSettings;
-    use crate::test_support::{click, core_with_mail, inbox_message, start, wait_for_threads};
+    use crate::test_support::click;
 
     async fn open(
         cx: &mut TestAppContext,
@@ -539,23 +516,13 @@ mod tests {
     ) -> (
         Core,
         Arc<FakeMailProvider>,
-        Entity<SettingsView>,
+        Entity<SignaturesPage>,
         VisualTestContext,
     ) {
-        let (core, provider) = core_with_mail(emails, vec![inbox_message("m1", "t1", "Hi")]);
-        let store = start(cx, core.clone());
-        wait_for_threads(cx, &store, 1).await;
-        cx.update(|cx| cx.dispatch_action(&OpenSettings));
-        cx.run_until_parked();
-        let window = cx
-            .update(|cx| cx.windows().last().copied())
-            .and_then(|window| window.downcast::<SettingsView>())
-            .unwrap();
-        let view = window.root(cx).unwrap();
-        let mut cx = VisualTestContext::from_window(window.into(), cx);
-        cx.update(|window, _| window.activate_window());
-        cx.run_until_parked();
-        (core, provider, view, cx)
+        let (core, provider, settings, mut cx) = open_settings(cx, emails).await;
+        click(&mut cx, "settings-signatures");
+        let page = settings.read_with(&cx, |settings, _| settings.signatures.clone());
+        (core, provider, page, cx)
     }
 
     fn stored(core: &Core) -> Vec<Signature> {
@@ -582,7 +549,7 @@ mod tests {
     }
 
     async fn wait_for_selection(
-        view: &Entity<SettingsView>,
+        view: &Entity<SignaturesPage>,
         cx: &mut VisualTestContext,
         name: &'static str,
     ) {
@@ -657,14 +624,5 @@ mod tests {
         assert_eq!(saved[0].body.plain_text(), "Ada\nAnalyst");
         wait_for_selection(&view, cx, "Gmail").await;
         view.read_with(cx, |view, _| assert!(view.imports.is_empty()));
-    }
-
-    #[gpui::test]
-    async fn settings_opens_only_one_window(cx: &mut TestAppContext) {
-        let (_core, _provider, _view, mut cx) = open(cx, &["ada@example.com"]).await;
-        let windows = cx.update(|_, cx| cx.windows().len());
-        cx.simulate_keystrokes("cmd-,");
-        cx.run_until_parked();
-        assert_eq!(cx.update(|_, cx| cx.windows().len()), windows);
     }
 }

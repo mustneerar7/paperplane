@@ -17,7 +17,7 @@ pub(crate) fn account_menu(window: &mut Window, cx: &mut Context<Dropdown>) -> D
 }
 
 /// The name, then the email. Without a name, the email alone.
-fn account_lines(account: &Account) -> (String, Option<String>) {
+pub(crate) fn account_lines(account: &Account) -> (String, Option<String>) {
     match account.display_name.as_deref().map(str::trim) {
         Some(name) if !name.is_empty() => (name.to_owned(), Some(account.email.clone())),
         _ => (account.email.clone(), None),
