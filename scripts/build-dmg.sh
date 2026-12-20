@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds dist/Paperplane.app and a DMG of it. The Google client comes from .env, or from the
-# environment when there is no .env.
+# Builds dist/Paperplane.app and a DMG of it, with the window laid out by dmg-layout.py. The
+# Google client comes from .env, or from the environment when there is no .env.
 #
 # SIGN_IDENTITY picks the certificate. By default it is the one from setup-dev-signing.sh, or
 # an ad hoc signature without it. Neither is notarised, so other Macs warn at the first open.
@@ -47,10 +47,26 @@ plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
 codesign --force --options runtime --sign "$SIGN_IDENTITY" "$app"
 codesign --verify --strict "$app"
 
-staging=$(mktemp -d)
-trap 'rm -rf "$staging"' EXIT
-cp -R "$app" "$staging/"
-ln -s /Applications "$staging/Applications"
-hdiutil create -quiet -volname Paperplane -srcfolder "$staging" -format UDZO "$dmg"
+# The window layout names the background by its path on the mounted volume.
+if [ -e /Volumes/Paperplane ]; then
+    echo "error: eject the Paperplane disk image first" >&2
+    exit 1
+fi
+
+work=$(mktemp -d)
+trap 'hdiutil detach -quiet /Volumes/Paperplane 2>/dev/null || true; rm -rf "$work"' EXIT
+mkdir "$work/volume"
+cp -R "$app" "$work/volume/"
+ln -s /Applications "$work/volume/Applications"
+cp packaging/macos/dmg-background.tiff "$work/volume/.background.tiff"
+
+python3 -m venv "$work/venv"
+"$work/venv/bin/pip" install --quiet --disable-pip-version-check ds_store==1.3.4 mac_alias==2.2.4
+
+hdiutil create -quiet -volname Paperplane -srcfolder "$work/volume" -format UDRW "$work/writable.dmg"
+hdiutil attach -quiet -nobrowse -noautoopen "$work/writable.dmg"
+"$work/venv/bin/python" scripts/dmg-layout.py /Volumes/Paperplane
+hdiutil detach -quiet /Volumes/Paperplane
+hdiutil convert -quiet "$work/writable.dmg" -format UDZO -o "$dmg"
 
 echo "Built $dmg"

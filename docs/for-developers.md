@@ -60,6 +60,9 @@ scripts/build-dmg.sh     # writes dist/Paperplane-<version>-<arch>.dmg
   and keeps it as an artifact of the run. It needs the two values from `.env` as repository
   secrets with the same names.
 - The icon is `packaging/macos/AppIcon.svg`. Run `scripts/make-icon.sh` after changing it.
+- The DMG window's background is `packaging/macos/dmg-background.svg`. Run
+  `scripts/make-dmg-background.sh` after changing it. The window size and icon positions are in
+  `scripts/dmg-layout.py`; the build downloads two Python packages to write them.
 
 ## Gmail sign-in
 
