@@ -60,7 +60,7 @@ scripts/build-dmg.sh     # writes dist/Paperplane-<version>-<arch>.dmg
   and keeps it as an artifact of the run. It needs the two values from `.env` as repository
   secrets with the same names.
 - Settings → About shows the version as `0.1.<number of commits>`, which `crates/ui/build.rs`
-  works out from git at build time. The DMG's name and its Finder version still come from `Cargo.toml`.
+  works out from git at build time. The DMG's name and its Finder version carry the same number.
 - The icon is `packaging/macos/AppIcon.svg`. Run `scripts/make-icon.sh` after changing it.
 - The DMG window's background is `packaging/macos/dmg-background.svg`. Run
   `scripts/make-dmg-background.sh` after changing it. The window size and icon positions are in
