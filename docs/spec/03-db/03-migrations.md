@@ -21,6 +21,7 @@
 
 ### 3. Back up before upgrading
 - Before running pending migrations on a file database, copy it to `paperplane.db.bak`.
+- Signing out of any account deletes that copy.
 - Skip the copy when there is nothing pending.
 
 ### 4. Migration rules

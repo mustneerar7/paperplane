@@ -31,6 +31,9 @@ pub(crate) enum DbError {
     #[error("unreadable JSON: {0}")]
     Json(#[from] serde_json::Error),
 
+    #[error("the WAL file could not be emptied while another connection was using it")]
+    WalInUse,
+
     #[error("could not store or read the file of an attachment: {0}")]
     AttachmentFile(std::io::Error),
 

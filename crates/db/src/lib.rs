@@ -16,7 +16,7 @@ mod schema;
 mod test_util;
 
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use paperplane_core::{
@@ -33,6 +33,8 @@ use crate::repo::{DieselAccounts, DieselCompose, DieselMail, DieselSettings, Die
 pub struct Database {
     pool: DbPool,
     files: DraftFiles,
+    /// `None` when in memory.
+    path: Option<PathBuf>,
 }
 
 impl Database {
@@ -47,7 +49,8 @@ impl Database {
         if let Err(error) = files.sweep(&mut conn) {
             tracing::warn!(%error, "could not clean up the attachments folder");
         }
-        Ok(Self { pool, files })
+        let path = Some(path.to_owned());
+        Ok(Self { pool, files, path })
     }
 
     pub fn open_in_memory() -> CoreResult<Self> {
@@ -56,7 +59,11 @@ impl Database {
         migrations::run(&mut conn, None)?;
         data_steps::run(&mut conn)?;
         let files = DraftFiles::in_memory();
-        Ok(Self { pool, files })
+        Ok(Self {
+            pool,
+            files,
+            path: None,
+        })
     }
 
     pub fn settings(&self) -> Arc<dyn SettingsRepository> {
@@ -64,7 +71,11 @@ impl Database {
     }
 
     pub fn accounts(&self) -> Arc<dyn AccountRepository> {
-        Arc::new(DieselAccounts::new(self.pool.clone(), self.files.clone()))
+        Arc::new(DieselAccounts::new(
+            self.pool.clone(),
+            self.files.clone(),
+            self.path.clone(),
+        ))
     }
 
     pub fn mail(&self) -> Arc<dyn MailRepository> {

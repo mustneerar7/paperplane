@@ -32,3 +32,11 @@ pub(crate) fn remove_account(conn: &mut SqliteConnection, account: i64) -> Query
     .execute(conn)?;
     Ok(())
 }
+
+/// Rewrites the index without what it still holds of deleted messages: deleting a row only
+/// marks it, and leaves its words in place.
+pub(crate) fn purge_deleted(conn: &mut SqliteConnection) -> QueryResult<()> {
+    diesel::sql_query("INSERT INTO messages_fts (messages_fts) VALUES ('optimize')")
+        .execute(conn)?;
+    Ok(())
+}

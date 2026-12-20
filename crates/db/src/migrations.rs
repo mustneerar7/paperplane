@@ -5,6 +5,8 @@
 //! Diesel's timestamp prefix plus a short snake_case description.
 
 use std::collections::HashSet;
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use diesel::migration::MigrationSource;
@@ -56,13 +58,9 @@ pub(crate) fn run(conn: &mut SqliteConnection, backup: Option<&Path>) -> Result<
     Ok(())
 }
 
-fn back_up(conn: &mut SqliteConnection, db_file: &Path) -> Result<(), DbError> {
+pub(crate) fn back_up(conn: &mut SqliteConnection, db_file: &Path) -> Result<(), DbError> {
+    remove_backup(db_file)?;
     let target = backup_path(db_file);
-
-    match std::fs::remove_file(&target) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-        _ => {}
-    }
     let target_str = target
         .to_str()
         .ok_or_else(|| DbError::InvalidPath(target.clone()))?;
@@ -74,7 +72,15 @@ fn back_up(conn: &mut SqliteConnection, db_file: &Path) -> Result<(), DbError> {
     Ok(())
 }
 
-fn backup_path(db_file: &Path) -> PathBuf {
+/// Deletes the copy made before the last upgrade, if there is one.
+pub(crate) fn remove_backup(db_file: &Path) -> io::Result<()> {
+    match fs::remove_file(backup_path(db_file)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+pub(crate) fn backup_path(db_file: &Path) -> PathBuf {
     // `paperplane.db` becomes `paperplane.db.bak`.
     let mut name = db_file.file_name().unwrap_or_default().to_owned();
     name.push(".bak");

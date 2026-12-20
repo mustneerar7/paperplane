@@ -22,6 +22,9 @@
 ### 3. Clear the data
 - Delete the account row, and let `ON DELETE CASCADE` remove its mail from M2 on.
 - Drop the account's cached access token.
+- Delete `paperplane.db.bak`, since the copy from before the last upgrade may hold the account's mail.
+- Clear the deleted words from the search index, compact the database file and empty the WAL file.
+- A cleanup step that fails is logged and does not fail the sign-out, as the account is already gone.
 
 ### 4. Announce
 - Emit `AccountsChanged`.

@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use diesel::prelude::*;
 use diesel::sql_types::{Binary, Nullable};
 use diesel::upsert::excluded;
@@ -8,8 +10,9 @@ use paperplane_core::{
 
 use crate::error::DbError;
 use crate::files::DraftFiles;
+use crate::migrations;
 use crate::models::{AccountRow, NewAccountRow};
-use crate::pool::DbPool;
+use crate::pool::{self, DbPool};
 use crate::repo::search;
 use crate::schema::{accounts, draft_attachments, drafts};
 
@@ -20,11 +23,16 @@ define_sql_function! {
 pub(crate) struct DieselAccounts {
     pool: DbPool,
     files: DraftFiles,
+    db_file: Option<PathBuf>,
 }
 
 impl DieselAccounts {
-    pub(crate) fn new(pool: DbPool, files: DraftFiles) -> Self {
-        Self { pool, files }
+    pub(crate) fn new(pool: DbPool, files: DraftFiles, db_file: Option<PathBuf>) -> Self {
+        Self {
+            pool,
+            files,
+            db_file,
+        }
     }
 
     fn upsert(&self, account: &NewAccount) -> Result<Account, DbError> {
@@ -110,7 +118,28 @@ impl DieselAccounts {
             diesel::QueryResult::Ok(files)
         })?;
         self.files.remove(&files);
+        self.erase_traces(&mut conn);
         Ok(())
+    }
+
+    /// Clears what deleting an account's rows leaves on the disk: the copy from before the last
+    /// upgrade, the words in the search index, and old content in the database and WAL files.
+    /// The account is already gone, so a failure is only logged.
+    fn erase_traces(&self, conn: &mut SqliteConnection) {
+        if let Some(db_file) = &self.db_file
+            && let Err(error) = migrations::remove_backup(db_file)
+        {
+            tracing::warn!(%error, "could not delete the database backup after removing an account");
+        }
+        // In this order, as each step leaves its old content for the next one to clear.
+        let steps = [
+            search::purge_deleted(conn).map_err(DbError::from),
+            pool::vacuum(conn),
+            pool::empty_wal(conn),
+        ];
+        for error in steps.into_iter().filter_map(Result::err) {
+            tracing::warn!(%error, "could not erase all traces of a removed account");
+        }
     }
 }
 
@@ -190,6 +219,53 @@ mod tests {
     use paperplane_core::{AccountId, AccountStatus, Avatar, CoreError, NewAccount, ProviderKind};
 
     use crate::Database;
+    use crate::migrations::{back_up, backup_path};
+    use crate::repo::search;
+    use crate::test_util::{add_account, query_int, temp_db_path};
+
+    /// Stores messages with `word` in their subject, snippet and, `repeat` times, their body.
+    /// A draft and a contact have it too.
+    fn add_mail(db: &Database, account: AccountId, word: &str, messages: i64, repeat: usize) {
+        let mut conn = db.pool.get().unwrap();
+        let account = account.get();
+        let body = format!("{word} ").repeat(repeat);
+        for n in 1..=messages {
+            let id = account * 1000 + n;
+            conn.batch_execute(&format!(
+                "INSERT INTO threads (id, account_id, remote_id, subject, snippet, last_message_at)
+                     VALUES ({id}, {account}, 't{id}', '{word}', '{word}', 0);
+                 INSERT INTO messages (id, account_id, thread_id, remote_id, from_addr, to_addrs,
+                                       subject, date, snippet, size)
+                     VALUES ({id}, {account}, {id}, 'm{id}', 'b@example.com', '', '{word}', 0,
+                             '{word}', 1);
+                 INSERT INTO bodies (message_id, text, raw_size) VALUES ({id}, '{body}', 1);"
+            ))
+            .unwrap();
+            search::index(&mut conn, id).unwrap();
+        }
+        conn.batch_execute(&format!(
+            "INSERT INTO drafts (account_id, to_addrs, cc_addrs, bcc_addrs, subject, body_json,
+                                 updated_at)
+                 VALUES ({account}, '', '', '', '{word}', '{{\"blocks\":[]}}', 0);
+             INSERT INTO contacts (account_id, email_key, email, last_used_at)
+                 VALUES ({account}, '{word}@example.com', '{word}@example.com', 0);"
+        ))
+        .unwrap();
+    }
+
+    fn files_with(folder: &std::path::Path, word: &str) -> Vec<String> {
+        let mut found: Vec<_> = std::fs::read_dir(folder)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                let content = std::fs::read(path).unwrap();
+                content.windows(word.len()).any(|w| w == word.as_bytes())
+            })
+            .map(|path| path.file_name().unwrap().to_str().unwrap().to_owned())
+            .collect();
+        found.sort();
+        found
+    }
 
     fn new_account(email: &str, name: &str, scopes: &[&str]) -> NewAccount {
         NewAccount {
@@ -299,6 +375,41 @@ mod tests {
             .unwrap();
         accounts.delete(account.id).unwrap();
         assert_eq!(accounts.get(account.id), Ok(None));
+    }
+
+    #[test]
+    fn a_deleted_account_leaves_nothing_in_the_files() {
+        let (dir, path) = temp_db_path();
+        let db = Database::open(&path).unwrap();
+        let gone = add_account(&db, "ann@example.com");
+        let kept = add_account(&db, "bo@example.com");
+        // Few but long messages: SQLite cleans the search index by itself once enough of its
+        // rows are deleted, and this has to work below that too.
+        add_mail(&db, gone, "xylophone", 5, 20_000);
+        add_mail(&db, kept, "marmalade", 200, 200);
+        search::purge_deleted(&mut db.pool.get().unwrap()).unwrap();
+        back_up(&mut db.pool.get().unwrap(), &path).unwrap();
+        crate::pool::empty_wal(&mut db.pool.get().unwrap()).unwrap();
+        let size = std::fs::metadata(&path).unwrap().len();
+        let everywhere = ["paperplane.db", "paperplane.db.bak"];
+        assert_eq!(files_with(dir.path(), "xylophone"), everywhere);
+
+        db.accounts().delete(gone).unwrap();
+
+        // The database is still open, so this covers the WAL file as well.
+        let none: [&str; 0] = [];
+        assert_eq!(files_with(dir.path(), "xylophone"), none);
+        assert_eq!(files_with(dir.path(), "ann@example.com"), none);
+        assert!(!backup_path(&path).exists());
+        assert!(std::fs::metadata(&path).unwrap().len() < size * 3 / 4);
+
+        let mut conn = db.pool.get().unwrap();
+        for count in [
+            "SELECT count(*) AS v FROM bodies WHERE text LIKE 'marmalade%'",
+            "SELECT count(*) AS v FROM messages_fts WHERE messages_fts MATCH 'marmalade'",
+        ] {
+            assert_eq!(query_int(&mut conn, count), 200, "{count}");
+        }
     }
 
     #[test]

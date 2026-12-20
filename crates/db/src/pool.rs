@@ -8,7 +8,7 @@ use std::path::Path;
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use diesel::r2d2::{ConnectionManager, CustomizeConnection, Pool};
-use diesel::sql_types::Text;
+use diesel::sql_types::{Integer, Text};
 
 use crate::error::DbError;
 
@@ -20,6 +20,7 @@ const CONNECTION_PRAGMAS: &str = "
     PRAGMA busy_timeout = 5000;
     PRAGMA foreign_keys = ON;
     PRAGMA synchronous = NORMAL;
+    PRAGMA secure_delete = ON;
 ";
 
 /// Applies [`CONNECTION_PRAGMAS`] to each connection when the pool opens it.
@@ -68,6 +69,29 @@ pub(crate) fn open_in_memory() -> Result<DbPool, DbError> {
         .connection_customizer(Box::new(ConnectionOptions))
         .build(ConnectionManager::new(":memory:"))?;
     Ok(pool)
+}
+
+/// Rewrites the database without the space that deleted rows left behind.
+pub(crate) fn vacuum(conn: &mut SqliteConnection) -> Result<(), DbError> {
+    Ok(conn.batch_execute("VACUUM")?)
+}
+
+/// Moves the WAL file's content into the database and empties it, as it can still hold rows
+/// deleted since.
+pub(crate) fn empty_wal(conn: &mut SqliteConnection) -> Result<(), DbError> {
+    let checkpoint =
+        diesel::sql_query("PRAGMA wal_checkpoint(TRUNCATE)").get_result::<Checkpoint>(conn)?;
+    if checkpoint.busy != 0 {
+        return Err(DbError::WalInUse);
+    }
+    Ok(())
+}
+
+/// The part of the row `PRAGMA wal_checkpoint` returns that says whether it was held up.
+#[derive(QueryableByName)]
+struct Checkpoint {
+    #[diesel(sql_type = Integer)]
+    busy: i32,
 }
 
 /// The row `PRAGMA journal_mode` returns.
@@ -123,6 +147,10 @@ mod tests {
             // 1 is NORMAL.
             assert_eq!(
                 query_int(conn, "SELECT synchronous AS v FROM pragma_synchronous"),
+                1
+            );
+            assert_eq!(
+                query_int(conn, "SELECT secure_delete AS v FROM pragma_secure_delete"),
                 1
             );
         }
