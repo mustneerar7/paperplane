@@ -1,4 +1,5 @@
-//! The Google OAuth client Paperplane signs in with, read from `google-client.toml`.
+//! The Google OAuth client Paperplane signs in with: the one in `google-client.toml`, or else
+//! the one `scripts/build-dmg.sh` builds into the app.
 //!
 //! The file lives in the app's config folder, never in the repo:
 //!
@@ -50,6 +51,22 @@ impl GoogleClientConfig {
             reason,
         })?;
         Ok(Some(config))
+    }
+
+    /// The client compiled into this build, if it was built with one.
+    pub fn built_in() -> Option<Self> {
+        Self::from_build(
+            option_env!("PAPERPLANE_GOOGLE_CLIENT_ID"),
+            option_env!("PAPERPLANE_GOOGLE_CLIENT_SECRET"),
+        )
+    }
+
+    fn from_build(client_id: Option<&str>, client_secret: Option<&str>) -> Option<Self> {
+        let config = Self {
+            client_id: client_id?.to_owned(),
+            client_secret: client_secret?.to_owned(),
+        };
+        config.validate().is_ok().then_some(config)
     }
 
     #[cfg(test)]
@@ -193,6 +210,21 @@ mod tests {
             panic!("expected Invalid, got {result:?}");
         };
         assert_eq!(reason, "client_secret is empty");
+    }
+
+    #[test]
+    fn a_build_has_a_client_only_with_both_valid_values() {
+        let config = GoogleClientConfig::from_build(Some(ID), Some("s")).unwrap();
+        assert_eq!((config.client_id(), config.client_secret()), (ID, "s"));
+        for (id, secret) in [
+            (None, None),
+            (Some(ID), None),
+            (None, Some("s")),
+            (Some(""), Some("")),
+            (Some("paperplane-517706"), Some("s")),
+        ] {
+            assert!(GoogleClientConfig::from_build(id, secret).is_none());
+        }
     }
 
     #[test]

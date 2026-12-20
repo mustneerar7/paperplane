@@ -49,7 +49,8 @@
 - `gmail.modify` and `gmail.readonly` both allow `users.settings.sendAs.list`, so importing a signature needs no new consent.
 - Refresh tokens live in the macOS Keychain through `keyring 4.2`, never in SQLite.
 - `keyring 4.2`'s default `v1` feature keeps the classic `Entry` API on the native Keychain store.
-- The Google client id and secret come from a local config file that git ignores.
+- The Google client id and secret come from a local config file that git ignores, or else from the build.
+- `scripts/build-dmg.sh` compiles them in from `.env`, since Google does not treat a Desktop client's secret as confidential.
 
 ## Other crates
 - tokio 1.54, futures 0.3, thiserror 2, anyhow 1, tracing 0.1 and tracing-subscriber.

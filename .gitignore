@@ -1,5 +1,6 @@
 # Build output.
 /target
+/dist
 
 # Local databases must never be committed.
 *.db

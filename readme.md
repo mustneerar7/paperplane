@@ -46,9 +46,27 @@ about 1 minute 45 seconds (334 crates) on an Apple M1 with 8 cores. Later builds
   and `warn` for everything else.
 - When launched from a terminal, the window may open behind it: click Paperplane in the Dock.
 
+## Building a DMG
+
+```sh
+cp .env.example .env     # once, then fill in the Google client's id and secret
+scripts/build-dmg.sh     # writes dist/Paperplane-<version>-<arch>.dmg
+```
+
+- The Google client is compiled into the app, so users need no `google-client.toml`. Anyone can
+  extract it from the app; Google does not treat a Desktop client's secret as confidential.
+- The build is for this Mac's processor only.
+- The DMG is not notarised, as that needs a paid Apple Developer account. On another Mac, the
+  first open is blocked: go to System Settings → Privacy & Security and choose **Open Anyway**.
+- The DMG workflow builds one on GitHub, for a pushed `v*` tag or by hand from the Actions tab,
+  and keeps it as an artifact of the run. It needs the two values from `.env` as repository
+  secrets with the same names.
+- The icon is `packaging/macos/AppIcon.svg`. Run `scripts/make-icon.sh` after changing it.
+
 ## Gmail sign-in
 
-Paperplane signs in to Gmail with your own Google OAuth client:
+A build from `scripts/build-dmg.sh` has a Google OAuth client built in. Any other build signs in
+to Gmail with your own, and a `google-client.toml` always wins over the built-in one:
 
 1. In the Google Cloud console, enable the Gmail API and create an OAuth client of type
    **Desktop app**.

@@ -91,11 +91,14 @@ fn http_client() -> Result<reqwest::Client> {
         .context("could not create the HTTP client")
 }
 
-// A missing or broken google-client.toml leaves Gmail sign-in off but still starts the app,
-// so the UI can say how to set it up (06-gmail-auth step 11).
+// google-client.toml wins over the client built into a release. With neither, or with a broken
+// file, Gmail sign-in is off but the app still starts, so the UI can say how to set it up
+// (06-gmail-auth step 11).
 fn gmail_auth(paths: &AppPaths, http: reqwest::Client) -> Option<GoogleAuth> {
     let path = paths.config_dir().join(GoogleClientConfig::FILE_NAME);
-    match GoogleClientConfig::load(&path) {
+    let config =
+        GoogleClientConfig::load(&path).map(|config| config.or_else(GoogleClientConfig::built_in));
+    match config {
         Ok(Some(config)) => {
             let auth = GoogleAuth::new(config, http);
             tracing::info!(client_id = auth.client_id(), "Gmail sign-in is configured");
