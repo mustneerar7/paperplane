@@ -194,6 +194,26 @@ pub trait MailProvider: Send + Sync {
         color: Option<LabelColor>,
     ) -> ProviderFuture<NewLabel>;
 
+    /// Renames the user's label with this remote id and gives it `color`, returning it as the
+    /// provider stored it. Fails with `CoreError::AlreadyExists` if another label has the name.
+    fn update_label(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        label: String,
+        name: String,
+        color: Option<LabelColor>,
+    ) -> ProviderFuture<NewLabel>;
+
+    /// Deletes the user's label with this remote id. Its messages stay, without it. One already
+    /// gone is no error.
+    fn delete_label(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        label: String,
+    ) -> ProviderFuture<()>;
+
     /// Puts the label with this remote id on every message of a thread, or takes it off them
     /// all. Fails like [`MailProvider::change_thread`].
     fn label_thread(

@@ -5,9 +5,9 @@ use gpui::{
     ParentElement, Render, SharedString, Styled, Subscription, Task, Window, div, px,
 };
 
-use paperplane_core::SystemLabel;
+use paperplane_core::{Label, LabelId, SystemLabel};
 
-use crate::actions::{NewLabel, ShowDrafts, ShowImportant, ShowInbox, ShowSent};
+use crate::actions::{NewLabel, RenameLabel, ShowDrafts, ShowImportant, ShowInbox, ShowSent};
 use crate::store::{AppStore, Loadable, StoreEvent};
 use crate::theme::{BODY_FONT, Theme};
 use crate::views::account_menu::account_menu;
@@ -26,8 +26,9 @@ pub(crate) struct RootView {
     account_menu: Entity<Dropdown>,
     last_message: Option<SharedString>,
     forget_message: Task<()>,
-    /// The form under the sidebar's Labels heading, while it is open.
-    new_label: Option<(Entity<NewLabelForm>, Subscription)>,
+    /// The sidebar's form for a label, while it is open: under the Labels heading for a new
+    /// one, or in place of the label it changes.
+    label_form: Option<(Option<LabelId>, Entity<NewLabelForm>, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -57,27 +58,53 @@ impl RootView {
             account_menu: cx.new(|cx| account_menu(window, cx)),
             last_message: None,
             forget_message: Task::ready(()),
-            new_label: None,
+            label_form: None,
             _subscriptions: vec![messages, observe],
         }
     }
 
     fn new_label(&mut self, _: &NewLabel, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_label_form(None, window, cx);
+    }
+
+    /// Changes the label being looked at, if it is one of the user's own.
+    fn rename_label(&mut self, _: &RenameLabel, window: &mut Window, cx: &mut Context<Self>) {
+        let store = AppStore::global(cx).read(cx);
+        let label = store.selected_label().filter(|l| l.system().is_none());
+        if let Some(label) = label.cloned() {
+            self.open_label_form(Some(label), window, cx);
+        }
+    }
+
+    fn open_label_form(
+        &mut self,
+        label: Option<Label>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         AppStore::global(cx).update(cx, |store, cx| {
             if !store.labels_expanded() {
                 store.set_labels_expanded(true, cx);
             }
         });
-        if self.new_label.is_none() {
-            let form = cx.new(|cx| NewLabelForm::new(window, cx));
+        let editing = label.as_ref().map(|l| l.id);
+        if self
+            .label_form
+            .as_ref()
+            .is_none_or(|(open, _, _)| *open != editing)
+        {
+            let form = cx.new(|cx| match &label {
+                Some(label) => NewLabelForm::editing(label, window, cx),
+                None => NewLabelForm::new(window, cx),
+            });
             let done = cx.subscribe_in(&form, window, |this, _, _: &NewLabelEvent, window, cx| {
-                this.new_label = None;
+                this.label_form = None;
                 this.focus_handle.focus(window, cx);
                 cx.notify();
             });
-            self.new_label = Some((form, done));
+            self.label_form = Some((editing, form, done));
         }
-        if let Some((form, _)) = &self.new_label {
+        if let Some((_, form, _)) = &self.label_form {
             form.update(cx, |form, cx| form.focus(window, cx));
         }
         cx.notify();
@@ -140,13 +167,17 @@ impl Render for RootView {
             .on_action(|_: &ShowImportant, _, cx| show_label(SystemLabel::Important, cx))
             .on_action(|_: &ShowDrafts, _, cx| show_label(SystemLabel::Draft, cx))
             .on_action(cx.listener(Self::new_label))
+            .on_action(cx.listener(Self::rename_label))
             .size_full()
             .items_start()
             .bg(theme.background)
             .text_color(theme.text)
             .font_family(BODY_FONT)
             .children(signed_in.then(|| {
-                let form = self.new_label.as_ref().map(|(form, _)| form.clone());
+                let form = self
+                    .label_form
+                    .as_ref()
+                    .map(|(editing, form, _)| (*editing, form.clone()));
                 sidebar(self.account_menu.clone(), form, cx)
             }))
             .child(content)

@@ -27,8 +27,8 @@ pub use types::{
     MessageRef, RawMessage, SendAs,
 };
 use types::{
-    HistoryPage, LabelEdit, LabelList, MessagePage, NewGmailLabel, NewLabelColor, Outgoing,
-    SendAsList,
+    HistoryPage, LabelEdit, LabelList, LabelPatch, MessagePage, NewGmailLabel, NewLabelColor,
+    Outgoing, SendAsList,
 };
 
 const MAILBOX_URL: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
@@ -297,15 +297,38 @@ impl Mailbox {
             name,
             label_list_visibility: "labelShow",
             message_list_visibility: "show",
-            color: color.map(|c| NewLabelColor {
-                background_color: c.background,
-                text_color: c.text,
-            }),
+            color: color.map(label_color),
         };
         let request = |url| self.api.http.post(url).json(&body);
         self.send(TIMEOUT, &["labels"], request, "new label")
             .await?
             .ok_or(CoreError::NotFound("mailbox"))
+    }
+
+    /// Fails with `CoreError::AlreadyExists` when another label has the name.
+    pub async fn update_label(
+        &self,
+        id: &str,
+        name: &str,
+        color: Option<LabelColor>,
+    ) -> CoreResult<GmailLabel> {
+        let body = LabelPatch {
+            name,
+            color: color.map(label_color),
+        };
+        let request = |url| self.api.http.patch(url).json(&body);
+        self.send(TIMEOUT, &["labels", id], request, "label change")
+            .await?
+            .ok_or(CoreError::NotFound("label"))
+    }
+
+    /// The label comes off every message. One already gone is no error.
+    pub async fn delete_label(&self, id: &str) -> CoreResult<()> {
+        let url = endpoint(&self.api.base, &["labels", id]);
+        let request = |url| self.api.http.delete(url);
+        self.request(TIMEOUT, url, request, "label deletion", Repeat::Safe)
+            .await?;
+        Ok(())
     }
 
     pub async fn label_thread(&self, id: &str, label: &str) -> CoreResult<()> {
@@ -472,6 +495,13 @@ impl Mailbox {
                 _ => CoreError::Network(detail),
             });
         }
+    }
+}
+
+fn label_color(color: LabelColor) -> NewLabelColor {
+    NewLabelColor {
+        background_color: color.background,
+        text_color: color.text,
     }
 }
 

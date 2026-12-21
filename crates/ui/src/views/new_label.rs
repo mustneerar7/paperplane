@@ -1,5 +1,6 @@
-//! The small form that makes a label: a name and one of Gmail's colors. The sidebar shows it
-//! under its Labels heading, and the Label menu of a thread inside itself. The color sits beside
+//! The small form that makes a label, or changes one: a name and one of Gmail's colors. The
+//! sidebar shows it under its Labels heading, or in place of the label it changes, and the Label
+//! menu of a thread inside itself. The color sits beside
 //! the name; pointing at it opens a strip of the others to pick from.
 
 use std::time::Duration;
@@ -11,7 +12,7 @@ use gpui::{
     SharedString, StatefulInteractiveElement, Styled, Subscription, Task, Window, anchored,
     deferred, div, point, px, size,
 };
-use paperplane_core::{Label, LabelColor};
+use paperplane_core::{Label, LabelColor, LabelId};
 
 use crate::store::AppStore;
 use crate::theme::Theme;
@@ -28,11 +29,13 @@ const STRIP_GAP: Pixels = px(4.);
 const GRACE: Duration = Duration::from_millis(150);
 
 pub(crate) enum NewLabelEvent {
-    Created(Label),
+    Saved(Label),
     Cancelled,
 }
 
 pub(crate) struct NewLabelForm {
+    /// The label being changed, or none for a new one.
+    editing: Option<LabelId>,
     name: Entity<TextInput>,
     color: LabelColor,
     error: Option<SharedString>,
@@ -62,6 +65,7 @@ impl NewLabelForm {
             TextInputEvent::Blurred => {}
         });
         Self {
+            editing: None,
             name,
             color: unused_color(cx),
             error: None,
@@ -113,6 +117,24 @@ impl NewLabelForm {
         cx.notify();
     }
 
+    /// The form for changing `label`, filled in with its name and color.
+    pub(crate) fn editing(label: &Label, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut form = Self::new(window, cx);
+        form.editing = Some(label.id);
+        let color = label.color.as_deref();
+        let known = LabelColor::PALETTE
+            .into_iter()
+            .find(|c| color.is_some_and(|color| c.background.eq_ignore_ascii_case(color)));
+        if let Some(known) = known {
+            form.color = known;
+        }
+        let name = label.name.clone();
+        form.name
+            .update(cx, |input, cx| input.set_text(name, window, cx));
+        form.error = None;
+        form
+    }
+
     pub(crate) fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.name.focus_handle(cx), cx);
     }
@@ -122,8 +144,12 @@ impl NewLabelForm {
         if name.is_empty() || self.saving.is_some() {
             return;
         }
-        let store = AppStore::global(cx);
-        let Some(made) = store.read(cx).create_label(name, Some(self.color)) else {
+        let store = AppStore::global(cx).read(cx);
+        let made = match self.editing {
+            Some(label) => store.update_label(label, name, Some(self.color)),
+            None => store.create_label(name, Some(self.color)),
+        };
+        let Some(made) = made else {
             return;
         };
         self.saving = Some(cx.spawn(async move |this, cx| {
@@ -131,7 +157,7 @@ impl NewLabelForm {
             let _ = this.update(cx, |this, cx| {
                 this.saving = None;
                 match made {
-                    Ok(label) => cx.emit(NewLabelEvent::Created(label)),
+                    Ok(label) => cx.emit(NewLabelEvent::Saved(label)),
                     Err(error) => this.error = Some(error.user_message().into()),
                 }
                 cx.notify();
@@ -245,7 +271,12 @@ impl Render for NewLabelForm {
             .variant(ButtonVariant::Ghost)
             .on_click(cx.listener(|_, _, _, cx| cx.emit(NewLabelEvent::Cancelled)));
         let create = Button::new("new-label-create")
-            .label(if saving { "Creating…" } else { "Create" })
+            .label(match (self.editing.is_some(), saving) {
+                (true, true) => "Saving…",
+                (true, false) => "Save",
+                (false, true) => "Creating…",
+                (false, false) => "Create",
+            })
             .size(ButtonSize::Small)
             .variant(ButtonVariant::Primary)
             .disabled(empty || saving)

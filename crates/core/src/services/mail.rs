@@ -167,6 +167,50 @@ impl<'a> MailService<'a> {
         })
     }
 
+    /// Renames one of the user's own labels and gives it `color`, at the provider and then in
+    /// storage. Its name is checked as [`MailService::create_label`] checks a new one's.
+    pub fn update_label(
+        &self,
+        account: AccountId,
+        label: LabelId,
+        name: String,
+        color: Option<LabelColor>,
+    ) -> CoreTask<Label> {
+        let mail = self.inner.mail.clone();
+        let sync = SyncPorts::new(self.inner);
+        self.inner.runtime.spawn(async move {
+            let name = name.trim().to_owned();
+            if name.is_empty() {
+                return Err(CoreError::Refused("a label needs a name".to_owned()));
+            }
+            let wanted = name.clone();
+            let (label, taken) = blocking(move || {
+                let labels = mail.list_labels(account)?;
+                let taken = labels
+                    .iter()
+                    .any(|l| l.id != label && l.name.eq_ignore_ascii_case(&wanted));
+                let label = own_label(labels, label)?;
+                CoreResult::Ok((label, taken))
+            })
+            .await?;
+            if taken {
+                return Err(CoreError::AlreadyExists(name));
+            }
+            let sync = sync.prepare(account).await?;
+            sync.update_label(label, name, color).await
+        })
+    }
+
+    /// Deletes one of the user's own labels, at the provider and then in storage. Its mail stays.
+    pub fn delete_label(&self, account: AccountId, label: LabelId) -> CoreTask<()> {
+        let mail = self.inner.mail.clone();
+        let sync = SyncPorts::new(self.inner);
+        self.inner.runtime.spawn(async move {
+            let label = blocking(move || own_label(mail.list_labels(account)?, label)).await?;
+            sync.prepare(account).await?.delete_label(label).await
+        })
+    }
+
     /// Puts `label` on the thread, or takes it off, at the provider and then in storage, as
     /// [`MailService::change`] does.
     pub fn label(&self, thread: ThreadId, label: LabelId, on: bool) -> CoreTask<()> {
@@ -192,6 +236,18 @@ impl<'a> MailService<'a> {
             Ok(())
         })
     }
+}
+
+// One of the account's labels that the user made, which they may change.
+fn own_label(labels: Vec<Label>, id: LabelId) -> CoreResult<Label> {
+    let label = labels
+        .into_iter()
+        .find(|l| l.id == id)
+        .ok_or(CoreError::NotFound("label"))?;
+    if label.system().is_some() {
+        return Err(CoreError::Refused(format!("{} is Gmail's own", label.name)));
+    }
+    Ok(label)
 }
 
 /// The files of one message, for tasks that put them on disk.
@@ -553,6 +609,81 @@ mod tests {
             f.mail_provider.take_calls().is_empty(),
             "neither reached the provider"
         );
+    }
+
+    #[test]
+    fn a_label_of_the_users_own_is_changed_or_deleted_once_the_provider_did_it() {
+        let f = Fixture::new();
+        let account = signed_in(&f);
+        let label = |remote_id: &str, name: &str, kind| NewLabel {
+            remote_id: remote_id.to_owned(),
+            name: name.to_owned(),
+            kind,
+            unread_count: 3,
+            color: None,
+        };
+        let labels = [
+            label("INBOX", "INBOX", LabelKind::System),
+            label("Label_7", "Receipts", LabelKind::User),
+            label("Label_8", "Trips", LabelKind::User),
+        ];
+        f.mail.replace_labels(account, &labels).unwrap();
+        let id = |remote_id: &str| {
+            let labels = f.mail.list_labels(account).unwrap();
+            labels
+                .iter()
+                .find(|l| l.remote_id == remote_id)
+                .map(|l| l.id)
+        };
+        let (inbox, receipts) = (id("INBOX").unwrap(), id("Label_7").unwrap());
+        f.store(account, mailbox(1));
+        let mail = f.core.mail();
+        let update = |label, name: &str, color| {
+            block_on(mail.update_label(account, label, name.to_owned(), color))
+        };
+
+        let color = Some(LabelColor::PALETTE[5]);
+        let changed = update(receipts, " Bills ", color).unwrap();
+        assert_eq!((changed.id, changed.name.as_str()), (receipts, "Bills"));
+        assert_eq!(changed.color.as_deref(), Some("#4a86e8"));
+        assert_eq!(changed.unread_count, 3, "the unread count stays");
+        let call = MailCall::UpdateLabel("Label_7".to_owned(), "Bills".to_owned(), color);
+        assert_eq!(f.mail_provider.take_calls(), [call]);
+        // Its own name in other letters is no clash.
+        update(receipts, "BILLS", color).unwrap();
+        f.mail_provider.take_calls();
+
+        let taken = update(receipts, "trips", None);
+        assert_eq!(taken, Err(CoreError::AlreadyExists("trips".to_owned())));
+        assert!(matches!(
+            update(receipts, " ", None),
+            Err(CoreError::Refused(_))
+        ));
+        assert!(matches!(
+            update(inbox, "Mine", None),
+            Err(CoreError::Refused(_))
+        ));
+        assert!(matches!(
+            block_on(mail.delete_label(account, inbox)),
+            Err(CoreError::Refused(_))
+        ));
+        assert!(
+            f.mail_provider.take_calls().is_empty(),
+            "none reached the provider"
+        );
+
+        let thread = ThreadId::new(1);
+        block_on(mail.label(thread, receipts, true)).unwrap();
+        f.mail_provider.take_calls();
+        let mut events = f.core.events();
+        block_on(mail.delete_label(account, receipts)).unwrap();
+        assert_eq!(id("Label_7"), None);
+        assert_eq!(f.mail.messages(account)[0].label_remote_ids, ["INBOX"]);
+        assert_eq!(block_on(events.recv()), Ok(CoreEvent::MailChanged(account)));
+        let call = MailCall::DeleteLabel("Label_7".to_owned());
+        assert_eq!(f.mail_provider.take_calls(), [call]);
+        let gone = block_on(mail.delete_label(account, receipts));
+        assert_eq!(gone, Err(CoreError::NotFound("label")));
     }
 
     #[test]

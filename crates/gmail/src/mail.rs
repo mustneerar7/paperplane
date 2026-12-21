@@ -172,6 +172,31 @@ impl MailProvider for GmailApi {
         Box::pin(async move { Ok(new_label(mailbox.create_label(&name, color).await?)) })
     }
 
+    fn update_label(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        label: String,
+        name: String,
+        color: Option<LabelColor>,
+    ) -> ProviderFuture<NewLabel> {
+        let mailbox = self.mailbox(account, tokens);
+        Box::pin(async move {
+            let changed = mailbox.update_label(&label, &name, color).await?;
+            Ok(new_label(changed))
+        })
+    }
+
+    fn delete_label(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        label: String,
+    ) -> ProviderFuture<()> {
+        let mailbox = self.mailbox(account, tokens);
+        Box::pin(async move { mailbox.delete_label(&label).await })
+    }
+
     fn label_thread(
         &self,
         account: AccountId,
@@ -807,5 +832,49 @@ mod tests {
         let taken =
             api_for(&server).create_label(AccountId::new(1), tokens(), "Trips".to_owned(), None);
         assert!(matches!(taken.await, Err(CoreError::AlreadyExists(_))));
+    }
+
+    #[tokio::test]
+    async fn a_label_is_renamed_and_recolored_or_deleted() {
+        let server = MockServer::start().await;
+        // As Gmail answers: without the unread count.
+        mount(
+            &server,
+            "PATCH",
+            "/me/labels/Label_9",
+            200,
+            r##"{"id":"Label_9","name":"Bills","type":"user",
+                "color":{"textColor":"#ffffff","backgroundColor":"#fb4c2f"}}"##,
+        )
+        .await;
+        let changed = api_for(&server).update_label(
+            AccountId::new(1),
+            tokens(),
+            "Label_9".to_owned(),
+            "Bills".to_owned(),
+            Some(LabelColor::PALETTE[0]),
+        );
+        let changed = changed.await.unwrap();
+        assert_eq!(
+            (changed.name.as_str(), changed.color.as_deref()),
+            ("Bills", Some("#fb4c2f"))
+        );
+        let sent = server.received_requests().await.unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&sent[0].body),
+            r##"{"name":"Bills","color":{"backgroundColor":"#fb4c2f","textColor":"#ffffff"}}"##,
+            "where Gmail shows it stays as the user left it"
+        );
+
+        let server = MockServer::start().await;
+        mount(&server, "DELETE", "/me/labels/Label_9", 204, "").await;
+        let api = api_for(&server);
+        api.delete_label(AccountId::new(1), tokens(), "Label_9".to_owned())
+            .await
+            .unwrap();
+        // Already gone, as when deleted in Gmail meanwhile.
+        api.delete_label(AccountId::new(1), tokens(), "Label_8".to_owned())
+            .await
+            .unwrap();
     }
 }

@@ -41,6 +41,15 @@ pub(super) struct NewGmailLabel<'a> {
     pub(super) color: Option<NewLabelColor>,
 }
 
+/// What changes of a label: its name and color, and not where Gmail shows it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct LabelPatch<'a> {
+    pub(super) name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) color: Option<NewLabelColor>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct NewLabelColor {

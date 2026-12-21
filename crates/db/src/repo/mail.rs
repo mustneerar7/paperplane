@@ -485,6 +485,18 @@ impl MailRepository for DieselMail {
         Ok(self.write_label(account, label)?)
     }
 
+    // Its rows in `message_labels` go with it.
+    fn remove_label(&self, account: AccountId, label: LabelId) -> CoreResult<()> {
+        let mut conn = self.pool.get().map_err(DbError::from)?;
+        let gone = labels::table
+            .filter(labels::account_id.eq(account.get()))
+            .find(label.get());
+        diesel::delete(gone)
+            .execute(&mut conn)
+            .map_err(DbError::from)?;
+        Ok(())
+    }
+
     fn upsert_messages(&self, account: AccountId, batch: &MessageBatch) -> CoreResult<()> {
         Ok(self.write_messages(account, batch)?)
     }
@@ -1257,6 +1269,40 @@ mod tests {
             mail.label_thread(ThreadId::new(9), receipts, true),
             Err(CoreError::NotFound("thread"))
         );
+    }
+
+    #[test]
+    fn a_removed_label_comes_off_its_mail_and_only_its_account_loses_it() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let other = add_account(&db, "b@example.com");
+        let mail = db.mail();
+        mail.replace_labels(account, &[label("Label_7", "Receipts", LabelKind::User)])
+            .unwrap();
+        mail.replace_labels(other, &[label("Label_8", "Theirs", LabelKind::User)])
+            .unwrap();
+        mail.upsert_messages(account, &batch(&[message("1", "t1", 1000, &["INBOX"])]))
+            .unwrap();
+        let receipts = label_id(&db, account, "Label_7");
+        let id = inbox(&db, account)[0].id;
+        mail.label_thread(id, receipts, true).unwrap();
+        let theirs = label_id(&db, other, "Label_8");
+
+        mail.remove_label(other, receipts).unwrap();
+        assert_eq!(mail.list_labels(account).unwrap().len(), 2, "not another's");
+        mail.remove_label(account, receipts).unwrap();
+        let names: Vec<_> = mail
+            .list_labels(account)
+            .unwrap()
+            .into_iter()
+            .map(|l| l.remote_id)
+            .collect();
+        assert_eq!(names, ["INBOX"]);
+        let summary = mail.get_thread(id).unwrap().unwrap().summary;
+        assert_eq!(summary.labels, [label_id(&db, account, "INBOX")]);
+        // Again does no harm.
+        mail.remove_label(account, receipts).unwrap();
+        assert_eq!(mail.list_labels(other).unwrap()[0].id, theirs);
     }
 
     #[test]

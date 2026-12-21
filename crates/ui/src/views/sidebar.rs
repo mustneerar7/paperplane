@@ -3,7 +3,7 @@ use gpui::{
     App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Transformation, div, percentage, px,
 };
-use paperplane_core::Label;
+use paperplane_core::{Label, LabelId};
 
 use crate::actions::{Compose, NewLabel};
 use crate::store::AppStore;
@@ -28,7 +28,7 @@ fn compose_button() -> Button {
 
 pub(crate) fn sidebar(
     account_menu: Entity<Dropdown>,
-    new_label: Option<Entity<NewLabelForm>>,
+    label_form: Option<(Option<LabelId>, Entity<NewLabelForm>)>,
     cx: &App,
 ) -> impl IntoElement + use<> {
     let theme = *Theme::get(cx);
@@ -56,7 +56,20 @@ pub(crate) fn sidebar(
     // Shown once the labels are in, so there is somewhere to make the first one.
     let has_heading = !store.labels().is_empty();
     let system: Vec<_> = system.into_iter().map(item).collect();
-    let user: Vec<_> = user.into_iter().filter(|_| expanded).map(item).collect();
+    let (editing, form) = match label_form {
+        Some((editing, form)) => (editing, Some(form)),
+        None => (None, None),
+    };
+    let form_at = |at: Option<LabelId>| {
+        let form = form.clone().filter(|_| editing == at);
+        form.map(|form| div().px_2p5().py_2().child(form).into_any_element())
+    };
+    let new_label = form_at(None);
+    let user: Vec<_> = user
+        .into_iter()
+        .filter(|_| expanded)
+        .map(|label| form_at(Some(label.id)).unwrap_or_else(|| item(label).into_any_element()))
+        .collect();
 
     v_flex()
         .w(px(240.))
@@ -79,7 +92,7 @@ pub(crate) fn sidebar(
                 .when(has_heading, |this| {
                     this.child(labels_heading(expanded, &theme))
                 })
-                .children(new_label.map(|form| div().px_2p5().py_2().child(form)))
+                .children(new_label)
                 .children(user),
         )
         .child(h_flex().flex_none().pt_2().child(account_menu))

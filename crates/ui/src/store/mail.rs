@@ -285,6 +285,59 @@ impl AppStore {
         Some(self.core.mail().create_label(account, name, color))
     }
 
+    /// Renames a label of the selected account and gives it `color`. It changes in the sidebar
+    /// once stored.
+    pub(crate) fn update_label(
+        &self,
+        label: LabelId,
+        name: String,
+        color: Option<LabelColor>,
+    ) -> Option<CoreTask<Label>> {
+        let account = self.mail.account?;
+        Some(self.core.mail().update_label(account, label, name, color))
+    }
+
+    /// Gives a label of the selected account another color, showing it at once.
+    pub(crate) fn recolor_label(&mut self, id: LabelId, color: LabelColor, cx: &mut Context<Self>) {
+        let Loadable::Ready(labels) = &mut self.mail.labels else {
+            return;
+        };
+        let Some(label) = labels.iter_mut().find(|l| l.id == id) else {
+            return;
+        };
+        label.color = Some(color.background.to_owned());
+        let name = label.name.clone();
+        let Some(change) = self.update_label(id, name, Some(color)) else {
+            return;
+        };
+        bridge::run_core_with(cx, change, |store: &mut Self, result, cx| {
+            if let Err(error) = result {
+                // Back to the color it has.
+                store.reload_mail(cx);
+                store.apply_error(error.user_message().to_owned(), cx);
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// Deletes a label of the selected account, going to the Inbox if it was being looked at.
+    pub(crate) fn delete_label(&mut self, id: LabelId, cx: &mut Context<Self>) {
+        let Some(account) = self.mail.account else {
+            return;
+        };
+        if self.mail.label == Some(id) {
+            self.select_system_label(SystemLabel::Inbox, cx);
+        }
+        let deletion = self.core.mail().delete_label(account, id);
+        bridge::run_core_with(cx, deletion, |store: &mut Self, result, cx| {
+            if let Err(error) = result {
+                store.apply_error(error.user_message().to_owned(), cx);
+            }
+        })
+        .detach();
+    }
+
     /// Puts `label` on the thread or takes it off, showing it at once.
     pub(crate) fn label_thread(
         &mut self,

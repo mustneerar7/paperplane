@@ -471,6 +471,46 @@ impl AccountSync {
         .await
     }
 
+    pub(crate) async fn update_label(
+        &self,
+        label: Label,
+        name: String,
+        color: Option<LabelColor>,
+    ) -> CoreResult<Label> {
+        let mut new = self
+            .provider
+            .update_label(
+                self.account,
+                self.tokens.clone(),
+                label.remote_id,
+                name,
+                color,
+            )
+            .await?;
+        // The provider's answer may not count unread mail, which has not changed.
+        new.unread_count = label.unread_count;
+        let (account, mail, bus) = (self.account, self.mail.clone(), self.bus.clone());
+        blocking(move || {
+            let label = mail.add_label(account, &new)?;
+            bus.emit(CoreEvent::MailChanged(account));
+            Ok(label)
+        })
+        .await
+    }
+
+    pub(crate) async fn delete_label(&self, label: Label) -> CoreResult<()> {
+        self.provider
+            .delete_label(self.account, self.tokens.clone(), label.remote_id)
+            .await?;
+        let (account, mail, bus) = (self.account, self.mail.clone(), self.bus.clone());
+        blocking(move || {
+            mail.remove_label(account, label.id)?;
+            bus.emit(CoreEvent::MailChanged(account));
+            Ok(())
+        })
+        .await
+    }
+
     pub(crate) async fn label_thread(
         &self,
         thread: Thread,

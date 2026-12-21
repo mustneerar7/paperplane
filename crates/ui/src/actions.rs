@@ -23,6 +23,7 @@ actions!(
         ToggleTheme,
         Compose,
         NewLabel,
+        RenameLabel,
         AttachFiles,
         OpenSettings,
         ManageAccounts,

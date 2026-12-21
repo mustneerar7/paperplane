@@ -84,7 +84,7 @@ impl LabelMenu {
         let done = cx.subscribe(
             &form,
             move |this, _, event: &NewLabelEvent, cx| match event {
-                NewLabelEvent::Created(label) => {
+                NewLabelEvent::Saved(label) => {
                     let label = label.id;
                     AppStore::global(cx).update(cx, |store, cx| {
                         store.label_thread(thread, label, true, cx);

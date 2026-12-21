@@ -398,6 +398,26 @@ impl MailRepository for InMemoryMail {
         Ok(())
     }
 
+    fn remove_label(&self, account: AccountId, label: LabelId) -> CoreResult<()> {
+        let mut state = lock(&self.state);
+        let found = state
+            .labels
+            .iter()
+            .position(|(a, l)| *a == account && l.id == label);
+        let Some(index) = found else {
+            return Ok(());
+        };
+        let (_, removed) = state.labels.remove(index);
+        for (a, message) in &mut state.messages {
+            if *a == account {
+                message
+                    .label_remote_ids
+                    .retain(|id| *id != removed.remote_id);
+            }
+        }
+        Ok(())
+    }
+
     fn label_thread(&self, id: ThreadId, label: LabelId, on: bool) -> CoreResult<()> {
         let thread = self.get_thread(id)?.ok_or(CoreError::NotFound("thread"))?;
         let mut state = lock(&self.state);
@@ -924,6 +944,10 @@ pub enum MailCall {
     Label(String, String, bool),
     /// The name and color of a label made.
     CreateLabel(String, Option<LabelColor>),
+    /// The label's remote id, and its new name and color.
+    UpdateLabel(String, String, Option<LabelColor>),
+    /// The label's remote id.
+    DeleteLabel(String),
 }
 
 impl FakeMailbox {
@@ -1204,6 +1228,41 @@ impl MailProvider for FakeMailProvider {
                 unread_count: 0,
                 color: color.map(|c| c.background.to_owned()),
             })
+        })
+    }
+
+    /// Records it, answered from the same queue as [`Self::expect_change`]. The label keeps
+    /// its remote id.
+    fn update_label(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        label: String,
+        name: String,
+        color: Option<LabelColor>,
+    ) -> ProviderFuture<NewLabel> {
+        let call = MailCall::UpdateLabel(label.clone(), name.clone(), color);
+        self.answer(account, tokens, call, move |mailbox| {
+            mailbox.changes_made.pop_front().unwrap_or(Ok(()))?;
+            Ok(NewLabel {
+                remote_id: label,
+                name,
+                kind: LabelKind::User,
+                unread_count: 0,
+                color: color.map(|c| c.background.to_owned()),
+            })
+        })
+    }
+
+    /// Records it, answered from the same queue as [`Self::expect_change`].
+    fn delete_label(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        label: String,
+    ) -> ProviderFuture<()> {
+        self.answer(account, tokens, MailCall::DeleteLabel(label), |mailbox| {
+            mailbox.changes_made.pop_front().unwrap_or(Ok(()))
         })
     }
 
