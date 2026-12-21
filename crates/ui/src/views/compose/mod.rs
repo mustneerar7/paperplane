@@ -34,6 +34,7 @@ use crate::views::components::{
     RichEditorEvent, TextInput, TextInputEvent, choice, error_bar, format_bar, menu_entry,
 };
 use crate::views::layout::{SLIDE, h_flex, v_flex};
+use crate::views::send_off;
 use crate::views::settings::shown_name;
 use crate::window::{TITLE_BAR_HEIGHT, moves_window, report_focus, titlebar};
 
@@ -595,13 +596,21 @@ impl ComposeView {
             .variant(ButtonVariant::Primary)
             .disabled(!self.can_send(cx))
             .on_click(cx.listener(|this, _, window, cx| this.send(&SendMessage, window, cx)));
+        let rehearse = std::env::var_os("PAPERPLANE_SEND_OFF_BUTTON").map(|_| {
+            Button::new("rehearse-send-off")
+                .label("Play animation")
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let to = this.headers(cx).to.into_iter().next();
+                    send_off::rehearse(to.map(|to| to.email), window, cx);
+                }))
+        });
         moves_window(h_flex())
             .flex_none()
             .h(TITLE_BAR_HEIGHT)
             .px_4()
             .justify_end()
-            // Keeps a click on the button from moving the window.
-            .child(div().occlude().child(send))
+            // Keeps a click on a button from moving the window.
+            .child(h_flex().occlude().gap_2().children(rehearse).child(send))
     }
 
     fn error_bar(

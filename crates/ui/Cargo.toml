@@ -20,6 +20,10 @@ csscolorparser.workspace = true
 tracing.workspace = true
 unicode-segmentation.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }
 paperplane-core = { workspace = true, features = ["test-support"] }

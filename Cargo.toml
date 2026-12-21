@@ -81,6 +81,11 @@ toml = "1"
 # The default `v1` feature keeps the classic `Entry` API on the native macOS Keychain store.
 keyring = "4.2"
 
+# AppKit, for what GPUI does not offer of a window: the send-off's has no shadow and lets
+# clicks through. The versions GPUI builds with, so nothing new is compiled.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSResponder", "NSWindow", "objc2-core-foundation"] }
+
 # Errors, logging and paths.
 thiserror = "2"
 anyhow = "1"
