@@ -79,7 +79,7 @@ pub(crate) fn sidebar(account_menu: Entity<Dropdown>, cx: &App) -> impl IntoElem
 }
 
 fn labels_heading(expanded: bool, theme: &Theme) -> impl IntoElement {
-    let caret = icon(IconName::CaretDown, px(12.), theme.text_muted);
+    let caret = icon(IconName::CaretDown, px(11.), theme.text_muted);
     let caret = if expanded {
         caret
     } else {
@@ -94,7 +94,7 @@ fn labels_heading(expanded: bool, theme: &Theme) -> impl IntoElement {
         .px_2p5()
         .py_1()
         .rounded(px(6.))
-        .text_xs()
+        .text_size(px(11.))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.text_muted)
         .hover(move |style| style.bg(hover))

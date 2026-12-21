@@ -63,20 +63,25 @@ pub(crate) fn nav_item(
     h_flex()
         .id(id)
         .debug_selector(|| selector)
-        .gap_2p5()
+        .gap_2()
         .px_2p5()
-        .py_1p5()
+        .py_1()
         .rounded(px(6.))
-        .text_sm()
+        .text_size(px(13.))
         .text_color(color)
         .hover(move |style| style.bg(hover))
         .active(move |style| style.bg(pressed))
         .when(selected, |this| {
             this.bg(theme.surface).font_weight(FontWeight::MEDIUM)
         })
-        .child(icon_name.into().render(px(18.), color))
+        .child(icon_name.into().render(px(16.), color))
         .child(div().flex_1().min_w_0().truncate().child(label.into()))
         .when(unread > 0, |this| {
-            this.child(div().flex_none().text_xs().child(unread.to_string()))
+            this.child(
+                div()
+                    .flex_none()
+                    .text_size(px(11.))
+                    .child(unread.to_string()),
+            )
         })
 }
