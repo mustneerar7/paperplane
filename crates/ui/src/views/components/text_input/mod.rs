@@ -75,6 +75,7 @@ pub(crate) struct TextInput {
     editing: Editing,
     history: History<Editing>,
     placeholder: SharedString,
+    quiet_placeholder: bool,
     scroll_x: Pixels,
     is_selecting: bool,
     caret_visible: bool,
@@ -147,6 +148,7 @@ impl TextInput {
             editing: Editing::default(),
             history: History::default(),
             placeholder: SharedString::default(),
+            quiet_placeholder: false,
             scroll_x: px(0.),
             is_selecting: false,
             caret_visible: true,
@@ -159,6 +161,12 @@ impl TextInput {
 
     pub(crate) fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
         self.placeholder = placeholder.into();
+        self
+    }
+
+    /// Draws the placeholder smaller and fainter than the text that replaces it.
+    pub(crate) fn quiet_placeholder(mut self) -> Self {
+        self.quiet_placeholder = true;
         self
     }
 

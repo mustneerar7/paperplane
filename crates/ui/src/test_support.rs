@@ -126,6 +126,7 @@ pub(crate) fn inbox_message(id: &str, thread: &str, subject: &str) -> NewMessage
         size: 100,
         label_remote_ids: vec!["INBOX".to_owned()],
         reply_headers: ReplyHeaders::default(),
+        has_attachments: false,
     }
 }
 

@@ -172,6 +172,31 @@ impl ThreadAction {
     }
 }
 
+/// A color a new label can have. Gmail takes only colors from its own palette, each as a
+/// background with the text color that reads on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LabelColor {
+    pub background: &'static str,
+    pub text: &'static str,
+}
+
+impl LabelColor {
+    pub const PALETTE: [Self; 8] = [
+        Self::new("#fb4c2f", "#ffffff"),
+        Self::new("#ffad47", "#ffffff"),
+        Self::new("#fad165", "#000000"),
+        Self::new("#16a766", "#ffffff"),
+        Self::new("#43d692", "#ffffff"),
+        Self::new("#4a86e8", "#ffffff"),
+        Self::new("#a479e2", "#ffffff"),
+        Self::new("#f691b3", "#ffffff"),
+    ];
+
+    const fn new(background: &'static str, text: &'static str) -> Self {
+        Self { background, text }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NewLabel {
     pub remote_id: String,
@@ -199,6 +224,8 @@ pub struct ThreadSummary {
     pub recipients: String,
     /// Every label any of its messages has.
     pub labels: Vec<LabelId>,
+    /// Whether any of its messages has files attached.
+    pub has_attachments: bool,
 }
 
 impl ThreadSummary {
@@ -270,6 +297,9 @@ pub struct NewMessage {
     pub size: i64,
     pub label_remote_ids: Vec<String>,
     pub reply_headers: ReplyHeaders,
+    /// Whether files are attached. Where the provider only gives the message's outline, as Gmail
+    /// does for its list, this is a good guess from that.
+    pub has_attachments: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

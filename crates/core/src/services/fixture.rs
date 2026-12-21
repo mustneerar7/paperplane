@@ -125,6 +125,7 @@ pub(crate) fn mailbox(count: usize) -> Vec<NewMessage> {
                 vec![]
             },
             reply_headers: ReplyHeaders::default(),
+            has_attachments: false,
         })
         .collect()
 }

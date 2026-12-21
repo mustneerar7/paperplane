@@ -10,8 +10,8 @@ use crate::Inner;
 use crate::error::{CoreError, CoreResult};
 use crate::events::{CoreEvent, EventBus};
 use crate::model::{
-    AccountId, Label, MailChanges, MessageAttachment, MessageBatch, MessageBody, ProviderKind,
-    SyncState, SystemLabel, Thread, ThreadAction,
+    AccountId, Label, LabelColor, MailChanges, MessageAttachment, MessageBatch, MessageBody,
+    ProviderKind, SyncState, SystemLabel, Thread, ThreadAction,
 };
 use crate::ports::{AccountRepository, ComposeRepository, MailRepository, SyncStateRepository};
 use crate::provider::{AccessTokens, MailProvider, MessageFilter};
@@ -449,6 +449,24 @@ impl AccountSync {
             mail.change_thread(thread.summary.id, action)?;
             bus.emit(CoreEvent::MailChanged(account));
             Ok(())
+        })
+        .await
+    }
+
+    pub(crate) async fn create_label(
+        &self,
+        name: String,
+        color: Option<LabelColor>,
+    ) -> CoreResult<Label> {
+        let new = self
+            .provider
+            .create_label(self.account, self.tokens.clone(), name, color)
+            .await?;
+        let (account, mail, bus) = (self.account, self.mail.clone(), self.bus.clone());
+        blocking(move || {
+            let label = mail.add_label(account, &new)?;
+            bus.emit(CoreEvent::MailChanged(account));
+            Ok(label)
         })
         .await
     }

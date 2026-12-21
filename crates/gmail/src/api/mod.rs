@@ -10,7 +10,9 @@ use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE;
 use bytes::Bytes;
 use futures::future::try_join_all;
-use paperplane_core::{AccessTokens, AccountId, AuthError, CoreError, CoreResult, SystemLabel};
+use paperplane_core::{
+    AccessTokens, AccountId, AuthError, CoreError, CoreResult, LabelColor, SystemLabel,
+};
 use reqwest::header::CONTENT_TYPE;
 use reqwest::{RequestBuilder, Response, StatusCode, Url};
 use serde::Serialize;
@@ -24,7 +26,10 @@ pub use types::{
     GmailLabel, GmailMessage, GmailProfile, History, HistoryRecord, LabelChange, MessageChange,
     MessageRef, RawMessage, SendAs,
 };
-use types::{HistoryPage, LabelEdit, LabelList, MessagePage, Outgoing, SendAsList};
+use types::{
+    HistoryPage, LabelEdit, LabelList, MessagePage, NewGmailLabel, NewLabelColor, Outgoing,
+    SendAsList,
+};
 
 const MAILBOX_URL: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 
@@ -283,6 +288,26 @@ impl Mailbox {
         self.post(&["threads", id, "modify"], &body, "thread").await
     }
 
+    pub async fn create_label(
+        &self,
+        name: &str,
+        color: Option<LabelColor>,
+    ) -> CoreResult<GmailLabel> {
+        let body = NewGmailLabel {
+            name,
+            label_list_visibility: "labelShow",
+            message_list_visibility: "show",
+            color: color.map(|c| NewLabelColor {
+                background_color: c.background,
+                text_color: c.text,
+            }),
+        };
+        let request = |url| self.api.http.post(url).json(&body);
+        self.send(TIMEOUT, &["labels"], request, "new label")
+            .await?
+            .ok_or(CoreError::NotFound("mailbox"))
+    }
+
     pub async fn label_thread(&self, id: &str, label: &str) -> CoreResult<()> {
         let body = LabelEdit {
             add_label_ids: vec![label],
@@ -441,6 +466,8 @@ impl Mailbox {
                 StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN if !temporary => {
                     AuthError::Rejected.into()
                 }
+                // Gmail's answer when a label's name is taken.
+                StatusCode::CONFLICT => CoreError::AlreadyExists(detail),
                 _ if status.is_client_error() && !temporary => CoreError::Refused(detail),
                 _ => CoreError::Network(detail),
             });

@@ -14,8 +14,9 @@ pub struct GmailProfile {
 pub struct GmailLabel {
     pub id: String,
     pub name: String,
-    /// `system` or `user`.
-    #[serde(rename = "type")]
+    /// `system` or `user`. Gmail leaves it out of its reply to `labels.create`, so missing means
+    /// `user`.
+    #[serde(rename = "type", default)]
     pub kind: String,
     /// Only `labels.get` sends this, never `labels.list`.
     pub messages_unread: Option<i64>,
@@ -27,6 +28,24 @@ pub struct GmailLabel {
 #[serde(rename_all = "camelCase")]
 pub struct GmailLabelColor {
     pub background_color: Option<String>,
+}
+
+/// A label to make, shown in Gmail's label list and on the messages that have it.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct NewGmailLabel<'a> {
+    pub(super) name: &'a str,
+    pub(super) label_list_visibility: &'static str,
+    pub(super) message_list_visibility: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) color: Option<NewLabelColor>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct NewLabelColor {
+    pub(super) background_color: &'static str,
+    pub(super) text_color: &'static str,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -65,6 +84,15 @@ pub struct GmailMessage {
 }
 
 impl GmailMessage {
+    /// Files go in a `multipart/mixed` message beside its text, while one that only has text,
+    /// or pictures shown in it, is `multipart/alternative` or `multipart/related`. Gmail's
+    /// metadata has the type but not the parts, so this is the guess Gmail's own list makes.
+    pub fn has_attachments(&self) -> bool {
+        self.payload
+            .mime_type
+            .eq_ignore_ascii_case("multipart/mixed")
+    }
+
     pub fn header(&self, name: &str) -> Option<&str> {
         self.payload
             .headers
@@ -82,9 +110,12 @@ pub struct RawMessage {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Payload {
     #[serde(default)]
     headers: Vec<Header>,
+    #[serde(default)]
+    mime_type: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

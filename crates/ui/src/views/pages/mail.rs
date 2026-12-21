@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnimationExt, AnyElement, App, AppContext, Context, Entity, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Pixels, PromptLevel, Render, RenderOnce, SharedString,
+    IntoElement, ParentElement, Pixels, PromptLevel, Render, RenderOnce, Rgba, SharedString,
     SpringAnimation, StatefulInteractiveElement, Styled, Subscription, Task,
     UniformListScrollHandle, Window, div, px, uniform_list,
 };
@@ -17,7 +17,7 @@ use crate::actions::ToggleTheme;
 use crate::dates;
 use crate::store::{AppStore, Loadable};
 use crate::theme::Theme;
-use crate::views::components::{Button, ButtonVariant, Dropdown, IconName, NavIcon};
+use crate::views::components::{Button, ButtonVariant, Dropdown, IconName, NavIcon, icon};
 use crate::views::compose::ComposeView;
 use crate::views::label_menu::{LabelMenu, label_button};
 use crate::views::layout::{SLIDE, h_flex, page_layout, v_flex};
@@ -50,6 +50,14 @@ const WHO_GAP: Pixels = px(16.);
 /// The dot of an unread or starred thread, before all of that.
 const DOT_WIDTH: Pixels = px(7.);
 const DOT_GAP: Pixels = px(12.);
+/// Beside that dot, one for each of the thread's labels, in a column as wide as
+/// `MAX_LABEL_DOTS` of them (or fewer when the account has fewer labels), so senders line up.
+const LABEL_DOT: Pixels = px(6.);
+const LABEL_DOT_GAP: Pixels = px(3.);
+const MAX_LABEL_DOTS: usize = 3;
+const LABELS_GAP: Pixels = px(6.);
+/// The paperclip before the date of a thread with files.
+const ATTACHMENT_ICON: Pixels = px(12.);
 
 const ACTION_SIZE: Pixels = px(28.);
 const ACTIONS_GAP: Pixels = px(8.);
@@ -418,13 +426,29 @@ impl RenderOnce for Row {
         });
         let who = item.who();
         let subject = subject_label(item.subject());
+        let dots = match &item {
+            Item::Thread(thread) => label_dots(thread, &theme, cx),
+            Item::Draft(_) => vec![],
+        };
+        let column = label_column_width(cx);
+        let marks = column.map_or(DOT_WIDTH, |width| DOT_WIDTH + LABELS_GAP + width);
+        let labels = column.map(|width| label_column(&name, dots, width));
+        let clip = matches!(&item, Item::Thread(thread) if thread.has_attachments).then(|| {
+            let selector = format!("attachment-{name}");
+            icon(IconName::Paperclip, ATTACHMENT_ICON, theme.text_muted)
+                .debug_selector(|| selector)
+                .flex_none()
+        });
         let unread = matches!(&item, Item::Thread(thread) if thread.unread);
         // An unread thread's subject is bold too, so a star can take over its dot.
         let dot = match &item {
             Item::Thread(thread) if thread.starred => Some(theme.star),
             _ => unread.then_some(theme.text),
         };
-        let preview = (previews > 0.).then(|| preview(&name, item.preview(), previews, &theme));
+        let preview = (previews > 0.).then(|| {
+            let indent = marks + DOT_GAP + WHO_WIDTH + WHO_GAP;
+            preview(&name, item.preview(), indent, previews, &theme)
+        });
         // The dot is in the line of the subject, so it stays beside it when a preview follows.
         let dot = div()
             .debug_selector(|| format!("dot-{name}"))
@@ -448,18 +472,25 @@ impl RenderOnce for Row {
             )
             .child(div().flex_1().min_w_0().truncate().child(subject))
             .child(
-                div()
+                h_flex()
                     .flex_none()
+                    .gap_1()
                     .text_xs()
                     .font_weight(FontWeight::NORMAL)
                     .text_color(theme.text_muted)
+                    .children(clip)
                     .child(date),
             );
         let text = v_flex()
             .debug_selector(|| format!("text-{name}"))
             .flex_1()
             .min_w_0()
-            .child(h_flex().gap(DOT_GAP).child(dot).child(title))
+            .child(
+                h_flex()
+                    .gap(DOT_GAP)
+                    .child(h_flex().gap(LABELS_GAP).child(dot).children(labels))
+                    .child(title),
+            )
             .children(preview);
         h_flex()
             .id(selector.clone())
@@ -495,11 +526,11 @@ impl RenderOnce for Row {
     }
 }
 
-fn preview(name: &str, text: SharedString, shown: f32, theme: &Theme) -> gpui::Div {
+fn preview(name: &str, text: SharedString, indent: Pixels, shown: f32, theme: &Theme) -> gpui::Div {
     // Held at the bottom, so the text slides out from under the subject as this grows.
     div()
         .relative()
-        .ml(DOT_WIDTH + DOT_GAP + WHO_WIDTH + WHO_GAP)
+        .ml(indent)
         .h(PREVIEW_HEIGHT * shown)
         .overflow_hidden()
         .opacity(shown)
@@ -605,9 +636,51 @@ fn thread_actions(
         .into_iter()
         .flatten()
         .map(IntoElement::into_any_element)
-        .chain(label_button(thread, ACTION_SIZE, menu, cx))
+        .chain([label_button(thread, ACTION_SIZE, menu, cx)])
         .chain([star, read].map(IntoElement::into_any_element))
         .collect()
+}
+
+/// The width of the column of label dots before the sender, none when the account has no labels
+/// of its own.
+fn label_column_width(cx: &App) -> Option<Pixels> {
+    let store = AppStore::global(cx);
+    let own = store
+        .read(cx)
+        .labels()
+        .iter()
+        .filter(|l| l.system().is_none());
+    let slots = own.count().min(MAX_LABEL_DOTS);
+    (slots > 0).then(|| LABEL_DOT * slots as f32 + LABEL_DOT_GAP * (slots - 1) as f32)
+}
+
+fn label_column(name: &str, dots: Vec<gpui::Div>, width: Pixels) -> gpui::Div {
+    let selector = format!("label-dots-{name}");
+    h_flex()
+        .when(!dots.is_empty(), |this| this.debug_selector(|| selector))
+        .flex_none()
+        .w(width)
+        .gap(LABEL_DOT_GAP)
+        .children(dots.into_iter().take(MAX_LABEL_DOTS))
+}
+
+/// A dot in each of the thread's own labels' colors, in the sidebar's order.
+fn label_dots(thread: &ThreadSummary, theme: &Theme, cx: &App) -> Vec<gpui::Div> {
+    let store = AppStore::global(cx);
+    let labels = store.read(cx).labels().iter();
+    let own = labels.filter(|l| l.system().is_none() && thread.labels.contains(&l.id));
+    own.map(|label| {
+        let color = label
+            .color
+            .as_deref()
+            .and_then(|hex| Rgba::try_from(hex).ok());
+        div()
+            .flex_none()
+            .size(LABEL_DOT)
+            .rounded_full()
+            .bg(color.map_or(theme.text_muted, Into::into))
+    })
+    .collect()
 }
 
 fn sliding_actions(buttons: Vec<AnyElement>, shown: f32) -> gpui::Div {
@@ -637,7 +710,9 @@ mod tests {
     use futures::executor::block_on;
     use gpui::{Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point};
     use paperplane_core::test_support::{FakeMailProvider, MailCall};
-    use paperplane_core::{AccountId, Address, AuthError, CoreError, MessageBody, RichDoc};
+    use paperplane_core::{
+        AccountId, Address, AuthError, CoreError, LabelColor, MessageBody, NewMessage, RichDoc,
+    };
 
     use super::*;
     use crate::store::{LoginState, StoreEvent, SyncProblem};
@@ -654,7 +729,10 @@ mod tests {
         let [dot, who, preview] =
             ["dot-1", "who-1", "preview-1"].map(|part| cx.debug_bounds(part).unwrap());
         assert_eq!(who.size.width, WHO_WIDTH);
-        assert_eq!(who.left(), dot.right() + DOT_GAP);
+        let labels = cx.debug_bounds("label-dots-1");
+        assert!(labels.is_none(), "an unlabeled thread shows no label dots");
+        // The account has one label of its own, so the column has room for one dot.
+        assert_eq!(who.left(), dot.right() + LABELS_GAP + LABEL_DOT + DOT_GAP);
         assert_eq!(preview.left(), who.right() + WHO_GAP, "under the subject");
         let apart = dot.center().y - who.center().y;
         assert!(
@@ -732,6 +810,36 @@ mod tests {
         let after = cx.debug_bounds(row).unwrap();
         assert_eq!(after.size.height, px(40.));
         assert!((after.top() - before.top()).abs() < px(1.));
+    }
+
+    #[gpui::test]
+    async fn a_thread_with_files_shows_a_paperclip_by_its_date(cx: &mut TestAppContext) {
+        let files = NewMessage {
+            has_attachments: true,
+            ..inbox_message("m1", "t1", "Photos")
+        };
+        let messages = vec![inbox_message("m0", "t0", "Hello"), files];
+        let (core, _provider) = core_with_mail(&["ada@example.com"], messages);
+        let store = start(cx, core);
+        let (_root, cx) = cx.add_window_view(RootView::new);
+        wait_for_threads(cx, &store, 2).await;
+        cx.run_until_parked();
+        let (with, without) = store.read_with(cx, |store, _| {
+            let Loadable::Ready(threads) = store.threads_state() else {
+                unreachable!("the threads are loaded")
+            };
+            let with = threads.iter().find(|t| t.has_attachments).unwrap().id;
+            let without = threads.iter().find(|t| !t.has_attachments).unwrap().id;
+            (with.get(), without.get())
+        });
+        let selector = |part: &str, id: i64| -> &'static str { format!("{part}-{id}").leak() };
+        let clip = cx.debug_bounds(selector("attachment", with)).unwrap();
+        assert!(cx.debug_bounds(selector("attachment", without)).is_none());
+        let row = cx.debug_bounds(selector("thread", with)).unwrap();
+        assert!(
+            clip.right() > row.center().x,
+            "it is at the right edge, by the date"
+        );
     }
 
     async fn inbox(
@@ -986,6 +1094,12 @@ mod tests {
             cx.debug_bounds("label-menu").is_some(),
             "it stays open for another"
         );
+        let [dots, dot, who] =
+            ["label-dots-1", "dot-1", "who-1"].map(|part| cx.debug_bounds(part).unwrap());
+        assert!(
+            dot.right() < dots.left() && dots.right() < who.left(),
+            "the row shows its label beside its dot, before the sender"
+        );
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut calls = vec![];
         while calls.is_empty() {
@@ -1006,6 +1120,97 @@ mod tests {
         point_at(cx, "label-INBOX");
         assert!(cx.debug_bounds("label-menu").is_none());
         assert!(cx.debug_bounds("labels-1").is_none());
+    }
+
+    #[gpui::test]
+    async fn a_new_labels_color_is_picked_from_a_strip_beside_its_name(cx: &mut TestAppContext) {
+        let (_store, provider, cx) = inbox(cx, 1).await;
+        point_at(cx, "thread-1");
+        point_at(cx, "labels-1");
+        click(cx, "new-label-entry");
+        let swatch = cx.debug_bounds("new-label-color").unwrap();
+        let form = cx.debug_bounds("new-label").unwrap();
+        assert_eq!(
+            swatch.right(),
+            form.right(),
+            "the color is right of the name"
+        );
+        assert!(cx.debug_bounds("label-colors").is_none());
+
+        point_at(cx, "new-label-color");
+        let strip = cx
+            .debug_bounds("label-colors")
+            .expect("pointing opens the strip");
+        assert!(strip.top() > swatch.bottom() && strip.top() < swatch.bottom() + px(8.));
+        assert_eq!(strip.right(), swatch.right());
+
+        click(cx, "label-color-3");
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("label-colors").is_none(),
+            "a pick closes it"
+        );
+        assert!(cx.debug_bounds("label-menu").is_some(), "but not the menu");
+        provider.take_calls();
+        cx.simulate_input("Trips");
+        cx.simulate_keystrokes("enter");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            assert!(Instant::now() < deadline, "the label was never made");
+            cx.run_until_parked();
+            let calls = provider.take_calls();
+            if let Some(MailCall::CreateLabel(name, color)) = calls
+                .into_iter()
+                .find(|call| matches!(call, MailCall::CreateLabel(..)))
+            {
+                assert_eq!(name, "Trips");
+                assert_eq!(color, Some(LabelColor::PALETTE[3]));
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[gpui::test]
+    async fn a_label_made_from_the_menu_goes_on_the_thread(cx: &mut TestAppContext) {
+        let (store, provider, cx) = inbox(cx, 2).await;
+        point_at(cx, "thread-1");
+        point_at(cx, "labels-1");
+        click(cx, "new-label-entry");
+        assert!(cx.debug_bounds("new-label").is_some());
+        // Typing takes a while, and the pointer may wander off meanwhile.
+        point_at(cx, "label-INBOX");
+        assert!(
+            cx.debug_bounds("new-label").is_some(),
+            "what was typed is kept"
+        );
+        provider.take_calls();
+        cx.simulate_input("Trips");
+        cx.simulate_keystrokes("enter");
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut calls = vec![];
+        while calls.len() < 2 {
+            assert!(
+                Instant::now() < deadline,
+                "the label was never made and used"
+            );
+            cx.run_until_parked();
+            let taken = provider.take_calls().into_iter();
+            calls
+                .extend(taken.filter(|call| {
+                    matches!(call, MailCall::CreateLabel(..) | MailCall::Label(..))
+                }));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(matches!(&calls[0], MailCall::CreateLabel(name, Some(_)) if name == "Trips"));
+        let label = MailCall::Label("t1".to_owned(), "Label_Trips".to_owned(), true);
+        assert_eq!(calls[1], label);
+        assert!(cx.debug_bounds("label-menu").is_none());
+        cx.condition(&store, |store, _| {
+            store.labels().iter().any(|l| l.remote_id == "Label_Trips")
+        })
+        .await;
     }
 
     #[gpui::test]

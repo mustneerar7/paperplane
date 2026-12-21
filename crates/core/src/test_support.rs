@@ -11,10 +11,10 @@ use futures::channel::oneshot;
 use crate::error::{CoreError, CoreResult};
 use crate::model::{
     Account, AccountId, AccountStatus, Attachment, Contact, ContactUse, Draft, DraftAttachment,
-    DraftAttachmentId, DraftId, Label, LabelId, MailChanges, MessageBatch, MessageBody,
-    MessageHeader, MessageId, MessageKind, NewAccount, NewLabel, NewMessage, ProviderKind, RichDoc,
-    SavedDraft, Secret, SettingKey, Signature, SignatureId, SyncState, SystemLabel, Thread,
-    ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
+    DraftAttachmentId, DraftId, Label, LabelColor, LabelId, LabelKind, MailChanges, MessageBatch,
+    MessageBody, MessageHeader, MessageId, MessageKind, NewAccount, NewLabel, NewMessage,
+    ProviderKind, RichDoc, SavedDraft, Secret, SettingKey, Signature, SignatureId, SyncState,
+    SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
 };
 use crate::ports::{
     AccountRepository, ComposeRepository, MailRepository, SecretStore, SettingsRepository,
@@ -253,6 +253,7 @@ impl MailState {
                 sender: sender.unwrap_or_default(),
                 recipients: self.messages[newest].1.to_addrs.clone(),
                 labels,
+                has_attachments: own.iter().any(|i| self.messages[*i].1.has_attachments),
             },
             messages: own.into_iter().map(|i| self.header(i)).collect(),
         })
@@ -321,6 +322,28 @@ impl MailRepository for InMemoryMail {
             state.labels.push((account, label));
         }
         Ok(())
+    }
+
+    fn add_label(&self, account: AccountId, label: &NewLabel) -> CoreResult<Label> {
+        let mut labels: Vec<NewLabel> = self
+            .list_labels(account)?
+            .into_iter()
+            .filter(|l| l.remote_id != label.remote_id)
+            .map(|l| NewLabel {
+                remote_id: l.remote_id,
+                name: l.name,
+                kind: l.kind,
+                unread_count: l.unread_count,
+                color: l.color,
+            })
+            .collect();
+        labels.push(label.clone());
+        self.replace_labels(account, &labels)?;
+        let stored = self.list_labels(account)?.into_iter();
+        stored
+            .into_iter()
+            .find(|l| l.remote_id == label.remote_id)
+            .ok_or(CoreError::NotFound("label"))
     }
 
     fn upsert_messages(&self, account: AccountId, batch: &MessageBatch) -> CoreResult<()> {
@@ -899,6 +922,8 @@ pub enum MailCall {
     Change(String, String, ThreadAction),
     /// The thread, the label, and whether it goes on or comes off.
     Label(String, String, bool),
+    /// The name and color of a label made.
+    CreateLabel(String, Option<LabelColor>),
 }
 
 impl FakeMailbox {
@@ -1157,6 +1182,28 @@ impl MailProvider for FakeMailProvider {
         let call = MailCall::Change(thread, newest_message, action);
         self.answer(account, tokens, call, |mailbox| {
             mailbox.changes_made.pop_front().unwrap_or(Ok(()))
+        })
+    }
+
+    /// Records it, answered from the same queue as [`Self::expect_change`]. The label made
+    /// has the remote id `Label_` and its name.
+    fn create_label(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        name: String,
+        color: Option<LabelColor>,
+    ) -> ProviderFuture<NewLabel> {
+        let call = MailCall::CreateLabel(name.clone(), color);
+        self.answer(account, tokens, call, move |mailbox| {
+            mailbox.changes_made.pop_front().unwrap_or(Ok(()))?;
+            Ok(NewLabel {
+                remote_id: format!("Label_{name}"),
+                name,
+                kind: LabelKind::User,
+                unread_count: 0,
+                color: color.map(|c| c.background.to_owned()),
+            })
         })
     }
 

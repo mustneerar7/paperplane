@@ -7,12 +7,13 @@ use gpui::{
 
 use paperplane_core::SystemLabel;
 
-use crate::actions::{ShowDrafts, ShowImportant, ShowInbox, ShowSent};
+use crate::actions::{NewLabel, ShowDrafts, ShowImportant, ShowInbox, ShowSent};
 use crate::store::{AppStore, Loadable, StoreEvent};
 use crate::theme::{BODY_FONT, Theme};
 use crate::views::account_menu::account_menu;
 use crate::views::components::Dropdown;
 use crate::views::layout::{h_flex, v_flex};
+use crate::views::new_label::{NewLabelEvent, NewLabelForm};
 use crate::views::pages::{MailPage, welcome_page};
 use crate::views::sidebar::sidebar;
 use crate::window::report_focus;
@@ -25,6 +26,8 @@ pub(crate) struct RootView {
     account_menu: Entity<Dropdown>,
     last_message: Option<SharedString>,
     forget_message: Task<()>,
+    /// The form under the sidebar's Labels heading, while it is open.
+    new_label: Option<(Entity<NewLabelForm>, Subscription)>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -54,8 +57,30 @@ impl RootView {
             account_menu: cx.new(|cx| account_menu(window, cx)),
             last_message: None,
             forget_message: Task::ready(()),
+            new_label: None,
             _subscriptions: vec![messages, observe],
         }
+    }
+
+    fn new_label(&mut self, _: &NewLabel, window: &mut Window, cx: &mut Context<Self>) {
+        AppStore::global(cx).update(cx, |store, cx| {
+            if !store.labels_expanded() {
+                store.set_labels_expanded(true, cx);
+            }
+        });
+        if self.new_label.is_none() {
+            let form = cx.new(|cx| NewLabelForm::new(window, cx));
+            let done = cx.subscribe_in(&form, window, |this, _, _: &NewLabelEvent, window, cx| {
+                this.new_label = None;
+                this.focus_handle.focus(window, cx);
+                cx.notify();
+            });
+            self.new_label = Some((form, done));
+        }
+        if let Some((form, _)) = &self.new_label {
+            form.update(cx, |form, cx| form.focus(window, cx));
+        }
+        cx.notify();
     }
 }
 
@@ -114,12 +139,16 @@ impl Render for RootView {
             .on_action(|_: &ShowSent, _, cx| show_label(SystemLabel::Sent, cx))
             .on_action(|_: &ShowImportant, _, cx| show_label(SystemLabel::Important, cx))
             .on_action(|_: &ShowDrafts, _, cx| show_label(SystemLabel::Draft, cx))
+            .on_action(cx.listener(Self::new_label))
             .size_full()
             .items_start()
             .bg(theme.background)
             .text_color(theme.text)
             .font_family(BODY_FONT)
-            .children(signed_in.then(|| sidebar(self.account_menu.clone(), cx)))
+            .children(signed_in.then(|| {
+                let form = self.new_label.as_ref().map(|(form, _)| form.clone());
+                sidebar(self.account_menu.clone(), form, cx)
+            }))
             .child(content)
     }
 }
@@ -204,6 +233,48 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
         }
+    }
+
+    #[gpui::test]
+    async fn the_plus_beside_labels_makes_a_label_or_says_why_not(cx: &mut TestAppContext) {
+        let messages = vec![inbox_message("m1", "t1", "Hello")];
+        let (core, _provider) = core_with_mail(&["ada@example.com"], messages);
+        let store = start(cx, core);
+        let (_root, cx) = cx.add_window_view(RootView::new);
+        wait_for_threads(cx, &store, 1).await;
+        let shown = |cx: &mut gpui::VisualTestContext, selector| {
+            cx.run_until_parked();
+            cx.debug_bounds(selector).is_some()
+        };
+
+        click(cx, "new-label-button");
+        assert!(shown(cx, "new-label"));
+        cx.simulate_keystrokes("escape");
+        assert!(!shown(cx, "new-label"));
+        assert!(shown(cx, "label-Label_7"), "the labels did not fold");
+
+        click(cx, "new-label-button");
+        cx.simulate_input("receipts");
+        cx.simulate_keystrokes("enter");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !shown(cx, "new-label-error") {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the name was never refused"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+
+        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_input("Trips");
+        assert!(!shown(cx, "new-label-error"), "typing clears it");
+        cx.simulate_keystrokes("enter");
+        cx.condition(&store, |store, _| {
+            store.labels().iter().any(|l| l.name == "Trips")
+        })
+        .await;
+        assert!(!shown(cx, "new-label"));
+        assert!(shown(cx, "label-Label_Trips"));
     }
 
     #[gpui::test]

@@ -25,9 +25,9 @@ pub use compose::{
     Address, Contact, ContactUse, Draft, DraftId, ReplyContext, SavedDraft, SendCheck,
 };
 pub use mail::{
-    Label, LabelId, LabelKind, MailChanges, MessageBatch, MessageBody, MessageHeader, MessageId,
-    NewLabel, NewMessage, ReplyHeaders, SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor,
-    ThreadId, ThreadSummary,
+    Label, LabelColor, LabelId, LabelKind, MailChanges, MessageBatch, MessageBody, MessageHeader,
+    MessageId, NewLabel, NewMessage, ReplyHeaders, SyncState, SystemLabel, Thread, ThreadAction,
+    ThreadCursor, ThreadId, ThreadSummary,
 };
 pub(crate) use reply::Original;
 pub use reply::{Answer, CarriedFiles, ReplyKind};

@@ -5,8 +5,8 @@ use std::collections::HashMap;
 
 use gpui::{Context, Task};
 use paperplane_core::{
-    Account, AccountId, AccountStatus, AuthError, CoreError, CoreResult, Label, LabelId,
-    SavedDraft, SystemLabel, ThreadAction, ThreadId, ThreadSummary,
+    Account, AccountId, AccountStatus, AuthError, CoreError, CoreResult, CoreTask, Label,
+    LabelColor, LabelId, SavedDraft, SystemLabel, ThreadAction, ThreadId, ThreadSummary,
 };
 
 use super::{AppStore, Loadable};
@@ -273,6 +273,16 @@ impl AppStore {
             }
             !label.is_some_and(|label| action.leaves(label))
         });
+    }
+
+    /// Makes a label in the selected account. It shows in the sidebar once stored.
+    pub(crate) fn create_label(
+        &self,
+        name: String,
+        color: Option<LabelColor>,
+    ) -> Option<CoreTask<Label>> {
+        let account = self.mail.account?;
+        Some(self.core.mail().create_label(account, name, color))
     }
 
     /// Puts `label` on the thread or takes it off, showing it at once.

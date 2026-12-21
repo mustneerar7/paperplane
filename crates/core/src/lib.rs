@@ -28,12 +28,12 @@ pub use events::{CoreEvent, EventBus, EventReceiver, EventRecvError};
 pub use model::{
     Account, AccountId, AccountStatus, Address, Answer, Appearance, Attachment, Avatar, Block,
     BlockKind, BlockRole, CarriedFiles, Contact, ContactUse, Draft, DraftAttachment,
-    DraftAttachmentId, DraftId, Label, LabelId, LabelKind, ListCounter, MAX_ATTACHMENTS_SIZE,
-    MAX_LIST_DEPTH, MailChanges, Marks, MessageAttachment, MessageBatch, MessageBody,
-    MessageHeader, MessageId, MessageKind, NewAccount, NewLabel, NewMessage, ProviderKind,
-    ReplyContext, ReplyHeaders, ReplyKind, RichDoc, Run, RunStyle, SavedDraft, Secret, SendCheck,
-    SettingKey, Signature, SignatureId, SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor,
-    ThreadId, ThreadSummary, Timestamp, is_link_target,
+    DraftAttachmentId, DraftId, Label, LabelColor, LabelId, LabelKind, ListCounter,
+    MAX_ATTACHMENTS_SIZE, MAX_LIST_DEPTH, MailChanges, Marks, MessageAttachment, MessageBatch,
+    MessageBody, MessageHeader, MessageId, MessageKind, NewAccount, NewLabel, NewMessage,
+    ProviderKind, ReplyContext, ReplyHeaders, ReplyKind, RichDoc, Run, RunStyle, SavedDraft,
+    Secret, SendCheck, SettingKey, Signature, SignatureId, SyncState, SystemLabel, Thread,
+    ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp, is_link_target,
 };
 pub use ports::{
     AccountRepository, ComposeRepository, MailRepository, SecretStore, SettingsRepository,

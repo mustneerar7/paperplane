@@ -11,8 +11,8 @@ use std::time::Instant;
 
 use crate::error::CoreResult;
 use crate::model::{
-    AccountId, MailChanges, MessageBody, NewAccount, NewLabel, NewMessage, ProviderKind, Secret,
-    SystemLabel, ThreadAction,
+    AccountId, LabelColor, MailChanges, MessageBody, NewAccount, NewLabel, NewMessage,
+    ProviderKind, Secret, SystemLabel, ThreadAction,
 };
 
 /// What provider methods return: a `Send` future that owns everything it needs.
@@ -183,6 +183,16 @@ pub trait MailProvider: Send + Sync {
         newest_message: String,
         action: ThreadAction,
     ) -> ProviderFuture<()>;
+
+    /// Makes a label for the user, and returns it as the provider stored it. Fails with
+    /// `CoreError::AlreadyExists` if the name is taken.
+    fn create_label(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        name: String,
+        color: Option<LabelColor>,
+    ) -> ProviderFuture<NewLabel>;
 
     /// Puts the label with this remote id on every message of a thread, or takes it off them
     /// all. Fails like [`MailProvider::change_thread`].

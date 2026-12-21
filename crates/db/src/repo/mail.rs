@@ -25,7 +25,7 @@ use crate::schema::{bodies, labels, message_attachments, message_labels, message
 // Ties go by ascending id because that is the order the index already has.
 const LIST_THREADS: &str = "
     SELECT t.id, t.subject, t.snippet, t.last_message_at, t.unread, t.starred, t.sender,
-           t.recipients
+           t.recipients, t.has_attachments
     FROM threads t
     WHERE t.account_id = ?1
       AND t.last_message_at <= ?3
@@ -71,6 +71,17 @@ const ROLL_UP_THREAD: &str = "
             CROSS JOIN message_labels ml ON ml.message_id = m.id
             CROSS JOIN labels l ON l.id = ml.label_id AND l.remote_id = ?3
             WHERE m.thread_id = ?1
+        ),
+        has_attachments = EXISTS (
+            SELECT 1 FROM messages m
+            LEFT JOIN bodies b ON b.message_id = m.id
+            WHERE m.thread_id = ?1 AND CASE WHEN coalesce(b.attachments_known, 0)
+                THEN EXISTS (
+                    SELECT 1 FROM message_attachments a
+                    WHERE a.message_id = m.id AND NOT a.inline
+                )
+                ELSE m.has_attachments
+            END
         )
     WHERE id = ?1";
 
@@ -93,27 +104,22 @@ impl DieselMail {
                 }
             }
             for label in new {
-                diesel::insert_into(labels::table)
-                    .values(NewLabelRow {
-                        account_id: account.get(),
-                        remote_id: &label.remote_id,
-                        name: &label.name,
-                        kind: kind_to_str(label.kind),
-                        unread_count: label.unread_count,
-                        color: label.color.as_deref(),
-                    })
-                    .on_conflict((labels::account_id, labels::remote_id))
-                    .do_update()
-                    .set((
-                        labels::name.eq(excluded(labels::name)),
-                        labels::kind.eq(excluded(labels::kind)),
-                        labels::unread_count.eq(excluded(labels::unread_count)),
-                        labels::color.eq(excluded(labels::color)),
-                    ))
-                    .execute(conn)?;
+                upsert_label(conn, account, label)?;
             }
             Ok(())
         })
+    }
+
+    fn write_label(&self, account: AccountId, new: &NewLabel) -> Result<Label, DbError> {
+        let mut conn = self.pool.get()?;
+        let row = conn.immediate_transaction(|conn| {
+            let id = upsert_label(conn, account, new)?;
+            labels::table
+                .find(id)
+                .select(LabelRow::as_select())
+                .first(conn)
+        })?;
+        row_to_label(row)
     }
 
     fn write_messages(&self, account: AccountId, batch: &MessageBatch) -> Result<(), DbError> {
@@ -438,7 +444,7 @@ impl DieselMail {
     ) -> Result<bool, DbError> {
         let mut conn = self.pool.get()?;
         conn.immediate_transaction(|conn| {
-            let Some((id, _)) = find_message(conn, account.get(), message)? else {
+            let Some((id, thread)) = find_message(conn, account.get(), message)? else {
                 return Ok(false);
             };
             // Not REPLACE, which would reset `attachments_known`.
@@ -459,6 +465,7 @@ impl DieselMail {
                 .execute(conn)?;
             if let Some(attachments) = &body.attachments {
                 write_attachments(conn, id, attachments)?;
+                roll_up_thread(conn, thread)?;
             }
             diesel::update(messages::table.find(id))
                 .set(messages::has_body.eq(true))
@@ -472,6 +479,10 @@ impl DieselMail {
 impl MailRepository for DieselMail {
     fn replace_labels(&self, account: AccountId, labels: &[NewLabel]) -> CoreResult<()> {
         Ok(self.write_labels(account, labels)?)
+    }
+
+    fn add_label(&self, account: AccountId, label: &NewLabel) -> CoreResult<Label> {
+        Ok(self.write_label(account, label)?)
     }
 
     fn upsert_messages(&self, account: AccountId, batch: &MessageBatch) -> CoreResult<()> {
@@ -713,6 +724,7 @@ fn upsert_message(
             reply_to: &message.reply_headers.reply_to,
             message_id_header: &message.reply_headers.message_id,
             references_header: &message.reply_headers.references,
+            has_attachments: message.has_attachments,
         })
         .on_conflict((messages::account_id, messages::remote_id))
         .do_update()
@@ -727,8 +739,35 @@ fn upsert_message(
             messages::reply_to.eq(excluded(messages::reply_to)),
             messages::message_id_header.eq(excluded(messages::message_id_header)),
             messages::references_header.eq(excluded(messages::references_header)),
+            messages::has_attachments.eq(excluded(messages::has_attachments)),
         ))
         .returning(messages::id)
+        .get_result(conn)
+}
+
+fn upsert_label(
+    conn: &mut SqliteConnection,
+    account: AccountId,
+    label: &NewLabel,
+) -> QueryResult<i64> {
+    diesel::insert_into(labels::table)
+        .values(NewLabelRow {
+            account_id: account.get(),
+            remote_id: &label.remote_id,
+            name: &label.name,
+            kind: kind_to_str(label.kind),
+            unread_count: label.unread_count,
+            color: label.color.as_deref(),
+        })
+        .on_conflict((labels::account_id, labels::remote_id))
+        .do_update()
+        .set((
+            labels::name.eq(excluded(labels::name)),
+            labels::kind.eq(excluded(labels::kind)),
+            labels::unread_count.eq(excluded(labels::unread_count)),
+            labels::color.eq(excluded(labels::color)),
+        ))
+        .returning(labels::id)
         .get_result(conn)
 }
 
@@ -815,6 +854,7 @@ fn row_to_summary(row: ThreadRow, labels: Vec<LabelId>) -> ThreadSummary {
         sender: row.sender,
         recipients: row.recipients,
         labels,
+        has_attachments: row.has_attachments,
     }
 }
 
@@ -880,6 +920,7 @@ mod tests {
             size: 100,
             label_remote_ids: strings(labels),
             reply_headers: ReplyHeaders::default(),
+            has_attachments: false,
         }
     }
 
@@ -1148,6 +1189,26 @@ mod tests {
     }
 
     #[test]
+    fn an_added_label_joins_the_others_and_keeps_its_id() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let mail = db.mail();
+        mail.replace_labels(account, &[label("INBOX", "INBOX", LabelKind::System)])
+            .unwrap();
+        let mut trips = label("Label_9", "Trips", LabelKind::User);
+        trips.color = Some("#4a86e8".to_owned());
+        let added = mail.add_label(account, &trips).unwrap();
+        assert_eq!(
+            (added.name.as_str(), added.color.as_deref()),
+            ("Trips", Some("#4a86e8"))
+        );
+        assert_eq!(mail.list_labels(account).unwrap().len(), 2);
+        trips.name = "Travel".to_owned();
+        let renamed = mail.add_label(account, &trips).unwrap();
+        assert_eq!((renamed.id, renamed.name.as_str()), (added.id, "Travel"));
+    }
+
+    #[test]
     fn a_label_goes_on_every_message_of_a_thread_and_comes_off_them_all() {
         let db = Database::open_in_memory().unwrap();
         let account = add_account(&db, "a@example.com");
@@ -1331,6 +1392,48 @@ mod tests {
                 .unwrap();
             assert_eq!(stored().attachments, Some(list));
         }
+    }
+
+    #[test]
+    fn a_thread_has_files_by_its_outline_until_its_body_lists_them() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let mail = db.mail();
+        let files = NewMessage {
+            has_attachments: true,
+            ..message("2", "t1", 2000, &["INBOX"])
+        };
+        mail.upsert_messages(
+            account,
+            &batch(&[message("1", "t1", 1000, &["INBOX"]), files]),
+        )
+        .unwrap();
+        let marked = || inbox(&db, account)[0].has_attachments;
+        assert!(marked(), "one of its messages looks like it has files");
+
+        let picture = MessageAttachment {
+            position: 0,
+            file: Attachment {
+                name: "logo.png".to_owned(),
+                mime_type: "image/png".to_owned(),
+                size: 7,
+            },
+            inline: true,
+        };
+        let listing = |attachments| MessageBody {
+            attachments: Some(attachments),
+            ..body("tea")
+        };
+        mail.set_body(account, "2", &listing(vec![picture.clone()]))
+            .unwrap();
+        assert!(!marked(), "a picture in the text is not a file");
+
+        let file = MessageAttachment {
+            inline: false,
+            ..picture
+        };
+        mail.set_body(account, "1", &listing(vec![file])).unwrap();
+        assert!(marked(), "a message the outline missed has one");
     }
 
     #[test]

@@ -158,8 +158,8 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let mut conn = db.pool.get().unwrap();
         // Back to before `add_thread_starred`, undoing the compose tables, signatures,
-        // attachments, thread senders and label colors that came after it.
-        for _ in 0..6 {
+        // attachments, thread senders, label colors and attachment flags that came after it.
+        for _ in 0..7 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         conn.batch_execute(ONE_MESSAGE).unwrap();
@@ -178,9 +178,9 @@ mod tests {
     fn bodies_from_before_attachments_do_not_know_theirs() {
         let db = Database::open_in_memory().unwrap();
         let mut conn = db.pool.get().unwrap();
-        // Back to before `add_attachments`, undoing the thread senders and label colors that
-        // came after it.
-        for _ in 0..3 {
+        // Back to before `add_attachments`, undoing the thread senders, label colors and
+        // attachment flags that came after it.
+        for _ in 0..4 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         conn.batch_execute(ONE_MESSAGE).unwrap();
@@ -193,8 +193,9 @@ mod tests {
     fn threads_from_before_senders_were_kept_name_theirs() {
         let db = Database::open_in_memory().unwrap();
         let mut conn = db.pool.get().unwrap();
-        // Back to before `add_thread_sender`, undoing the label colors that came after it.
-        for _ in 0..2 {
+        // Back to before `add_thread_sender`, undoing the label colors and attachment flags
+        // that came after it.
+        for _ in 0..3 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         conn.batch_execute(ONE_MESSAGE).unwrap();
@@ -218,6 +219,29 @@ mod tests {
             query_text(&mut conn, people),
             "b@example.com|a@example.com;|c@example.com"
         );
+    }
+
+    #[test]
+    fn threads_with_files_already_downloaded_are_marked() {
+        let db = Database::open_in_memory().unwrap();
+        let mut conn = db.pool.get().unwrap();
+        conn.revert_last_migration(MIGRATIONS).unwrap();
+        conn.batch_execute(ONE_MESSAGE).unwrap();
+        // A second thread whose only file is a picture shown in its text.
+        conn.batch_execute(
+            "INSERT INTO threads (id, account_id, remote_id, subject, snippet, last_message_at)
+                 VALUES (2, 1, 't2', 'Dinner', 'Seven?', 2000);
+             INSERT INTO messages (id, account_id, thread_id, remote_id, from_addr, to_addrs,
+                                   subject, date, snippet, size)
+                 VALUES (2, 1, 2, 'm2', 'b@example.com', 'a@example.com', 'Dinner', 2000,
+                         'Seven?', 10);
+             INSERT INTO message_attachments VALUES (1, 0, 'menu.pdf', 'application/pdf', 5, 0);
+             INSERT INTO message_attachments VALUES (2, 0, 'logo.png', 'image/png', 5, 1);",
+        )
+        .unwrap();
+        conn.run_pending_migrations(MIGRATIONS).unwrap();
+        let marked = "SELECT group_concat(id) + 0 AS v FROM threads WHERE has_attachments";
+        assert_eq!(query_int(&mut conn, marked), 1);
     }
 
     #[test]

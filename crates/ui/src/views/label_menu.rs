@@ -1,15 +1,17 @@
 //! The Label button among a thread's actions in the list, and the menu of the account's own
 //! labels that opens while the pointer is on it. Each entry shows the label's color and a tick
 //! when the thread has it; a click puts it on or takes it off and leaves the menu open, so
-//! several can be picked in a row.
+//! several can be picked in a row. Its last entry opens a form for a new label, which goes on
+//! the thread once made.
 
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Anchor, AnchoredPositionMode, AnyElement, App, Bounds, Context, Entity, FontWeight,
+    Anchor, AnchoredPositionMode, AnyElement, App, AppContext, Bounds, Context, Entity,
     InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
-    StatefulInteractiveElement, Styled, Task, anchored, deferred, div, point, px, size,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, anchored, deferred, div, point,
+    px, size,
 };
 use paperplane_core::{Label, LabelId, ThreadId, ThreadSummary};
 
@@ -18,6 +20,7 @@ use crate::theme::Theme;
 use crate::views::components::{Button, ButtonVariant, IconName, icon};
 use crate::views::label_look;
 use crate::views::layout::{h_flex, v_flex};
+use crate::views::new_label::{NewLabelEvent, NewLabelForm};
 
 /// How long the menu waits once the pointer leaves the button or the menu, so it can cross the
 /// gap between them.
@@ -32,6 +35,9 @@ pub(crate) struct LabelMenu {
     on_button: bool,
     on_menu: bool,
     closing: Option<Task<()>>,
+    /// The form for a new label. While it is open, the pointer leaving does not close the menu,
+    /// which would throw away what was typed.
+    form: Option<(Entity<NewLabelForm>, Subscription)>,
 }
 
 impl LabelMenu {
@@ -65,23 +71,48 @@ impl LabelMenu {
             self.closing = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(GRACE).await;
                 let _ = this.update(cx, |this, cx| {
-                    if !this.on_button && !this.on_menu {
+                    if !this.on_button && !this.on_menu && this.form.is_none() {
                         this.close(cx);
                     }
                 });
             }));
         }
     }
+
+    fn start_new(&mut self, thread: ThreadId, window: &mut Window, cx: &mut Context<Self>) {
+        let form = cx.new(|cx| NewLabelForm::new(window, cx));
+        let done = cx.subscribe(
+            &form,
+            move |this, _, event: &NewLabelEvent, cx| match event {
+                NewLabelEvent::Created(label) => {
+                    let label = label.id;
+                    AppStore::global(cx).update(cx, |store, cx| {
+                        store.label_thread(thread, label, true, cx);
+                    });
+                    this.close(cx);
+                }
+                NewLabelEvent::Cancelled => {
+                    this.form = None;
+                    if !this.on_button && !this.on_menu {
+                        this.close(cx);
+                    }
+                    cx.notify();
+                }
+            },
+        );
+        form.update(cx, |form, cx| form.focus(window, cx));
+        self.form = Some((form, done));
+        cx.notify();
+    }
 }
 
-/// The button, with the menu below it when open. None when the account has no labels of its
-/// own.
+/// The button, with the menu below it when open.
 pub(crate) fn label_button(
     thread: &ThreadSummary,
     size_: Pixels,
     menu: &Entity<LabelMenu>,
     cx: &App,
-) -> Option<AnyElement> {
+) -> AnyElement {
     let own: Vec<Label> = AppStore::global(cx)
         .read(cx)
         .labels()
@@ -89,9 +120,6 @@ pub(crate) fn label_button(
         .filter(|l| l.system().is_none())
         .cloned()
         .collect();
-    if own.is_empty() {
-        return None;
-    }
     let id = thread.id;
     let open = menu.read(cx).open_for() == Some(id);
     let clicked = menu.clone();
@@ -107,18 +135,16 @@ pub(crate) fn label_button(
         });
     let hovered = menu.clone();
     let list = open.then(|| label_list(id, &thread.labels, own, size_, menu, cx));
-    Some(
-        div()
-            .id(format!("labels-trigger-{}", id.get()))
-            .relative()
-            .flex_none()
-            .on_hover(move |is_hovered, _, cx| {
-                hovered.update(cx, |menu, cx| menu.hover(id, false, *is_hovered, cx));
-            })
-            .child(button)
-            .children(list)
-            .into_any_element(),
-    )
+    div()
+        .id(format!("labels-trigger-{}", id.get()))
+        .relative()
+        .flex_none()
+        .on_hover(move |is_hovered, _, cx| {
+            hovered.update(cx, |menu, cx| menu.hover(id, false, *is_hovered, cx));
+        })
+        .child(button)
+        .children(list)
+        .into_any_element()
 }
 
 // Below the button, lined up with its right edge, or above it where the window ends.
@@ -135,6 +161,11 @@ fn label_list(
         let on = has.contains(&label.id);
         entry(thread, &label, on, &theme)
     });
+    let form = menu.read(cx).form.as_ref().map(|(form, _)| form.clone());
+    let new = match form {
+        Some(form) => div().p_2().child(form).into_any_element(),
+        None => new_entry(thread, menu, &theme).into_any_element(),
+    };
     let (hovered, left) = (menu.clone(), menu.clone());
     let list = v_flex()
         .id("label-menu")
@@ -153,18 +184,21 @@ fn label_list(
         .on_hover(move |is_hovered, _, cx| {
             hovered.update(cx, |menu, cx| menu.hover(thread, true, *is_hovered, cx));
         })
-        .on_mouse_down_out(move |_, _, cx| left.update(cx, |menu, cx| menu.close(cx)))
-        .child(
-            div()
-                .px_2()
-                .pt_1()
-                .pb_1p5()
-                .text_size(px(11.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(theme.text_muted)
-                .child("Label as"),
-        )
-        .children(entries);
+        .on_mouse_down_out(move |_, _, cx| {
+            left.update(cx, |menu, cx| {
+                // The form's colors lie outside the menu.
+                let picking = menu
+                    .form
+                    .as_ref()
+                    .is_some_and(|(f, _)| f.read(cx).is_picking());
+                if !picking {
+                    menu.close(cx);
+                }
+            });
+        })
+        .children(entries)
+        .child(div().my_1().h(px(1.)).bg(theme.divider))
+        .child(new);
     let target = Bounds::new(point(px(0.), px(0.)), size(button, button));
     // Pinned to the button's top left, so the target is measured from there and not from
     // below the button, where it would otherwise be laid out.
@@ -181,6 +215,27 @@ fn label_list(
                 .child(list),
         ))
         .into_any_element()
+}
+
+fn new_entry(thread: ThreadId, menu: &Entity<LabelMenu>, theme: &Theme) -> impl IntoElement {
+    let menu = menu.clone();
+    let hover = theme.surface;
+    h_flex()
+        .id("new-label-entry")
+        .debug_selector(|| "new-label-entry".to_owned())
+        .h(px(28.))
+        .px_2()
+        .gap_2()
+        .rounded(px(6.))
+        .text_size(px(13.))
+        .text_color(theme.text)
+        .hover(move |style| style.bg(hover))
+        .child(icon(IconName::Plus, px(14.), theme.text_muted))
+        .child("New label…")
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            menu.update(cx, |menu, cx| menu.start_new(thread, window, cx));
+        })
 }
 
 fn entry(thread: ThreadId, label: &Label, on: bool, theme: &Theme) -> impl IntoElement + use<> {

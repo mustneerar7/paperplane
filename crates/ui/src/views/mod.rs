@@ -7,6 +7,7 @@ mod label_menu;
 mod layout;
 mod list_options;
 mod navigation;
+mod new_label;
 mod pages;
 mod pull_to_refresh;
 mod root;

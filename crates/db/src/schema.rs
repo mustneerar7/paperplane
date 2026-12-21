@@ -112,6 +112,7 @@ diesel::table! {
         reply_to -> Nullable<Text>,
         message_id_header -> Nullable<Text>,
         references_header -> Nullable<Text>,
+        has_attachments -> Bool,
     }
 }
 
@@ -157,6 +158,7 @@ diesel::table! {
         starred -> Bool,
         sender -> Text,
         recipients -> Text,
+        has_attachments -> Bool,
     }
 }
 

@@ -27,6 +27,8 @@ pub trait AccountRepository: Send + Sync {
 
 pub trait MailRepository: Send + Sync {
     fn replace_labels(&self, account: AccountId, labels: &[NewLabel]) -> CoreResult<()>;
+    /// Stores one label beside the others, as `replace_labels` would.
+    fn add_label(&self, account: AccountId, label: &NewLabel) -> CoreResult<Label>;
     fn upsert_messages(&self, account: AccountId, batch: &MessageBatch) -> CoreResult<()>;
     fn set_message_labels(
         &self,

@@ -52,6 +52,10 @@ pub enum CoreError {
     #[error("not found: {0}")]
     NotFound(&'static str),
 
+    /// Something with the same name is already there, such as a label.
+    #[error("already exists: {0}")]
+    AlreadyExists(String),
+
     #[error("{0:?} sign-in is not set up")]
     ProviderNotConfigured(ProviderKind),
 
@@ -108,6 +112,7 @@ impl CoreError {
                 "The file could not be saved. The disk may be full, or the folder may not allow it."
             }
             Self::NotFound(_) => "The item you asked for no longer exists.",
+            Self::AlreadyExists(_) => "That name is already taken.",
             Self::ProviderNotConfigured(_) => "Sign-in for this mail provider is not set up yet.",
             Self::Cancelled => "The operation was cancelled.",
         }

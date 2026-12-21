@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use futures::future::try_join_all;
 use paperplane_core::{
-    AccessTokens, AccountId, CoreError, CoreResult, LabelKind, MailChanges, MailProvider,
-    MessageBody, MessageFilter, NewLabel, NewMessage, ProviderFuture, ProviderKind, ReplyHeaders,
-    SystemLabel, ThreadAction, Timestamp,
+    AccessTokens, AccountId, CoreError, CoreResult, LabelColor, LabelKind, MailChanges,
+    MailProvider, MessageBody, MessageFilter, NewLabel, NewMessage, ProviderFuture, ProviderKind,
+    ReplyHeaders, SystemLabel, ThreadAction, Timestamp,
 };
 
 use crate::api::{GmailApi, GmailLabel, GmailMessage, History, Mailbox, SendAs};
@@ -161,6 +161,17 @@ impl MailProvider for GmailApi {
         })
     }
 
+    fn create_label(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        name: String,
+        color: Option<LabelColor>,
+    ) -> ProviderFuture<NewLabel> {
+        let mailbox = self.mailbox(account, tokens);
+        Box::pin(async move { Ok(new_label(mailbox.create_label(&name, color).await?)) })
+    }
+
     fn label_thread(
         &self,
         account: AccountId,
@@ -267,6 +278,7 @@ fn signature(mut addresses: Vec<SendAs>) -> Option<String> {
 
 fn new_message(message: GmailMessage) -> NewMessage {
     let header = |name| message.header(name).unwrap_or_default().to_owned();
+    let has_attachments = message.has_attachments();
     let reply_headers = ReplyHeaders {
         cc_addrs: header("Cc"),
         reply_to: header("Reply-To"),
@@ -285,6 +297,7 @@ fn new_message(message: GmailMessage) -> NewMessage {
         thread_remote_id: message.thread_id,
         label_remote_ids: message.label_ids,
         reply_headers,
+        has_attachments,
     }
 }
 
@@ -413,7 +426,7 @@ mod tests {
             200,
             r#"{"id":"m1","threadId":"t1","labelIds":["INBOX"],
                 "snippet":"Tom &amp; Ann&#39;s &lt;3 &amp;lt;","internalDate":"1765843200000",
-                "sizeEstimate":2048,"payload":{"headers":[
+                "sizeEstimate":2048,"payload":{"mimeType":"multipart/mixed","headers":[
                     {"name":"From","value":"Bob <bob@example.com>"},
                     {"name":"Cc","value":"cy@example.com"},
                     {"name":"Message-Id","value":"<m1@example.com>"},
@@ -444,6 +457,7 @@ mod tests {
                     message_id: "<m1@example.com>".to_owned(),
                     references: String::new(),
                 },
+                has_attachments: true,
             }]
         );
     }
@@ -748,5 +762,50 @@ mod tests {
             assert_eq!(sent.len(), 1);
             assert_eq!(String::from_utf8_lossy(&sent[0].body), body);
         }
+    }
+
+    #[tokio::test]
+    async fn a_new_label_is_made_in_its_color_or_refused_when_taken() {
+        let server = MockServer::start().await;
+        mount(
+            &server,
+            "POST",
+            "/me/labels",
+            200,
+            // As Gmail answers: without the label's type.
+            r##"{"id":"Label_9","name":"Trips","labelListVisibility":"labelShow",
+                "messageListVisibility":"show",
+                "color":{"textColor":"#ffffff","backgroundColor":"#4a86e8"}}"##,
+        )
+        .await;
+        let made = api_for(&server).create_label(
+            AccountId::new(1),
+            tokens(),
+            "Trips".to_owned(),
+            Some(LabelColor::PALETTE[5]),
+        );
+        let made = made.await.unwrap();
+        assert_eq!(
+            (made.remote_id.as_str(), made.kind, made.color.as_deref()),
+            ("Label_9", LabelKind::User, Some("#4a86e8"))
+        );
+        let sent = server.received_requests().await.unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&sent[0].body),
+            r##"{"name":"Trips","labelListVisibility":"labelShow","messageListVisibility":"show","color":{"backgroundColor":"#4a86e8","textColor":"#ffffff"}}"##
+        );
+
+        let server = MockServer::start().await;
+        mount(
+            &server,
+            "POST",
+            "/me/labels",
+            409,
+            r#"{"error":{"code":409}}"#,
+        )
+        .await;
+        let taken =
+            api_for(&server).create_label(AccountId::new(1), tokens(), "Trips".to_owned(), None);
+        assert!(matches!(taken.await, Err(CoreError::AlreadyExists(_))));
     }
 }

@@ -17,6 +17,9 @@ use super::TextInput;
 use crate::theme::Theme;
 
 const CARET_WIDTH: Pixels = px(1.5);
+/// A quiet placeholder's size and opacity, against the text's.
+const QUIET_PLACEHOLDER_SCALE: f32 = 0.85;
+const QUIET_PLACEHOLDER_OPACITY: f32 = 0.6;
 
 pub(super) struct TextElement {
     pub(super) input: Entity<TextInput>,
@@ -68,8 +71,14 @@ impl Element for TextElement {
         let editing = &input.editing;
         let style = window.text_style();
 
+        let mut font_size = style.font_size.to_pixels(window.rem_size());
         let (shown, color) = if editing.text().is_empty() {
-            (input.placeholder.clone(), theme.text_muted)
+            let mut color = theme.text_muted;
+            if input.quiet_placeholder {
+                font_size *= QUIET_PLACEHOLDER_SCALE;
+                color = color.opacity(QUIET_PLACEHOLDER_OPACITY);
+            }
+            (input.placeholder.clone(), color)
         } else {
             (editing.text().to_owned().into(), style.color)
         };
@@ -106,7 +115,6 @@ impl Element for TextElement {
             .collect(),
             None => vec![run],
         };
-        let font_size = style.font_size.to_pixels(window.rem_size());
         let line = window
             .text_system()
             .shape_line(shown, font_size, &runs, None);

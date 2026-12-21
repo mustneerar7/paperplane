@@ -406,6 +406,7 @@ mod tests {
                 cc_addrs: "cy@example.com".to_owned(),
                 ..ReplyHeaders::default()
             },
+            has_attachments: false,
         }
     }
 

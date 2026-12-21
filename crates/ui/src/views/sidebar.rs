@@ -5,7 +5,7 @@ use gpui::{
 };
 use paperplane_core::Label;
 
-use crate::actions::Compose;
+use crate::actions::{Compose, NewLabel};
 use crate::store::AppStore;
 use crate::theme::Theme;
 use crate::views::components::{
@@ -13,6 +13,7 @@ use crate::views::components::{
 };
 use crate::views::layout::{h_flex, v_flex};
 use crate::views::navigation::label_look;
+use crate::views::new_label::NewLabelForm;
 use crate::window::{TITLE_BAR_HEIGHT, moves_window};
 
 fn compose_button() -> Button {
@@ -25,7 +26,11 @@ fn compose_button() -> Button {
         .on_click(|_, window, cx| window.dispatch_action(Box::new(Compose), cx))
 }
 
-pub(crate) fn sidebar(account_menu: Entity<Dropdown>, cx: &App) -> impl IntoElement + use<> {
+pub(crate) fn sidebar(
+    account_menu: Entity<Dropdown>,
+    new_label: Option<Entity<NewLabelForm>>,
+    cx: &App,
+) -> impl IntoElement + use<> {
     let theme = *Theme::get(cx);
     let store = AppStore::global(cx);
     let store = store.read(cx);
@@ -48,7 +53,8 @@ pub(crate) fn sidebar(account_menu: Entity<Dropdown>, cx: &App) -> impl IntoElem
     };
     let (system, user): (Vec<&Label>, Vec<&Label>) =
         store.labels().iter().partition(|l| l.system().is_some());
-    let has_user_labels = !user.is_empty();
+    // Shown once the labels are in, so there is somewhere to make the first one.
+    let has_heading = !store.labels().is_empty();
     let system: Vec<_> = system.into_iter().map(item).collect();
     let user: Vec<_> = user.into_iter().filter(|_| expanded).map(item).collect();
 
@@ -70,9 +76,10 @@ pub(crate) fn sidebar(account_menu: Entity<Dropdown>, cx: &App) -> impl IntoElem
                 .overflow_y_scroll()
                 .gap_0p5()
                 .children(system)
-                .when(has_user_labels, |this| {
+                .when(has_heading, |this| {
                     this.child(labels_heading(expanded, &theme))
                 })
+                .children(new_label.map(|form| div().px_2p5().py_2().child(form)))
                 .children(user),
         )
         .child(h_flex().flex_none().pt_2().child(account_menu))
@@ -86,6 +93,23 @@ fn labels_heading(expanded: bool, theme: &Theme) -> impl IntoElement {
         caret.with_transformation(Transformation::rotate(percentage(0.75)))
     };
     let hover = theme.surface;
+    let pressed = theme.surface_hover;
+    let new = div()
+        .id("new-label-button")
+        .debug_selector(|| "new-label-button".to_owned())
+        .flex_none()
+        .size(px(18.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(4.))
+        .hover(move |style| style.bg(pressed))
+        .child(icon(IconName::Plus, px(11.), theme.text_muted))
+        .on_click(|_, window, cx| {
+            // Or the heading would fold the labels away too.
+            cx.stop_propagation();
+            window.dispatch_action(Box::new(NewLabel), cx);
+        });
     h_flex()
         .id("labels-heading")
         .debug_selector(|| "labels-heading".to_owned())
@@ -99,7 +123,7 @@ fn labels_heading(expanded: bool, theme: &Theme) -> impl IntoElement {
         .text_color(theme.text_muted)
         .hover(move |style| style.bg(hover))
         .child("Labels")
-        .child(caret)
+        .child(h_flex().gap_1().child(new).child(caret))
         .on_click(|_, _, cx| {
             AppStore::global(cx).update(cx, |store, cx| {
                 store.set_labels_expanded(!store.labels_expanded(), cx);

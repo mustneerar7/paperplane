@@ -87,6 +87,7 @@ pub(crate) struct ThreadRow {
     pub(crate) starred: bool,
     pub(crate) sender: String,
     pub(crate) recipients: String,
+    pub(crate) has_attachments: bool,
 }
 
 #[derive(Debug, Insertable)]
@@ -133,6 +134,7 @@ pub(crate) struct NewMessageRow<'a> {
     pub(crate) reply_to: &'a str,
     pub(crate) message_id_header: &'a str,
     pub(crate) references_header: &'a str,
+    pub(crate) has_attachments: bool,
 }
 
 #[derive(Debug, Queryable, Selectable)]

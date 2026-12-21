@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use crate::Inner;
 use crate::error::{CoreError, CoreResult};
 use crate::model::{
-    AccountId, Label, LabelId, MessageAttachment, MessageBody, Thread, ThreadAction, ThreadCursor,
-    ThreadId, ThreadSummary,
+    AccountId, Label, LabelColor, LabelId, MessageAttachment, MessageBody, Thread, ThreadAction,
+    ThreadCursor, ThreadId, ThreadSummary,
 };
 use crate::received::{self, OpenedFiles};
 use crate::runtime::{CoreTask, blocking};
@@ -136,6 +136,34 @@ impl<'a> MailService<'a> {
             // For the unread counts, which only the provider knows.
             scheduler.refresh();
             Ok(())
+        })
+    }
+
+    /// Makes a label of the user's own, at the provider and then in storage. A name that only
+    /// differs in case from one of the account's labels is taken already.
+    pub fn create_label(
+        &self,
+        account: AccountId,
+        name: String,
+        color: Option<LabelColor>,
+    ) -> CoreTask<Label> {
+        let mail = self.inner.mail.clone();
+        let sync = SyncPorts::new(self.inner);
+        self.inner.runtime.spawn(async move {
+            let name = name.trim().to_owned();
+            if name.is_empty() {
+                return Err(CoreError::Refused("a label needs a name".to_owned()));
+            }
+            let wanted = name.clone();
+            let taken = blocking(move || {
+                let labels = mail.list_labels(account)?;
+                CoreResult::Ok(labels.iter().any(|l| l.name.eq_ignore_ascii_case(&wanted)))
+            })
+            .await?;
+            if taken {
+                return Err(CoreError::AlreadyExists(name));
+            }
+            sync.prepare(account).await?.create_label(name, color).await
         })
     }
 
@@ -492,6 +520,39 @@ mod tests {
 
         let unknown = block_on(f.core.mail().change(ThreadId::new(9), ThreadAction::Star));
         assert_eq!(unknown, Err(CoreError::NotFound("thread")));
+    }
+
+    #[test]
+    fn a_new_label_is_stored_unless_its_name_is_taken() {
+        let f = Fixture::new();
+        let account = signed_in(&f);
+        let mut events = f.core.events();
+        let color = Some(LabelColor::PALETTE[3]);
+        let made = block_on(
+            f.core
+                .mail()
+                .create_label(account, "  Trips ".to_owned(), color),
+        );
+        let made = made.unwrap();
+        assert_eq!((made.name.as_str(), made.kind), ("Trips", LabelKind::User));
+        assert_eq!(made.color.as_deref(), Some("#16a766"));
+        assert_eq!(f.mail.list_labels(account).unwrap(), [made]);
+        assert_eq!(block_on(events.recv()), Ok(CoreEvent::MailChanged(account)));
+        let call = MailCall::CreateLabel("Trips".to_owned(), color);
+        assert_eq!(f.mail_provider.take_calls(), [call]);
+
+        let again = block_on(
+            f.core
+                .mail()
+                .create_label(account, "trips".to_owned(), None),
+        );
+        assert_eq!(again, Err(CoreError::AlreadyExists("trips".to_owned())));
+        let blank = block_on(f.core.mail().create_label(account, " ".to_owned(), None));
+        assert!(matches!(blank, Err(CoreError::Refused(_))));
+        assert!(
+            f.mail_provider.take_calls().is_empty(),
+            "neither reached the provider"
+        );
     }
 
     #[test]
