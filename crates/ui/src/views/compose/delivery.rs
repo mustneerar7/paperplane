@@ -19,6 +19,7 @@ use paperplane_core::{CoreError, CoreResult, Draft, DraftId, SendCheck};
 use super::{ComposeView, SendMessage};
 use crate::actions::CloseWindow;
 use crate::store::AppStore;
+use crate::views::send_off;
 
 const AUTOSAVE: Duration = Duration::from_secs(2);
 
@@ -322,7 +323,15 @@ impl ComposeView {
     ) {
         let before = std::mem::replace(&mut self.activity, Activity::Idle);
         let Err(error) = done else {
-            window.remove_window();
+            match before {
+                Activity::Finishing {
+                    how: Finish::Send, ..
+                } => {
+                    let to = self.headers(cx).to.into_iter().next();
+                    send_off::launch(to.map(|to| to.email), window, cx);
+                }
+                _ => window.remove_window(),
+            }
             return;
         };
         if let Activity::Finishing { how, focus, .. } = before {

@@ -11,6 +11,7 @@ mod new_label;
 mod pages;
 mod pull_to_refresh;
 mod root;
+mod send_off;
 mod settings;
 mod sidebar;
 mod sign_in;

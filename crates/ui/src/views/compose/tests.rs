@@ -413,7 +413,12 @@ fn wait_for(cx: &mut VisualTestContext, mut done: impl FnMut(&mut VisualTestCont
 }
 
 async fn wait_until_closed(cx: &mut VisualTestContext) {
-    wait_for(cx, |cx| !is_open(cx));
+    wait_for(cx, |cx| {
+        // A sent message's window stays until its send-off covers it. No frame of that is
+        // drawn here, so it closes when it has waited long enough.
+        cx.executor().advance_clock(Duration::from_millis(300));
+        !is_open(cx)
+    });
 }
 
 fn drafts(core: &Core) -> usize {
