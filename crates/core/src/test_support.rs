@@ -222,6 +222,18 @@ impl MailState {
             let mut messages = own.iter().map(|i| &self.messages[*i].1);
             messages.any(|m| has_label(m, label.remote_id()))
         };
+        let mut labels: Vec<LabelId> = self
+            .labels
+            .iter()
+            .filter(|(a, label)| {
+                a == account
+                    && own
+                        .iter()
+                        .any(|i| has_label(&self.messages[*i].1, &label.remote_id))
+            })
+            .map(|(_, label)| label.id)
+            .collect();
+        labels.sort();
         let own_labels = [SystemLabel::Sent, SystemLabel::Draft].map(SystemLabel::remote_id);
         let received = own.iter().rev().map(|i| &self.messages[*i].1);
         let sender = received
@@ -240,6 +252,7 @@ impl MailState {
                 starred: any(SystemLabel::Starred),
                 sender: sender.unwrap_or_default(),
                 recipients: self.messages[newest].1.to_addrs.clone(),
+                labels,
             },
             messages: own.into_iter().map(|i| self.header(i)).collect(),
         })
@@ -357,6 +370,27 @@ impl MailRepository for InMemoryMail {
             if *account == thread.account && message.thread_remote_id == thread.remote_id {
                 let is_newest = Some(&message.remote_id) == newest.as_ref();
                 action.relabel(&mut message.label_remote_ids, is_newest);
+            }
+        }
+        Ok(())
+    }
+
+    fn label_thread(&self, id: ThreadId, label: LabelId, on: bool) -> CoreResult<()> {
+        let thread = self.get_thread(id)?.ok_or(CoreError::NotFound("thread"))?;
+        let mut state = lock(&self.state);
+        let remote_id = state
+            .labels
+            .iter()
+            .find(|(a, l)| *a == thread.account && l.id == label)
+            .map(|(_, l)| l.remote_id.clone())
+            .ok_or(CoreError::NotFound("label"))?;
+        for (account, message) in &mut state.messages {
+            if *account == thread.account && message.thread_remote_id == thread.remote_id {
+                let ids = &mut message.label_remote_ids;
+                ids.retain(|id| *id != remote_id);
+                if on {
+                    ids.push(remote_id.clone());
+                }
             }
         }
         Ok(())
@@ -863,6 +897,8 @@ pub enum MailCall {
     Send(Vec<u8>, Option<String>),
     /// The thread, its newest message, and what to do.
     Change(String, String, ThreadAction),
+    /// The thread, the label, and whether it goes on or comes off.
+    Label(String, String, bool),
 }
 
 impl FakeMailbox {
@@ -1119,6 +1155,21 @@ impl MailProvider for FakeMailProvider {
         action: ThreadAction,
     ) -> ProviderFuture<()> {
         let call = MailCall::Change(thread, newest_message, action);
+        self.answer(account, tokens, call, |mailbox| {
+            mailbox.changes_made.pop_front().unwrap_or(Ok(()))
+        })
+    }
+
+    /// Records the change, answered from the same queue as [`Self::expect_change`].
+    fn label_thread(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        thread: String,
+        label: String,
+        on: bool,
+    ) -> ProviderFuture<()> {
+        let call = MailCall::Label(thread, label, on);
         self.answer(account, tokens, call, |mailbox| {
             mailbox.changes_made.pop_front().unwrap_or(Ok(()))
         })

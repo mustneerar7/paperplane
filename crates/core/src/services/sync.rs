@@ -10,8 +10,8 @@ use crate::Inner;
 use crate::error::{CoreError, CoreResult};
 use crate::events::{CoreEvent, EventBus};
 use crate::model::{
-    AccountId, MailChanges, MessageAttachment, MessageBatch, MessageBody, ProviderKind, SyncState,
-    SystemLabel, Thread, ThreadAction,
+    AccountId, Label, MailChanges, MessageAttachment, MessageBatch, MessageBody, ProviderKind,
+    SyncState, SystemLabel, Thread, ThreadAction,
 };
 use crate::ports::{AccountRepository, ComposeRepository, MailRepository, SyncStateRepository};
 use crate::provider::{AccessTokens, MailProvider, MessageFilter};
@@ -447,6 +447,30 @@ impl AccountSync {
         let (account, mail, bus) = (self.account, self.mail.clone(), self.bus.clone());
         blocking(move || {
             mail.change_thread(thread.summary.id, action)?;
+            bus.emit(CoreEvent::MailChanged(account));
+            Ok(())
+        })
+        .await
+    }
+
+    pub(crate) async fn label_thread(
+        &self,
+        thread: Thread,
+        label: Label,
+        on: bool,
+    ) -> CoreResult<()> {
+        self.provider
+            .label_thread(
+                self.account,
+                self.tokens.clone(),
+                thread.remote_id,
+                label.remote_id,
+                on,
+            )
+            .await?;
+        let (account, mail, bus) = (self.account, self.mail.clone(), self.bus.clone());
+        blocking(move || {
+            mail.label_thread(thread.summary.id, label.id, on)?;
             bus.emit(CoreEvent::MailChanged(account));
             Ok(())
         })

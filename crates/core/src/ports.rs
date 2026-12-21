@@ -35,6 +35,7 @@ pub trait MailRepository: Send + Sync {
         labels: &[String],
     ) -> CoreResult<()>;
     fn change_thread(&self, id: ThreadId, action: ThreadAction) -> CoreResult<()>;
+    fn label_thread(&self, id: ThreadId, label: LabelId, on: bool) -> CoreResult<()>;
     fn delete_messages(&self, account: AccountId, remote_ids: &[String]) -> CoreResult<()>;
     fn missing_messages(
         &self,

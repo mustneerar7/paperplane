@@ -160,6 +160,24 @@ impl MailProvider for GmailApi {
             Ok(())
         })
     }
+
+    fn label_thread(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        thread: String,
+        label: String,
+        on: bool,
+    ) -> ProviderFuture<()> {
+        let mailbox = self.mailbox(account, tokens);
+        Box::pin(async move {
+            if on {
+                mailbox.label_thread(&thread, &label).await
+            } else {
+                mailbox.unlabel_thread(&thread, &label).await
+            }
+        })
+    }
 }
 
 async fn labels_with_counts(mailbox: &Mailbox) -> CoreResult<Vec<NewLabel>> {
@@ -696,6 +714,36 @@ mod tests {
                 action,
             );
             assert_eq!(done.await, Ok(()), "{action:?}");
+            let sent = server.received_requests().await.unwrap();
+            assert_eq!(sent.len(), 1);
+            assert_eq!(String::from_utf8_lossy(&sent[0].body), body);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_label_goes_on_and_comes_off_the_whole_thread() {
+        let cases = [
+            (true, r#"{"addLabelIds":["Label_7"]}"#),
+            (false, r#"{"removeLabelIds":["Label_7"]}"#),
+        ];
+        for (on, body) in cases {
+            let server = MockServer::start().await;
+            mount(
+                &server,
+                "POST",
+                "/me/threads/t1/modify",
+                200,
+                r#"{"id":"t1"}"#,
+            )
+            .await;
+            let done = api_for(&server).label_thread(
+                AccountId::new(1),
+                tokens(),
+                "t1".to_owned(),
+                "Label_7".to_owned(),
+                on,
+            );
+            assert_eq!(done.await, Ok(()), "{on}");
             let sent = server.received_requests().await.unwrap();
             assert_eq!(sent.len(), 1);
             assert_eq!(String::from_utf8_lossy(&sent[0].body), body);

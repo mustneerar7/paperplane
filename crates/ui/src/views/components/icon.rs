@@ -36,6 +36,7 @@ pub(crate) enum IconName {
     Star,
     StarFill,
     Sun,
+    Tag,
     TagChevron,
     TextB,
     TextHOne,
@@ -54,7 +55,7 @@ pub(crate) enum IconName {
 
 impl IconName {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 43] = [
+    pub(crate) const ALL: [Self; 44] = [
         Self::Archive,
         Self::ArrowBendDoubleUpLeft,
         Self::ArrowBendUpLeft,
@@ -84,6 +85,7 @@ impl IconName {
         Self::Star,
         Self::StarFill,
         Self::Sun,
+        Self::Tag,
         Self::TagChevron,
         Self::TextB,
         Self::TextHOne,
@@ -131,6 +133,7 @@ impl IconName {
             Self::Star => "icons/star.svg",
             Self::StarFill => "icons/star-fill.svg",
             Self::Sun => "icons/sun.svg",
+            Self::Tag => "icons/tag.svg",
             Self::TagChevron => "icons/tag-chevron.svg",
             Self::TextB => "icons/text-b.svg",
             Self::TextHOne => "icons/text-h-one.svg",

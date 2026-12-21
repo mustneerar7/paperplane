@@ -275,6 +275,40 @@ impl AppStore {
         });
     }
 
+    /// Puts `label` on the thread or takes it off, showing it at once.
+    pub(crate) fn label_thread(
+        &mut self,
+        id: ThreadId,
+        label: LabelId,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(account) = self.mail.account else {
+            return;
+        };
+        let selected = self.mail.label;
+        if let Loadable::Ready(threads) = &mut self.mail.threads {
+            threads.retain_mut(|thread| {
+                if thread.id != id {
+                    return true;
+                }
+                thread.labels.retain(|l| *l != label);
+                if on {
+                    thread.labels.push(label);
+                }
+                on || selected != Some(label)
+            });
+        }
+        let change = self.core.mail().label(id, label, on);
+        bridge::run_core_with(cx, change, move |store: &mut Self, result, cx| {
+            if let Err(error) = result {
+                store.apply_change_failed(account, error, cx);
+            }
+        })
+        .detach();
+        cx.notify();
+    }
+
     // What worked is stored by now, and arrives through `MailChanged`.
     fn apply_changed(
         &mut self,
@@ -285,9 +319,17 @@ impl AppStore {
     ) {
         self.mail.changing.remove(&id);
         cx.notify();
-        let Err(error) = result else {
-            return;
-        };
+        if let Err(error) = result {
+            self.apply_change_failed(account, error, cx);
+        }
+    }
+
+    fn apply_change_failed(
+        &mut self,
+        account: AccountId,
+        error: CoreError,
+        cx: &mut Context<Self>,
+    ) {
         if error == CoreError::Auth(AuthError::MissingScope) {
             self.read_only.insert(account);
         }

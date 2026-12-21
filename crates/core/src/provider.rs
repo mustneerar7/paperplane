@@ -183,4 +183,15 @@ pub trait MailProvider: Send + Sync {
         newest_message: String,
         action: ThreadAction,
     ) -> ProviderFuture<()>;
+
+    /// Puts the label with this remote id on every message of a thread, or takes it off them
+    /// all. Fails like [`MailProvider::change_thread`].
+    fn label_thread(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        thread: String,
+        label: String,
+        on: bool,
+    ) -> ProviderFuture<()>;
 }

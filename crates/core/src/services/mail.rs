@@ -138,6 +138,32 @@ impl<'a> MailService<'a> {
             Ok(())
         })
     }
+
+    /// Puts `label` on the thread, or takes it off, at the provider and then in storage, as
+    /// [`MailService::change`] does.
+    pub fn label(&self, thread: ThreadId, label: LabelId, on: bool) -> CoreTask<()> {
+        let mail = self.inner.mail.clone();
+        let sync = SyncPorts::new(self.inner);
+        let scheduler = self.inner.scheduler.clone();
+        self.inner.runtime.spawn(async move {
+            let (thread, label) = blocking(move || {
+                let thread = mail
+                    .get_thread(thread)?
+                    .ok_or(CoreError::NotFound("thread"))?;
+                let label = mail
+                    .list_labels(thread.account)?
+                    .into_iter()
+                    .find(|l| l.id == label)
+                    .ok_or(CoreError::NotFound("label"))?;
+                Ok((thread, label))
+            })
+            .await?;
+            let sync = sync.prepare(thread.account).await?;
+            sync.label_thread(thread, label, on).await?;
+            scheduler.refresh();
+            Ok(())
+        })
+    }
 }
 
 /// The files of one message, for tasks that put them on disk.
@@ -466,6 +492,47 @@ mod tests {
 
         let unknown = block_on(f.core.mail().change(ThreadId::new(9), ThreadAction::Star));
         assert_eq!(unknown, Err(CoreError::NotFound("thread")));
+    }
+
+    #[test]
+    fn a_label_is_put_on_and_taken_off_once_the_provider_did_it() {
+        let f = Fixture::new();
+        let account = signed_in(&f);
+        let receipts = NewLabel {
+            remote_id: "Label_7".to_owned(),
+            name: "Receipts".to_owned(),
+            kind: LabelKind::User,
+            unread_count: 0,
+            color: None,
+        };
+        f.mail.replace_labels(account, &[receipts]).unwrap();
+        let label = f.mail.list_labels(account).unwrap()[0].id;
+        f.store(account, mailbox(1));
+        let thread = ThreadId::new(1);
+        let labels = || f.mail.messages(account)[0].label_remote_ids.clone();
+
+        f.mail_provider
+            .expect_change(Err(AuthError::MissingScope.into()));
+        let refused = block_on(f.core.mail().label(thread, label, true));
+        assert_eq!(refused, Err(AuthError::MissingScope.into()));
+        assert_eq!(labels(), ["INBOX"]);
+
+        f.mail_provider.take_calls();
+        block_on(f.core.mail().label(thread, label, true)).unwrap();
+        assert_eq!(labels(), ["INBOX", "Label_7"]);
+        let summary = block_on(f.core.mail().thread(thread))
+            .unwrap()
+            .unwrap()
+            .summary;
+        assert_eq!(summary.labels, [label]);
+        block_on(f.core.mail().label(thread, label, false)).unwrap();
+        assert_eq!(labels(), ["INBOX"]);
+        let calls =
+            [true, false].map(|on| MailCall::Label("t0".to_owned(), "Label_7".to_owned(), on));
+        assert_eq!(f.mail_provider.take_calls(), calls);
+
+        let unknown = block_on(f.core.mail().label(thread, LabelId::new(99), true));
+        assert_eq!(unknown, Err(CoreError::NotFound("label")));
     }
 
     #[test]

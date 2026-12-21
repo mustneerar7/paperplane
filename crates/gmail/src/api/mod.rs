@@ -283,6 +283,14 @@ impl Mailbox {
         self.post(&["threads", id, "modify"], &body, "thread").await
     }
 
+    pub async fn label_thread(&self, id: &str, label: &str) -> CoreResult<()> {
+        let body = LabelEdit {
+            add_label_ids: vec![label],
+            ..LabelEdit::default()
+        };
+        self.post(&["threads", id, "modify"], &body, "thread").await
+    }
+
     pub async fn label_message(&self, id: &str, label: &str) -> CoreResult<()> {
         let body = LabelEdit {
             add_label_ids: vec![label],

@@ -197,6 +197,8 @@ pub struct ThreadSummary {
     pub sender: String,
     /// Who the newest message is to, as its To header says.
     pub recipients: String,
+    /// Every label any of its messages has.
+    pub labels: Vec<LabelId>,
 }
 
 impl ThreadSummary {

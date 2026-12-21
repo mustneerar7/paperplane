@@ -3,6 +3,7 @@
 mod account_menu;
 mod components;
 mod compose;
+mod label_menu;
 mod layout;
 mod list_options;
 mod navigation;

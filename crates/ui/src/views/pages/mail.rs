@@ -2,10 +2,10 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnimationExt, App, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Pixels, PromptLevel, Render, RenderOnce, SharedString, SpringAnimation,
-    StatefulInteractiveElement, Styled, Subscription, Task, UniformListScrollHandle, Window, div,
-    px, uniform_list,
+    AnimationExt, AnyElement, App, AppContext, Context, Entity, FontWeight, InteractiveElement,
+    IntoElement, ParentElement, Pixels, PromptLevel, Render, RenderOnce, SharedString,
+    SpringAnimation, StatefulInteractiveElement, Styled, Subscription, Task,
+    UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use jiff::ZonedDateTime;
 use paperplane_core::{
@@ -19,6 +19,7 @@ use crate::store::{AppStore, Loadable};
 use crate::theme::Theme;
 use crate::views::components::{Button, ButtonVariant, Dropdown, IconName, NavIcon};
 use crate::views::compose::ComposeView;
+use crate::views::label_menu::{LabelMenu, label_button};
 use crate::views::layout::{SLIDE, h_flex, page_layout, v_flex};
 use crate::views::list_options::list_options;
 use crate::views::navigation::label_look;
@@ -239,14 +240,17 @@ impl RenderOnce for ThreadList {
             hovered: None,
             scrolling: None,
         });
+        let menu = window.use_keyed_state(format!("{id}-labels"), cx, |_, _| LabelMenu::default());
+        // A row keeps its actions out while its label menu is open, wherever the pointer is.
+        let labeling = menu.read(cx).open_for().map(RowId::Thread);
         let pulling = refresh.read(cx).is_moving();
         let (handle, active) = list.update(cx, |list, _| {
             list.resize_rows(row_height);
             let still = list.scrolling.is_none() && !pulling;
-            let active = list.hovered.filter(|_| still);
+            let active = labeling.or(list.hovered).filter(|_| still);
             (list.handle.clone(), active)
         });
-        let scrolled = list.clone();
+        let (scrolled, scrolled_menu) = (list.clone(), menu.clone());
         let scroll = handle.0.borrow().base_handle.clone();
         let list = uniform_list(id, count, move |range, _, cx: &mut App| {
             if range.end + LOAD_AHEAD >= count && store.read(cx).can_load_more() {
@@ -273,6 +277,7 @@ impl RenderOnce for ThreadList {
                         previews,
                         actions: 0.,
                         list: list.clone(),
+                        menu: menu.clone(),
                     };
                     let actions = if active == Some(id) { 1. } else { 0. };
                     let slide = SpringAnimation::new(SLIDE).to(actions).with_epsilon(0.001);
@@ -281,7 +286,10 @@ impl RenderOnce for ThreadList {
                 })
                 .collect()
         })
-        .on_scroll(move |_, _, cx| scrolled.update(cx, |list, cx| list.on_scroll(cx)))
+        .on_scroll(move |_, _, cx| {
+            scrolled.update(cx, |list, cx| list.on_scroll(cx));
+            scrolled_menu.update(cx, |menu, cx| menu.close(cx));
+        })
         .track_scroll(&handle)
         .flex_1()
         .min_h_0()
@@ -380,6 +388,7 @@ struct Row {
     previews: f32,
     actions: f32,
     list: Entity<ListState>,
+    menu: Entity<LabelMenu>,
 }
 
 impl RenderOnce for Row {
@@ -392,6 +401,7 @@ impl RenderOnce for Row {
             previews,
             actions,
             list,
+            menu,
         } = self;
         let id = item.id();
         let name = id.name();
@@ -401,8 +411,8 @@ impl RenderOnce for Row {
         };
         let actions = (actions > 0.).then(|| {
             let buttons = match &item {
-                Item::Thread(thread) => thread_actions(thread, label),
-                Item::Draft(draft) => vec![delete_draft_button(draft.id)],
+                Item::Thread(thread) => thread_actions(thread, label, &menu, cx),
+                Item::Draft(draft) => vec![delete_draft_button(draft.id).into_any_element()],
             };
             sliding_actions(buttons, actions)
         });
@@ -531,7 +541,12 @@ fn delete_draft_button(id: DraftId) -> Button {
         })
 }
 
-fn thread_actions(thread: &ThreadSummary, label: Option<SystemLabel>) -> Vec<Button> {
+fn thread_actions(
+    thread: &ThreadSummary,
+    label: Option<SystemLabel>,
+    menu: &Entity<LabelMenu>,
+    cx: &App,
+) -> Vec<AnyElement> {
     let id = thread.id;
     let button = |name: &str, tooltip: &'static str, icon: IconName| {
         Button::new(format!("{name}-{}", id.get()))
@@ -584,20 +599,19 @@ fn thread_actions(thread: &ThreadSummary, label: Option<SystemLabel>) -> Vec<But
         let read = button("read", "Mark as unread", IconName::EnvelopeSimple);
         change(read, ThreadAction::MarkUnread)
     };
-    [
-        Some(delete_or_restore),
-        Some(reply),
-        (label == Some(SystemLabel::Inbox)).then(|| change(archive, ThreadAction::Archive)),
-        Some(star),
-        Some(read),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    let archive =
+        (label == Some(SystemLabel::Inbox)).then(|| change(archive, ThreadAction::Archive));
+    [Some(delete_or_restore), Some(reply), archive]
+        .into_iter()
+        .flatten()
+        .map(IntoElement::into_any_element)
+        .chain(label_button(thread, ACTION_SIZE, menu, cx))
+        .chain([star, read].map(IntoElement::into_any_element))
+        .collect()
 }
 
-fn sliding_actions(buttons: Vec<Button>, shown: f32) -> gpui::Div {
-    let width = buttons.iter().map(|_| ACTION_SIZE).sum::<Pixels>();
+fn sliding_actions(buttons: Vec<AnyElement>, shown: f32) -> gpui::Div {
+    let width = ACTION_SIZE * buttons.len() as f32;
     div()
         .relative()
         .flex_none()
@@ -939,6 +953,59 @@ mod tests {
             ThreadAction::Trash,
         ];
         assert_eq!(changes, expected.map(|action| ("t1".to_owned(), action)));
+    }
+
+    #[gpui::test]
+    async fn pointing_at_the_label_button_opens_a_menu_that_labels_the_thread(
+        cx: &mut TestAppContext,
+    ) {
+        let (store, provider, cx) = inbox(cx, 2).await;
+        point_at(cx, "thread-1");
+        assert!(cx.debug_bounds("label-menu").is_none());
+        point_at(cx, "labels-1");
+        assert!(cx.debug_bounds("label-entry-Label_7").is_some());
+        let button = cx.debug_bounds("labels-1").unwrap();
+        let menu = cx.debug_bounds("label-menu").unwrap();
+        assert_eq!(
+            menu.top() - button.bottom(),
+            px(2.),
+            "just below the button"
+        );
+        assert_eq!(menu.right(), button.right());
+        provider.take_calls();
+
+        click(cx, "label-entry-Label_7");
+        let receipts = store.read_with(cx, |store, _| {
+            let found = store.labels().iter().find(|l| l.remote_id == "Label_7");
+            found.unwrap().id
+        });
+        store.read_with(cx, |store, _| {
+            assert!(first(store).labels.contains(&receipts))
+        });
+        assert!(
+            cx.debug_bounds("label-menu").is_some(),
+            "it stays open for another"
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut calls = vec![];
+        while calls.is_empty() {
+            assert!(
+                Instant::now() < deadline,
+                "the label never reached the provider"
+            );
+            cx.run_until_parked();
+            let taken = provider.take_calls().into_iter();
+            calls.extend(taken.filter(|call| matches!(call, MailCall::Label(..))));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let label = MailCall::Label("t1".to_owned(), "Label_7".to_owned(), true);
+        assert_eq!(calls, [label]);
+
+        // Leaving both the button and the menu closes it, once the pointer has had time to
+        // cross between them.
+        point_at(cx, "label-INBOX");
+        assert!(cx.debug_bounds("label-menu").is_none());
+        assert!(cx.debug_bounds("labels-1").is_none());
     }
 
     #[gpui::test]
