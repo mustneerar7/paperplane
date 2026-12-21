@@ -35,7 +35,6 @@ impl Synced {
             ("profile", "profile"),
             ("labels", "labels"),
             ("labels/INBOX", "label-INBOX"),
-            ("labels/UNREAD", "label-UNREAD"),
             ("labels/Label_7", "label-Label_7"),
         ] {
             get(route).respond_with(reply(fixture)).mount(&server).await;

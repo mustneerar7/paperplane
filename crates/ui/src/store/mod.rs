@@ -62,6 +62,7 @@ pub(crate) struct AppStore {
     accounts: Loadable<Vec<Account>>,
     mail: MailState,
     shows_previews: bool,
+    labels_expanded: bool,
     /// None until they are loaded.
     signatures: Option<Vec<Signature>>,
     /// The signatures being saved, each with its newer name and body if it changed again
@@ -82,6 +83,14 @@ impl EventEmitter<StoreEvent> for AppStore {}
 fn saved_shows_previews(core: &Core) -> bool {
     futures::executor::block_on(core.preferences().shows_previews()).unwrap_or_else(|error| {
         tracing::warn!(%error, "could not read whether to show previews; showing them");
+        true
+    })
+}
+
+// Blocks for the same reason, so the sidebar does not fold up after it is drawn.
+fn saved_labels_expanded(core: &Core) -> bool {
+    futures::executor::block_on(core.preferences().labels_expanded()).unwrap_or_else(|error| {
+        tracing::warn!(%error, "could not read whether labels are expanded; expanding them");
         true
     })
 }
@@ -123,11 +132,13 @@ impl AppStore {
         let events = bridge::pump_events(cx, core.events());
         core.sync().start();
         let shows_previews = saved_shows_previews(&core);
+        let labels_expanded = saved_labels_expanded(&core);
         let mut store = Self {
             core,
             accounts: Loadable::Loading,
             mail: MailState::new(None),
             shows_previews,
+            labels_expanded,
             signatures: None,
             signature_saves: HashMap::new(),
             sync: HashMap::new(),
@@ -388,6 +399,21 @@ impl AppStore {
         bridge::run_core(
             cx,
             self.core.preferences().set_shows_previews(shows),
+            |_, (), _| {},
+        );
+        cx.notify();
+    }
+
+    /// Whether the sidebar lists the user's own labels under their heading.
+    pub(crate) fn labels_expanded(&self) -> bool {
+        self.labels_expanded
+    }
+
+    pub(crate) fn set_labels_expanded(&mut self, expanded: bool, cx: &mut Context<Self>) {
+        self.labels_expanded = expanded;
+        bridge::run_core(
+            cx,
+            self.core.preferences().set_labels_expanded(expanded),
             |_, (), _| {},
         );
         cx.notify();

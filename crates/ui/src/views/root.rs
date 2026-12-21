@@ -180,6 +180,33 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn the_labels_heading_folds_user_labels_away_and_remembers(cx: &mut TestAppContext) {
+        let messages = vec![inbox_message("m1", "t1", "Hello")];
+        let (core, _provider) = core_with_mail(&["ada@example.com"], messages);
+        let store = start(cx, core.clone());
+        let (_root, cx) = cx.add_window_view(RootView::new);
+        wait_for_threads(cx, &store, 1).await;
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("label-Label_7").is_some());
+
+        for expanded in [false, true] {
+            click(cx, "labels-heading");
+            assert_eq!(cx.debug_bounds("label-Label_7").is_some(), expanded);
+            assert!(cx.debug_bounds("label-INBOX").is_some());
+
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            while block_on(core.preferences().labels_expanded()) != Ok(expanded) {
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "the choice was never saved"
+                );
+                cx.run_until_parked();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+    }
+
+    #[gpui::test]
     async fn the_store_knows_whether_a_window_is_active(cx: &mut TestAppContext) {
         let store = start(cx, memory_core());
         let (_root, cx) = cx.add_window_view(RootView::new);

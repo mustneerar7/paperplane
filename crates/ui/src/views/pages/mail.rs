@@ -17,7 +17,7 @@ use crate::actions::ToggleTheme;
 use crate::dates;
 use crate::store::{AppStore, Loadable};
 use crate::theme::Theme;
-use crate::views::components::{Button, ButtonVariant, Dropdown, IconName, icon};
+use crate::views::components::{Button, ButtonVariant, Dropdown, IconName, NavIcon};
 use crate::views::compose::ComposeView;
 use crate::views::layout::{SLIDE, h_flex, page_layout, v_flex};
 use crate::views::list_options::list_options;
@@ -87,7 +87,9 @@ impl Render for MailPage {
         let theme = *Theme::get(cx);
         let store = self.store.read(cx);
         let look = store.selected_label().map(label_look);
-        let (name, icon) = look.map_or(("Inbox".into(), IconName::Tray), |l| (l.name, l.icon));
+        let (name, icon) = look.map_or(("Inbox".into(), IconName::Tray.into()), |l| {
+            (l.name, l.icon)
+        });
 
         let drafts = store.listed_drafts().len();
         let content = match store.threads_state() {
@@ -139,14 +141,14 @@ impl Render for MailPage {
     }
 }
 
-fn placeholder(name: IconName, text: impl Into<SharedString>, theme: &Theme) -> gpui::Div {
+fn placeholder(icon: NavIcon, text: impl Into<SharedString>, theme: &Theme) -> gpui::Div {
     v_flex()
         .flex_1()
         .items_center()
         .justify_center()
         .gap_3()
         .text_color(theme.text_muted)
-        .child(icon(name, px(40.), theme.text_muted))
+        .child(icon.render(px(40.), theme.text_muted))
         .child(text.into())
 }
 

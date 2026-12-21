@@ -19,6 +19,14 @@ pub struct GmailLabel {
     pub kind: String,
     /// Only `labels.get` sends this, never `labels.list`.
     pub messages_unread: Option<i64>,
+    /// Only on user labels given a color.
+    pub color: Option<GmailLabelColor>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GmailLabelColor {
+    pub background_color: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize)]

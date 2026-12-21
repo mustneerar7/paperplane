@@ -1,16 +1,52 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    Div, FontWeight, InteractiveElement, ParentElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, div, px,
+    AnyElement, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, div, px,
 };
 
 use crate::theme::Theme;
 use crate::views::components::{IconName, icon};
 use crate::views::layout::h_flex;
 
+/// What goes before a navigation item's name: an icon, or a dot in the item's own color, such
+/// as a label's. A dot with no color takes the text's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum NavIcon {
+    Icon(IconName),
+    Dot(Option<Hsla>),
+}
+
+impl From<IconName> for NavIcon {
+    fn from(name: IconName) -> Self {
+        Self::Icon(name)
+    }
+}
+
+impl NavIcon {
+    pub(crate) fn render(self, size: Pixels, color: Hsla) -> AnyElement {
+        match self {
+            Self::Icon(name) => icon(name, size, color).into_any_element(),
+            // Takes the icon's room, so names line up whichever an item has.
+            Self::Dot(dot) => div()
+                .flex_none()
+                .size(size)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .size(size * 0.45)
+                        .rounded_full()
+                        .bg(dot.unwrap_or(color)),
+                )
+                .into_any_element(),
+        }
+    }
+}
+
 pub(crate) fn nav_item(
     id: impl Into<SharedString>,
-    icon_name: IconName,
+    icon_name: impl Into<NavIcon>,
     label: impl Into<SharedString>,
     unread: i64,
     selected: bool,
@@ -38,7 +74,7 @@ pub(crate) fn nav_item(
         .when(selected, |this| {
             this.bg(theme.surface).font_weight(FontWeight::MEDIUM)
         })
-        .child(icon(icon_name, px(18.), color))
+        .child(icon_name.into().render(px(18.), color))
         .child(div().flex_1().min_w_0().truncate().child(label.into()))
         .when(unread > 0, |this| {
             this.child(div().flex_none().text_xs().child(unread.to_string()))

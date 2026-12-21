@@ -303,6 +303,7 @@ impl MailRepository for InMemoryMail {
                 name: new.name.clone(),
                 kind: new.kind,
                 unread_count: new.unread_count,
+                color: new.color.clone(),
             };
             state.labels.push((account, label));
         }

@@ -100,6 +100,7 @@ impl DieselMail {
                         name: &label.name,
                         kind: kind_to_str(label.kind),
                         unread_count: label.unread_count,
+                        color: label.color.as_deref(),
                     })
                     .on_conflict((labels::account_id, labels::remote_id))
                     .do_update()
@@ -107,6 +108,7 @@ impl DieselMail {
                         labels::name.eq(excluded(labels::name)),
                         labels::kind.eq(excluded(labels::kind)),
                         labels::unread_count.eq(excluded(labels::unread_count)),
+                        labels::color.eq(excluded(labels::color)),
                     ))
                     .execute(conn)?;
             }
@@ -518,6 +520,7 @@ impl LabelIds {
                 name: remote_id,
                 kind: kind_to_str(LabelKind::User),
                 unread_count: 0,
+                color: None,
             })
             .returning(labels::id)
             .get_result(conn)?;
@@ -709,6 +712,7 @@ fn row_to_label(row: LabelRow) -> Result<Label, DbError> {
         name: row.name,
         kind: kind_from_str(&row.kind)?,
         unread_count: row.unread_count,
+        color: row.color,
     })
 }
 
@@ -812,6 +816,7 @@ mod tests {
             name: name.to_owned(),
             kind,
             unread_count: 0,
+            color: None,
         }
     }
 

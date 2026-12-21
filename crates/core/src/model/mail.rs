@@ -52,6 +52,8 @@ pub struct Label {
     pub name: String,
     pub kind: LabelKind,
     pub unread_count: i64,
+    /// The color the provider shows the label in, as `#rrggbb`.
+    pub color: Option<String>,
 }
 
 impl Label {
@@ -62,9 +64,13 @@ impl Label {
         }
     }
 
-    /// False for system labels Paperplane gives no meaning to, such as Gmail's `CATEGORY_*`.
+    /// False for system labels Paperplane gives no meaning to, such as Gmail's `CATEGORY_*`,
+    /// and for Unread, which the list already shows on each thread.
     pub fn in_sidebar(&self) -> bool {
-        self.kind == LabelKind::User || self.system().is_some()
+        match self.kind {
+            LabelKind::User => true,
+            LabelKind::System => self.system().is_some_and(|l| l != SystemLabel::Unread),
+        }
     }
 }
 
@@ -172,6 +178,8 @@ pub struct NewLabel {
     pub name: String,
     pub kind: LabelKind,
     pub unread_count: i64,
+    /// As `#rrggbb`.
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -311,6 +319,7 @@ mod tests {
             name: remote_id.to_owned(),
             kind,
             unread_count: 0,
+            color: None,
         }
     }
 
@@ -319,7 +328,7 @@ mod tests {
         for system in SystemLabel::ALL {
             let label = label(system.remote_id(), LabelKind::System);
             assert_eq!(label.system(), Some(system));
-            assert!(label.in_sidebar());
+            assert_eq!(label.in_sidebar(), system != SystemLabel::Unread);
         }
     }
 

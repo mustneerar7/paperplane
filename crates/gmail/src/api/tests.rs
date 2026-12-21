@@ -53,7 +53,8 @@ async fn labels_and_their_unread_counts() {
     get("labels/Label_7")
         .respond_with(json(
             200,
-            r#"{"id":"Label_7","name":"Receipts","type":"user","messagesUnread":3}"#,
+            r##"{"id":"Label_7","name":"Receipts","type":"user","messagesUnread":3,
+                "color":{"textColor":"#ffffff","backgroundColor":"#16a766"}}"##,
         ))
         .mount(&server)
         .await;
@@ -66,8 +67,13 @@ async fn labels_and_their_unread_counts() {
         ("INBOX", "system")
     );
     assert_eq!(labels[1].messages_unread, None);
+    assert_eq!(labels[1].color.as_ref().unwrap().background_color, None);
     let one = mailbox.label("Label_7").await.unwrap().unwrap();
     assert_eq!(one.messages_unread, Some(3));
+    assert_eq!(
+        one.color.unwrap().background_color.as_deref(),
+        Some("#16a766")
+    );
     assert_eq!(mailbox.label("gone").await, Ok(None));
 }
 

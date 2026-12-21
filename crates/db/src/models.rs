@@ -62,6 +62,7 @@ pub(crate) struct LabelRow {
     pub(crate) name: String,
     pub(crate) kind: String,
     pub(crate) unread_count: i64,
+    pub(crate) color: Option<String>,
 }
 
 #[derive(Debug, Insertable)]
@@ -72,6 +73,7 @@ pub(crate) struct NewLabelRow<'a> {
     pub(crate) name: &'a str,
     pub(crate) kind: &'a str,
     pub(crate) unread_count: i64,
+    pub(crate) color: Option<&'a str>,
 }
 
 #[derive(Debug, Queryable, Selectable, QueryableByName)]

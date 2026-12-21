@@ -4,6 +4,7 @@ pub enum SettingKey {
     Counter,
     Appearance,
     ShowsPreviews,
+    LabelsExpanded,
 }
 
 impl SettingKey {
@@ -14,6 +15,7 @@ impl SettingKey {
             Self::Counter => "counter",
             Self::Appearance => "appearance",
             Self::ShowsPreviews => "shows_previews",
+            Self::LabelsExpanded => "labels_expanded",
         }
     }
 }

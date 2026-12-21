@@ -73,6 +73,7 @@ diesel::table! {
         name -> Text,
         kind -> Text,
         unread_count -> BigInt,
+        color -> Nullable<Text>,
     }
 }
 

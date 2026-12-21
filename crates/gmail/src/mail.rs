@@ -179,10 +179,7 @@ async fn labels_with_counts(mailbox: &Mailbox) -> CoreResult<Vec<NewLabel>> {
 // The list has no counts, and each one costs a request, so ask only for labels that show one.
 fn needs_count(label: &GmailLabel) -> bool {
     kind(label) == LabelKind::User
-        || matches!(
-            SystemLabel::from_remote_id(&label.id),
-            Some(SystemLabel::Inbox | SystemLabel::Unread)
-        )
+        || SystemLabel::from_remote_id(&label.id) == Some(SystemLabel::Inbox)
 }
 
 fn kind(label: &GmailLabel) -> LabelKind {
@@ -199,6 +196,7 @@ fn new_label(label: GmailLabel) -> NewLabel {
         remote_id: label.id,
         name: label.name,
         unread_count: label.messages_unread.unwrap_or(0),
+        color: label.color.and_then(|c| c.background_color),
     }
 }
 
@@ -298,7 +296,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn inbox_unread_and_user_labels_get_their_counts() {
+    async fn inbox_and_user_labels_get_their_counts() {
         let server = MockServer::start().await;
         mount(
             &server,
@@ -313,11 +311,7 @@ mod tests {
                 {"id":"Label_8","name":"Deleted meanwhile","type":"user"}]}"#,
         )
         .await;
-        for (id, kind, unread) in [
-            ("INBOX", "system", 4),
-            ("UNREAD", "system", 9),
-            ("Label_7", "user", 2),
-        ] {
+        for (id, kind, unread) in [("INBOX", "system", 4), ("Label_7", "user", 2)] {
             mount(
                 &server,
                 "GET",
@@ -340,7 +334,7 @@ mod tests {
             got,
             [
                 ("INBOX", LabelKind::System, 4),
-                ("UNREAD", LabelKind::System, 9),
+                ("UNREAD", LabelKind::System, 0),
                 ("CATEGORY_SOCIAL", LabelKind::System, 0),
                 ("Label_7", LabelKind::User, 2),
             ]

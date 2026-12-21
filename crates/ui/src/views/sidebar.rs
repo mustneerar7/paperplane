@@ -1,12 +1,16 @@
+use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, Entity, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, div, px,
+    App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled, Transformation, div, percentage, px,
 };
+use paperplane_core::Label;
 
 use crate::actions::Compose;
 use crate::store::AppStore;
 use crate::theme::Theme;
-use crate::views::components::{Button, ButtonSize, ButtonVariant, Dropdown, IconName, nav_item};
+use crate::views::components::{
+    Button, ButtonSize, ButtonVariant, Dropdown, IconName, icon, nav_item,
+};
 use crate::views::layout::{h_flex, v_flex};
 use crate::views::navigation::label_look;
 use crate::window::{TITLE_BAR_HEIGHT, moves_window};
@@ -26,25 +30,27 @@ pub(crate) fn sidebar(account_menu: Entity<Dropdown>, cx: &App) -> impl IntoElem
     let store = AppStore::global(cx);
     let store = store.read(cx);
     let selected = store.selected_label().map(|l| l.id);
+    let expanded = store.labels_expanded();
 
-    let labels: Vec<_> = store
-        .labels()
-        .iter()
-        .map(|label| {
-            let (id, look) = (label.id, label_look(label));
-            nav_item(
-                format!("label-{}", label.remote_id),
-                look.icon,
-                look.name,
-                label.unread_count,
-                Some(id) == selected,
-                &theme,
-            )
-            .on_click(move |_, _, cx| {
-                AppStore::global(cx).update(cx, |store, cx| store.select_label(id, cx));
-            })
+    let item = |label: &Label| {
+        let (id, look) = (label.id, label_look(label));
+        nav_item(
+            format!("label-{}", label.remote_id),
+            look.icon,
+            look.name,
+            label.unread_count,
+            Some(id) == selected,
+            &theme,
+        )
+        .on_click(move |_, _, cx| {
+            AppStore::global(cx).update(cx, |store, cx| store.select_label(id, cx));
         })
-        .collect();
+    };
+    let (system, user): (Vec<&Label>, Vec<&Label>) =
+        store.labels().iter().partition(|l| l.system().is_some());
+    let has_user_labels = !user.is_empty();
+    let system: Vec<_> = system.into_iter().map(item).collect();
+    let user: Vec<_> = user.into_iter().filter(|_| expanded).map(item).collect();
 
     v_flex()
         .w(px(240.))
@@ -63,7 +69,40 @@ pub(crate) fn sidebar(account_menu: Entity<Dropdown>, cx: &App) -> impl IntoElem
                 .min_h_0()
                 .overflow_y_scroll()
                 .gap_0p5()
-                .children(labels),
+                .children(system)
+                .when(has_user_labels, |this| {
+                    this.child(labels_heading(expanded, &theme))
+                })
+                .children(user),
         )
         .child(h_flex().flex_none().pt_2().child(account_menu))
+}
+
+fn labels_heading(expanded: bool, theme: &Theme) -> impl IntoElement {
+    let caret = icon(IconName::CaretDown, px(12.), theme.text_muted);
+    let caret = if expanded {
+        caret
+    } else {
+        caret.with_transformation(Transformation::rotate(percentage(0.75)))
+    };
+    let hover = theme.surface;
+    h_flex()
+        .id("labels-heading")
+        .debug_selector(|| "labels-heading".to_owned())
+        .mt_4()
+        .justify_between()
+        .px_2p5()
+        .py_1()
+        .rounded(px(6.))
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme.text_muted)
+        .hover(move |style| style.bg(hover))
+        .child("Labels")
+        .child(caret)
+        .on_click(|_, _, cx| {
+            AppStore::global(cx).update(cx, |store, cx| {
+                store.set_labels_expanded(!store.labels_expanded(), cx);
+            });
+        })
 }

@@ -477,6 +477,7 @@ mod tests {
             name: id.to_owned(),
             kind: LabelKind::System,
             unread_count: 0,
+            color: None,
         });
         f.mail.replace_labels(account, &labels).unwrap();
         f.store(account, mailbox(6));

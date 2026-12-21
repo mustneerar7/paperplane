@@ -158,8 +158,8 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let mut conn = db.pool.get().unwrap();
         // Back to before `add_thread_starred`, undoing the compose tables, signatures,
-        // attachments and thread senders that came after it.
-        for _ in 0..5 {
+        // attachments, thread senders and label colors that came after it.
+        for _ in 0..6 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         conn.batch_execute(ONE_MESSAGE).unwrap();
@@ -178,8 +178,9 @@ mod tests {
     fn bodies_from_before_attachments_do_not_know_theirs() {
         let db = Database::open_in_memory().unwrap();
         let mut conn = db.pool.get().unwrap();
-        // Back to before `add_attachments`, undoing the thread senders that came after it.
-        for _ in 0..2 {
+        // Back to before `add_attachments`, undoing the thread senders and label colors that
+        // came after it.
+        for _ in 0..3 {
             conn.revert_last_migration(MIGRATIONS).unwrap();
         }
         conn.batch_execute(ONE_MESSAGE).unwrap();
@@ -192,7 +193,10 @@ mod tests {
     fn threads_from_before_senders_were_kept_name_theirs() {
         let db = Database::open_in_memory().unwrap();
         let mut conn = db.pool.get().unwrap();
-        conn.revert_last_migration(MIGRATIONS).unwrap();
+        // Back to before `add_thread_sender`, undoing the label colors that came after it.
+        for _ in 0..2 {
+            conn.revert_last_migration(MIGRATIONS).unwrap();
+        }
         conn.batch_execute(ONE_MESSAGE).unwrap();
         // A second thread, which the account wrote all of.
         conn.batch_execute(

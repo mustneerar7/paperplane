@@ -81,6 +81,7 @@ pub(crate) fn builder_with_mail(
         name: name.to_owned(),
         kind,
         unread_count,
+        color: (kind == LabelKind::User).then(|| "#16a766".to_owned()),
     });
     for email in emails {
         let account = accounts.insert(&login_outcome(email).account).unwrap();

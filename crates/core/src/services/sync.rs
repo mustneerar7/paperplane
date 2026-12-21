@@ -565,6 +565,7 @@ mod tests {
             name: name.to_owned(),
             kind,
             unread_count,
+            color: None,
         }
     }
 

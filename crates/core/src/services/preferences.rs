@@ -51,6 +51,22 @@ impl<'a> PreferencesService<'a> {
             .runtime
             .spawn_blocking(move || settings.set(SettingKey::ShowsPreviews, &shows.to_string()))
     }
+
+    /// Whether the sidebar lists the user's own labels; it does until the user collapses them.
+    pub fn labels_expanded(&self) -> CoreTask<bool> {
+        let settings = self.inner.settings.clone();
+        self.inner.runtime.spawn_blocking(move || {
+            let raw = settings.get(SettingKey::LabelsExpanded)?;
+            CoreResult::Ok(raw.as_deref() != Some("false"))
+        })
+    }
+
+    pub fn set_labels_expanded(&self, expanded: bool) -> CoreTask<()> {
+        let settings = self.inner.settings.clone();
+        self.inner
+            .runtime
+            .spawn_blocking(move || settings.set(SettingKey::LabelsExpanded, &expanded.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -116,6 +132,16 @@ mod tests {
         for shows in [false, true] {
             block_on(core.preferences().set_shows_previews(shows)).unwrap();
             assert_eq!(block_on(core.preferences().shows_previews()), Ok(shows));
+        }
+    }
+
+    #[test]
+    fn labels_are_expanded_until_collapsed() {
+        let (core, _) = core();
+        assert_eq!(block_on(core.preferences().labels_expanded()), Ok(true));
+        for expanded in [false, true] {
+            block_on(core.preferences().set_labels_expanded(expanded)).unwrap();
+            assert_eq!(block_on(core.preferences().labels_expanded()), Ok(expanded));
         }
     }
 }
