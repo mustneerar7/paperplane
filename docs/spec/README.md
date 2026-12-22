@@ -41,6 +41,7 @@
 - [07-gmail-sync](07-gmail-sync/README.md) — first inbox sync through the Gmail API.
 - [08-compose](08-compose/README.md) — compose, format and send mail, with Cc, Bcc and signatures.
 - [09-attachments](09-attachments/README.md) — attach, send, open, save and forward files.
+- [10-updater](10-updater/README.md) — find, verify and install new versions on macOS, Windows and Linux.
 
 ## Milestones
 - M0 Scaffold: modules 01 to 05.
@@ -48,6 +49,7 @@
 - M2 First inbox: module 07.
 - M3 Compose and send: module 08.
 - M4 Attachments: module 09.
+- M5 Updater: module 10.
 - Later: search UI, more providers, packaging.
 
 ## Decisions and verified facts
