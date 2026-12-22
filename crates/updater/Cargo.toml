@@ -1,0 +1,27 @@
+[package]
+name = "paperplane-updater"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Finds new releases of Paperplane and gets them ready to install.
+[dependencies]
+paperplane-core.workspace = true
+minisign-verify.workspace = true
+reqwest.workspace = true
+semver.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# Signs the feeds that the tests serve.
+minisign.workspace = true
+tokio.workspace = true
+wiremock.workspace = true
+
+[lints]
+workspace = true
