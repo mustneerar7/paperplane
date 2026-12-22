@@ -108,10 +108,10 @@ impl SettingsView {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
-                size(px(720.), px(600.)),
+                size(px(720.), px(450.)),
                 cx,
             ))),
-            window_min_size: Some(size(px(640.), px(500.))),
+            window_min_size: Some(size(px(640.), px(450.))),
             titlebar: Some(titlebar("Settings")),
             app_owns_titlebar_drag: true,
             ..Default::default()
