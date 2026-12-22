@@ -6,11 +6,11 @@ use gpui::{
 };
 use paperplane_core::Appearance;
 
-use super::{card, option, section};
+use super::{option, section};
 use crate::actions::{TogglePreviews, ToggleTheme};
 use crate::store::AppStore;
 use crate::theme::Theme;
-use crate::views::components::{Dropdown, choice, menu_entry, switch};
+use crate::views::components::{Dropdown, IconName, choice, marked_entry, switch};
 use crate::views::layout::v_flex;
 
 fn appearance_name(appearance: Appearance) -> &'static str {
@@ -26,7 +26,11 @@ pub(super) fn appearance_menu(window: &mut Window, cx: &mut Context<Dropdown>) -
         "appearance",
         |cx| {
             let theme = Theme::get(cx);
-            choice("appearance", appearance_name(theme.appearance()), theme).into_any_element()
+            choice("appearance", appearance_name(theme.appearance()), theme)
+                .text_size(px(13.))
+                // Its arrow lines up with the switches below, and only its hover color sticks out.
+                .mr(px(-8.))
+                .into_any_element()
         },
         px(140.),
         |cx| {
@@ -34,8 +38,8 @@ pub(super) fn appearance_menu(window: &mut Window, cx: &mut Context<Dropdown>) -
             let entries = [Appearance::Light, Appearance::Dark].map(|appearance| {
                 let name = appearance_name(appearance);
                 let selector = format!("appearance-{}", name.to_lowercase());
-                let chosen = theme.appearance() == appearance;
-                menu_entry(selector, name, chosen, &theme).on_click(cx.listener(
+                let tick = (theme.appearance() == appearance).then_some(IconName::Check);
+                marked_entry(selector, tick, name, theme.text_muted, &theme).on_click(cx.listener(
                     move |menu, _, window, cx| {
                         if Theme::get(cx).appearance() != appearance {
                             window.dispatch_action(Box::new(ToggleTheme), cx);
@@ -56,7 +60,7 @@ pub(super) fn page(appearance: &Entity<Dropdown>, theme: &Theme, cx: &App) -> Ve
     let shows_previews = AppStore::global(cx).read(cx).shows_previews();
     let previews = switch("show-previews", shows_previews, theme)
         .on_click(|_, window, cx| window.dispatch_action(Box::new(TogglePreviews), cx));
-    let group = |title, row: Div| section(title, theme).child(card(theme).child(row));
+    let group = |title, row: Div| section(title, theme).child(row);
     vec![
         group(
             "Appearance",

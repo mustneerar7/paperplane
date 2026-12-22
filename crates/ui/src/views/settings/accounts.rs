@@ -5,7 +5,7 @@ use gpui::{
 };
 use paperplane_core::{Account, AccountStatus};
 
-use super::{card, section};
+use super::section;
 use crate::store::{AppStore, LoginState};
 use crate::theme::Theme;
 use crate::views::account_menu::account_lines;
@@ -19,7 +19,7 @@ fn account(account: &Account, theme: &Theme, cx: &App) -> AnyElement {
     let lines = v_flex()
         .flex_1()
         .min_w_0()
-        .gap_0p5()
+        .text_size(px(13.))
         .child(
             div()
                 .truncate()
@@ -57,13 +57,14 @@ fn account(account: &Account, theme: &Theme, cx: &App) -> AnyElement {
                 .items_start(),
             )
     });
-    card(theme)
-        .py_3()
-        .gap_3()
+    v_flex()
+        .px_1()
+        .py_1p5()
+        .gap_2()
         .child(
             h_flex()
-                .gap_3()
-                .child(avatar(account, px(36.)))
+                .gap_2p5()
+                .child(avatar(account, px(28.)))
                 .child(lines)
                 .child(sign_out),
         )

@@ -1,6 +1,6 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, Div, FocusHandle, InteractiveElement, IntoElement, KeyDownEvent,
+    AnyElement, Context, Div, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
     Subscription, Window, deferred, div, px, relative,
 };
@@ -175,6 +175,42 @@ pub(crate) fn menu_entry(
         .when(selected, |this| this.bg(theme.surface))
         .hover(move |style| style.bg(hover))
         .child(label.into())
+}
+
+/// An entry with a slot before its name, for a tick or an icon. Sized like the sidebar's. The
+/// pointed-at one lights up, unless it has a color of its own. Act on a click, as in `menu_entry`.
+pub(crate) fn marked_entry(
+    id: impl Into<SharedString>,
+    mark: Option<IconName>,
+    name: impl Into<SharedString>,
+    color: Hsla,
+    theme: &Theme,
+) -> Stateful<Div> {
+    const MARK: Pixels = px(16.);
+    let id: SharedString = id.into();
+    let selector = id.to_string();
+    let hover = theme.surface;
+    let lit = if color == theme.text_muted {
+        theme.text
+    } else {
+        color
+    };
+    let mark = mark.map(|mark| {
+        icon(mark, MARK, color).group_hover(id.clone(), move |style| style.text_color(lit))
+    });
+    h_flex()
+        .id(id.clone())
+        .group(id)
+        .debug_selector(|| selector)
+        .gap_2()
+        .px_2p5()
+        .py_1()
+        .rounded(px(6.))
+        .text_size(px(13.))
+        .hover(move |style| style.bg(hover).text_color(lit))
+        .child(div().flex_none().size(MARK).children(mark))
+        .text_color(color)
+        .child(div().flex_1().child(name.into()))
 }
 
 impl Render for Dropdown {

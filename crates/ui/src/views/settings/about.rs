@@ -94,13 +94,13 @@ pub(super) fn page(read: &mut Notes, theme: &Theme, cx: &App) -> AnyElement {
             .debug_selector(|| "release-notes".to_owned())
             .w_full()
             .max_w(OPTIONS_WIDTH)
-            .gap_2()
+            .gap_1()
             .child(div().px_1().font_weight(FontWeight::SEMIBOLD).child(title))
             .child(
                 div()
-                    .px_4()
-                    .py_3()
-                    .rounded(px(10.))
+                    .px_3()
+                    .py_2()
+                    .rounded(px(8.))
                     .bg(theme.surface)
                     .child(document),
             );

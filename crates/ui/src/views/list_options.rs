@@ -3,7 +3,7 @@
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, PromptLevel, Rgba,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, PromptLevel, Rgba,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 use paperplane_core::{Label, LabelColor};
@@ -11,10 +11,8 @@ use paperplane_core::{Label, LabelColor};
 use crate::actions::{OpenSettings, RenameLabel};
 use crate::store::AppStore;
 use crate::theme::Theme;
-use crate::views::components::{Button, ButtonVariant, Dropdown, IconName, icon};
+use crate::views::components::{Button, ButtonVariant, Dropdown, IconName, icon, marked_entry};
 use crate::views::layout::h_flex;
-
-const ICON: Pixels = px(16.);
 
 pub(crate) fn list_options(window: &mut Window, cx: &mut Context<Dropdown>) -> Dropdown {
     Dropdown::new(
@@ -35,30 +33,8 @@ pub(crate) fn list_options(window: &mut Window, cx: &mut Context<Dropdown>) -> D
 fn options(cx: &mut Context<Dropdown>) -> AnyElement {
     let theme = *Theme::get(cx);
     let shows_previews = AppStore::global(cx).read(cx).shows_previews();
-    // Each entry keeps a slot before its name, for a tick or an icon. Sized like the sidebar's.
-    // The pointed-at one lights up, unless it has a color of its own.
-    let entry = move |id: &'static str, mark: Option<IconName>, name: &'static str, color| {
-        let lit = if color == theme.text_muted {
-            theme.text
-        } else {
-            color
-        };
-        let mark = mark.map(|mark| {
-            icon(mark, ICON, color).group_hover(id, move |style| style.text_color(lit))
-        });
-        h_flex()
-            .id(id)
-            .group(id)
-            .debug_selector(|| id.to_owned())
-            .gap_2()
-            .px_2p5()
-            .py_1()
-            .rounded(px(6.))
-            .text_size(px(13.))
-            .hover(move |style| style.bg(theme.surface).text_color(lit))
-            .child(div().flex_none().size(ICON).children(mark))
-            .text_color(color)
-            .child(div().flex_1().child(name))
+    let entry = |id: &'static str, mark: Option<IconName>, name: &'static str, color| {
+        marked_entry(id, mark, name, color, &theme)
     };
     let check = shows_previews.then_some(IconName::Check);
     let previews = entry(

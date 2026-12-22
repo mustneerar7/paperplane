@@ -1,4 +1,4 @@
-//! The Settings window: its pages listed down the left, and the chosen one beside them. Every
+//! The Settings window: a tab for each page along the top, and the chosen page below. Every
 //! change is saved as it is made.
 
 pub(super) mod about;
@@ -6,6 +6,7 @@ mod accounts;
 mod general;
 mod signatures;
 
+use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, Div, Entity, FontWeight, InteractiveElement,
     IntoElement, ParentElement, Pixels, Render, StatefulInteractiveElement, Styled, Subscription,
@@ -16,13 +17,12 @@ pub(crate) use signatures::shown_name;
 
 use crate::store::AppStore;
 use crate::theme::{BODY_FONT, Theme};
-use crate::views::components::{Dropdown, IconName, heading, nav_item};
+use crate::views::components::{Dropdown, IconName, icon};
 use crate::views::layout::{h_flex, v_flex};
-use crate::window::{TITLE_BAR_HEIGHT, report_focus, titlebar};
+use crate::window::{moves_window, report_focus, titlebar};
 use signatures::SignaturesPage;
 
-const SIDEBAR_WIDTH: Pixels = px(200.);
-/// Past this, a wider window leaves room beside a page of options instead of stretching it.
+/// Past this, a wider window leaves room around a page of options instead of stretching it.
 const OPTIONS_WIDTH: Pixels = px(560.);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -108,11 +108,12 @@ impl SettingsView {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
-                size(px(860.), px(560.)),
+                size(px(720.), px(600.)),
                 cx,
             ))),
-            window_min_size: Some(size(px(760.), px(460.))),
+            window_min_size: Some(size(px(640.), px(500.))),
             titlebar: Some(titlebar("Settings")),
+            app_owns_titlebar_drag: true,
             ..Default::default()
         };
         cx.open_window(options, move |window, cx| {
@@ -136,29 +137,48 @@ impl SettingsView {
         }
     }
 
-    fn sidebar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let pages = Page::ALL.map(|page| {
-            nav_item(
-                page.selector(),
-                page.icon(),
-                page.name(),
-                0,
-                page == self.page,
-                theme,
-            )
+    fn header(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let tabs = Page::ALL.map(|page| self.tab(page, theme, cx));
+        moves_window(v_flex())
+            .flex_none()
+            .w_full()
+            .py_1p5()
+            .items_center()
+            .border_b_1()
+            .border_color(theme.border)
+            // Keeps a click on a tab from moving the window.
+            .child(h_flex().occlude().gap_0p5().children(tabs))
+    }
+
+    fn tab(&self, page: Page, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let selected = page == self.page;
+        let color = if selected {
+            theme.text
+        } else {
+            theme.text_muted
+        };
+        let (hover, pressed) = (theme.surface, theme.surface_hover);
+        v_flex()
+            .id(page.selector())
+            .debug_selector(|| page.selector().to_owned())
+            .min_w(px(64.))
+            .px_1p5()
+            .py_1()
+            .gap_0p5()
+            .items_center()
+            .rounded(px(6.))
+            .text_size(px(11.))
+            .text_color(color)
+            .font_weight(FontWeight::MEDIUM)
+            .hover(move |style| style.bg(hover))
+            .active(move |style| style.bg(pressed))
+            .when(selected, |this| this.bg(theme.surface))
+            .child(icon(page.icon(), px(20.), color))
+            .child(page.name())
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.page = page;
                 cx.notify();
             }))
-        });
-        v_flex()
-            .flex_none()
-            .w(SIDEBAR_WIDTH)
-            .h_full()
-            .px_3()
-            .gap_4()
-            .child(heading("Settings").px_2p5())
-            .child(v_flex().gap_0p5().children(pages))
     }
 
     fn page(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -176,8 +196,10 @@ impl SettingsView {
                 v_flex()
                     .w_full()
                     .max_w(OPTIONS_WIDTH)
+                    .mx_auto()
+                    .pt_4()
                     .pb_4()
-                    .gap_6()
+                    .gap_4()
                     .children(sections),
             )
             .into_any_element()
@@ -186,7 +208,7 @@ impl SettingsView {
 
 /// A group of options under its title.
 fn section(title: &'static str, theme: &Theme) -> Div {
-    v_flex().gap_2().child(
+    v_flex().gap_1().child(
         div()
             .px_1()
             .text_xs()
@@ -196,11 +218,7 @@ fn section(title: &'static str, theme: &Theme) -> Div {
     )
 }
 
-fn card(theme: &Theme) -> Div {
-    v_flex().px_4().rounded(px(10.)).bg(theme.surface)
-}
-
-/// One option in a card: what it is, a line about it, and the control that changes it.
+/// One option in a section: what it is, a line about it, and the control that changes it.
 fn option(
     name: &'static str,
     about: &'static str,
@@ -210,39 +228,23 @@ fn option(
     let text = v_flex()
         .flex_1()
         .min_w_0()
-        .gap_0p5()
+        .text_size(px(13.))
         .child(name)
         .child(div().text_xs().text_color(theme.text_muted).child(about));
-    h_flex().py_3().gap_4().child(text).child(control)
+    h_flex().px_1().py_1p5().gap_4().child(text).child(control)
 }
 
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *Theme::get(cx);
-        let page = v_flex()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .pl_3()
-            .pr_5()
-            .gap_4()
-            .child(heading(self.page.name()))
-            .child(div().flex_1().min_h_0().child(self.page(&theme, cx)));
         v_flex()
             .size_full()
-            .pt(TITLE_BAR_HEIGHT)
             .bg(theme.background)
             .font_family(BODY_FONT)
             .text_sm()
             .text_color(theme.text)
-            .pb_4()
-            .child(
-                h_flex()
-                    .size_full()
-                    .items_start()
-                    .child(self.sidebar(&theme, cx))
-                    .child(page),
-            )
+            .child(self.header(&theme, cx))
+            .child(div().flex_1().min_h_0().px_5().child(self.page(&theme, cx)))
     }
 }
 
@@ -298,7 +300,7 @@ pub(super) mod tests {
     }
 
     #[gpui::test]
-    async fn the_side_panel_picks_the_page(cx: &mut TestAppContext) {
+    async fn the_tabs_pick_the_page(cx: &mut TestAppContext) {
         let (_core, _provider, _view, mut cx) = open_settings(cx, &["ada@example.com"]).await;
         let cx = &mut cx;
         let pages = [
