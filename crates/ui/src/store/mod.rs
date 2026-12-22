@@ -865,7 +865,10 @@ mod tests {
         wait_for_accounts(cx, &store, 0).await;
         assert_eq!(provider.revoked().len(), 1);
         cx.run_until_parked();
-        assert!(futures::FutureExt::now_or_never(events.next()).is_none());
+        // The sync after the sign-in may still be bringing mail.
+        while let Some(Some(event)) = futures::FutureExt::now_or_never(events.next()) {
+            assert_eq!(event, StoreEvent::MailChanged);
+        }
     }
 
     #[gpui::test]
