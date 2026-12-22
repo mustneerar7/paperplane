@@ -1,3 +1,4 @@
+mod animated_icon;
 mod app_bar;
 mod avatar;
 mod button;
@@ -14,6 +15,7 @@ mod switch;
 mod text_input;
 mod tooltip;
 
+pub(crate) use animated_icon::AnimatedIcon;
 pub(crate) use app_bar::app_bar;
 pub(crate) use avatar::avatar;
 pub(crate) use button::{Button, ButtonSize, ButtonVariant};

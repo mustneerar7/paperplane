@@ -28,6 +28,8 @@ pub(crate) enum IconName {
     ListNumbers,
     Moon,
     NotePencil,
+    NotePencilPencil,
+    NotePencilSheet,
     PaperPlaneTilt,
     Paperclip,
     Plus,
@@ -45,6 +47,8 @@ pub(crate) enum IconName {
     TextStrikethrough,
     TextUnderline,
     Trash,
+    TrashCan,
+    TrashLid,
     Tray,
     TrayArrowDown,
     UserCircle,
@@ -55,7 +59,7 @@ pub(crate) enum IconName {
 
 impl IconName {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 44] = [
+    pub(crate) const ALL: [Self; 48] = [
         Self::Archive,
         Self::ArrowBendDoubleUpLeft,
         Self::ArrowBendUpLeft,
@@ -77,6 +81,8 @@ impl IconName {
         Self::ListNumbers,
         Self::Moon,
         Self::NotePencil,
+        Self::NotePencilPencil,
+        Self::NotePencilSheet,
         Self::PaperPlaneTilt,
         Self::Paperclip,
         Self::Plus,
@@ -94,6 +100,8 @@ impl IconName {
         Self::TextStrikethrough,
         Self::TextUnderline,
         Self::Trash,
+        Self::TrashCan,
+        Self::TrashLid,
         Self::Tray,
         Self::TrayArrowDown,
         Self::UserCircle,
@@ -125,6 +133,8 @@ impl IconName {
             Self::ListNumbers => "icons/list-numbers.svg",
             Self::Moon => "icons/moon.svg",
             Self::NotePencil => "icons/note-pencil.svg",
+            Self::NotePencilPencil => "icons/note-pencil-pencil.svg",
+            Self::NotePencilSheet => "icons/note-pencil-sheet.svg",
             Self::PaperPlaneTilt => "icons/paper-plane-tilt.svg",
             Self::Paperclip => "icons/paperclip.svg",
             Self::Plus => "icons/plus.svg",
@@ -142,6 +152,8 @@ impl IconName {
             Self::TextStrikethrough => "icons/text-strikethrough.svg",
             Self::TextUnderline => "icons/text-underline.svg",
             Self::Trash => "icons/trash.svg",
+            Self::TrashCan => "icons/trash-can.svg",
+            Self::TrashLid => "icons/trash-lid.svg",
             Self::Tray => "icons/tray.svg",
             Self::TrayArrowDown => "icons/tray-arrow-down.svg",
             Self::UserCircle => "icons/user-circle.svg",
