@@ -9,6 +9,7 @@ use gpui::{App, KeyBinding, Window, actions};
 
 use crate::store::AppStore;
 use crate::theme::Theme;
+use crate::updates;
 use crate::views::{ComposeView, RecipientInput, RichEditor, SettingsView, TextInput, ThreadView};
 
 actions!(
@@ -27,6 +28,8 @@ actions!(
         AttachFiles,
         OpenSettings,
         ManageAccounts,
+        CheckForUpdates,
+        RestartToUpdate,
         Refresh,
         TogglePreviews,
         Undo,
@@ -72,6 +75,11 @@ pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &Compose, cx| ComposeView::open(cx));
     cx.on_action(|_: &OpenSettings, cx| SettingsView::open(cx));
     cx.on_action(|_: &ManageAccounts, cx| SettingsView::open_accounts(cx));
+    cx.on_action(|_: &CheckForUpdates, cx| {
+        SettingsView::open_about(cx);
+        AppStore::global(cx).read(cx).check_for_updates();
+    });
+    cx.on_action(|_: &RestartToUpdate, cx| updates::restart(cx));
     cx.on_action(|_: &ToggleTheme, cx| {
         let appearance = Theme::toggle(cx);
         AppStore::global(cx).update(cx, |store, cx| store.save_appearance(appearance, cx));

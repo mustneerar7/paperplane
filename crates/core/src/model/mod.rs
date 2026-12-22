@@ -15,6 +15,7 @@ mod secret;
 mod setting;
 mod signature;
 mod time;
+mod update;
 
 pub use account::{Account, AccountId, AccountStatus, Avatar, NewAccount, ProviderKind};
 pub use attachment::{
@@ -38,3 +39,4 @@ pub use secret::Secret;
 pub use setting::{Appearance, SettingKey};
 pub use signature::{MessageKind, Signature, SignatureId};
 pub use time::Timestamp;
+pub use update::{UpdateInfo, UpdateState, UpdateSupport};

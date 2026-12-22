@@ -3,14 +3,18 @@
 //! Basically an interface for outside users what core expects.
 //! It itself doesnt host impl
 
+use std::path::PathBuf;
+use std::sync::Arc;
+
 use crate::error::CoreResult;
 use crate::model::{
     Account, AccountId, AccountStatus, Attachment, Contact, ContactUse, Draft, DraftAttachment,
     DraftAttachmentId, DraftId, Label, LabelId, MessageBatch, MessageBody, MessageHeader,
     MessageKind, NewAccount, NewLabel, RichDoc, SavedDraft, Secret, SettingKey, Signature,
     SignatureId, SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId,
-    ThreadSummary,
+    ThreadSummary, UpdateInfo, UpdateSupport,
 };
+use crate::provider::ProviderFuture;
 
 pub trait SettingsRepository: Send + Sync {
     fn get(&self, key: SettingKey) -> CoreResult<Option<String>>;
@@ -119,4 +123,28 @@ pub trait SecretStore: Send + Sync {
     fn put(&self, account: AccountId, secret: &Secret) -> CoreResult<()>;
     fn get(&self, account: AccountId) -> CoreResult<Option<Secret>>;
     fn delete(&self, account: AccountId) -> CoreResult<()>;
+}
+
+/// Told how many bytes of a download have arrived.
+pub type DownloadProgress = Arc<dyn Fn(u64) + Send + Sync>;
+
+/// Finds new releases and gets them ready to install.
+pub trait Updater: Send + Sync {
+    fn support(&self) -> UpdateSupport;
+    /// The newest release, or `None` when the running app is up to date.
+    fn check(&self) -> ProviderFuture<Option<UpdateInfo>>;
+    /// Downloads and verifies the release that the last check found.
+    fn stage(
+        &self,
+        update: &UpdateInfo,
+        progress: DownloadProgress,
+    ) -> ProviderFuture<Arc<dyn StagedUpdate>>;
+}
+
+/// A verified release that only has to be put in place.
+pub trait StagedUpdate: Send + Sync {
+    /// What to open after a restart, or `None` when installing also opens the new version.
+    fn restart_path(&self) -> Option<PathBuf>;
+    /// Runs while the app quits and after core has stopped, so it has to be quick.
+    fn install(&self, restart: bool) -> CoreResult<()>;
 }

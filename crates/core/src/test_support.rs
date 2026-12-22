@@ -4,6 +4,7 @@
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use futures::channel::oneshot;
@@ -15,10 +16,11 @@ use crate::model::{
     MessageBody, MessageHeader, MessageId, MessageKind, NewAccount, NewLabel, NewMessage,
     ProviderKind, RichDoc, SavedDraft, Secret, SettingKey, Signature, SignatureId, SyncState,
     SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp,
+    UpdateInfo, UpdateSupport,
 };
 use crate::ports::{
-    AccountRepository, ComposeRepository, MailRepository, SecretStore, SettingsRepository,
-    SyncStateRepository,
+    AccountRepository, ComposeRepository, DownloadProgress, MailRepository, SecretStore,
+    SettingsRepository, StagedUpdate, SyncStateRepository, Updater,
 };
 use crate::provider::{
     AccessGrant, AccessTokens, AuthProvider, LoginOutcome, LoginSession, MailProvider,
@@ -1368,6 +1370,131 @@ impl AuthProvider for FakeAuthProvider {
         lock(&self.revoked).push(refresh_token);
         let result = lock(&self.revokes).pop_front().unwrap_or(Ok(()));
         Box::pin(async move { result })
+    }
+}
+
+/// An [`Updater`] whose checks and downloads answer with what the test queued. With nothing
+/// queued, there is no update and every download works.
+#[derive(Debug)]
+pub struct FakeUpdater {
+    support: UpdateSupport,
+    checks: Mutex<VecDeque<oneshot::Receiver<CoreResult<Option<UpdateInfo>>>>>,
+    checked: Mutex<usize>,
+    downloads: Mutex<VecDeque<oneshot::Receiver<CoreResult<()>>>>,
+    downloaded: Mutex<Vec<String>>,
+    installed: Arc<Mutex<Vec<(String, bool)>>>,
+}
+
+impl FakeUpdater {
+    pub fn new(support: UpdateSupport) -> Self {
+        Self {
+            support,
+            checks: Mutex::default(),
+            checked: Mutex::default(),
+            downloads: Mutex::default(),
+            downloaded: Mutex::default(),
+            installed: Arc::default(),
+        }
+    }
+
+    pub fn release(version: &str) -> UpdateInfo {
+        UpdateInfo {
+            version: version.to_owned(),
+            notes_url: format!("https://releases.example/{version}"),
+            size: 1000,
+        }
+    }
+
+    /// Queues one check and returns the sender that finishes it.
+    pub fn hold_check(&self) -> oneshot::Sender<CoreResult<Option<UpdateInfo>>> {
+        let (tx, rx) = oneshot::channel();
+        lock(&self.checks).push_back(rx);
+        tx
+    }
+
+    pub fn expect_check(&self, result: CoreResult<Option<UpdateInfo>>) {
+        let _ = self.hold_check().send(result);
+    }
+
+    /// Queues one download, which stops half way until the returned sender finishes it.
+    pub fn hold_download(&self) -> oneshot::Sender<CoreResult<()>> {
+        let (tx, rx) = oneshot::channel();
+        lock(&self.downloads).push_back(rx);
+        tx
+    }
+
+    pub fn expect_download(&self, result: CoreResult<()>) {
+        let _ = self.hold_download().send(result);
+    }
+
+    /// How many checks there were so far.
+    pub fn checked(&self) -> usize {
+        *lock(&self.checked)
+    }
+
+    /// The version of every download so far.
+    pub fn downloaded(&self) -> Vec<String> {
+        lock(&self.downloaded).clone()
+    }
+
+    /// The version of every install so far, and whether it was to restart the app.
+    pub fn installed(&self) -> Vec<(String, bool)> {
+        lock(&self.installed).clone()
+    }
+}
+
+impl Updater for FakeUpdater {
+    fn support(&self) -> UpdateSupport {
+        self.support
+    }
+
+    fn check(&self) -> ProviderFuture<Option<UpdateInfo>> {
+        *lock(&self.checked) += 1;
+        let check = lock(&self.checks).pop_front();
+        Box::pin(async move {
+            match check {
+                Some(rx) => rx.await.unwrap_or(Err(CoreError::Cancelled)),
+                None => Ok(None),
+            }
+        })
+    }
+
+    fn stage(
+        &self,
+        update: &UpdateInfo,
+        progress: DownloadProgress,
+    ) -> ProviderFuture<Arc<dyn StagedUpdate>> {
+        lock(&self.downloaded).push(update.version.clone());
+        let download = lock(&self.downloads).pop_front();
+        let half = update.size / 2;
+        let staged = FakeStagedUpdate {
+            version: update.version.clone(),
+            installed: self.installed.clone(),
+        };
+        Box::pin(async move {
+            progress(half);
+            if let Some(rx) = download {
+                rx.await.unwrap_or(Err(CoreError::Cancelled))?;
+            }
+            Ok(Arc::new(staged) as Arc<dyn StagedUpdate>)
+        })
+    }
+}
+
+#[derive(Debug)]
+struct FakeStagedUpdate {
+    version: String,
+    installed: Arc<Mutex<Vec<(String, bool)>>>,
+}
+
+impl StagedUpdate for FakeStagedUpdate {
+    fn restart_path(&self) -> Option<PathBuf> {
+        Some(PathBuf::from("/Applications/Paperplane.app"))
+    }
+
+    fn install(&self, restart: bool) -> CoreResult<()> {
+        lock(&self.installed).push((self.version.clone(), restart));
+        Ok(())
     }
 }
 

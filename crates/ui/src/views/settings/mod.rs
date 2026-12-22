@@ -1,7 +1,7 @@
 //! The Settings window: its pages listed down the left, and the chosen one beside them. Every
 //! change is saved as it is made.
 
-mod about;
+pub(super) mod about;
 mod accounts;
 mod general;
 mod signatures;
@@ -83,6 +83,11 @@ impl SettingsView {
         Self::open_on(Some(Page::Accounts), cx);
     }
 
+    /// Like `open`, and shows the About page.
+    pub(crate) fn open_about(cx: &mut App) {
+        Self::open_on(Some(Page::About), cx);
+    }
+
     /// `page` is the one to show, or `None` for the one the window is on.
     fn open_on(page: Option<Page>, cx: &mut App) {
         let mut windows = cx.windows().into_iter();
@@ -159,7 +164,7 @@ impl SettingsView {
             Page::General => general::page(&self.appearance, theme, cx),
             Page::Accounts => accounts::page(theme, cx),
             Page::Signatures => return self.signatures.clone().into_any_element(),
-            Page::About => return about::page(theme),
+            Page::About => return about::page(theme, cx),
         };
         div()
             .id("settings-options")

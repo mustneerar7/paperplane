@@ -20,6 +20,7 @@ paperplane-db = { path = "crates/db" }
 paperplane-gmail = { path = "crates/gmail" }
 paperplane-secrets = { path = "crates/secrets" }
 paperplane-ui = { path = "crates/ui" }
+paperplane-updater = { path = "crates/updater" }
 
 # UI.
 gpui = "0.3.0"
@@ -67,6 +68,12 @@ mime_guess = { version = "2.0", default-features = false }
 # Jitter for retry delays, names for the stored copies of attachments, and temporary names.
 fastrand = "2"
 
+# Updates.
+# Only verifies, so the app holds no code that could sign a release.
+minisign-verify = "0.3"
+semver = { version = "1", features = ["serde"] }
+sha2 = "0.11"
+
 # HTML mail.
 scraper = { version = "0.29", default-features = false }
 # The tree that scraper returns.
@@ -99,6 +106,8 @@ directories = "6"
 tempfile = "3.27"
 # A fake Google token endpoint for the gmail crate's tests (06-gmail-auth step 12).
 wiremock = "0.6"
+# Signs the updates that the updater crate's tests serve (10-updater step 11).
+minisign = "0.11"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -129,6 +138,8 @@ opt-level = 0
 [profile.dev.package.paperplane-secrets]
 opt-level = 0
 [profile.dev.package.paperplane-ui]
+opt-level = 0
+[profile.dev.package.paperplane-updater]
 opt-level = 0
 [profile.dev.package.paperplane]
 opt-level = 0

@@ -13,10 +13,12 @@ use std::rc::Rc;
 
 use gpui::{App, Menu, MenuItem, OsAction, SystemMenuType};
 
+use paperplane_core::UpdateState;
+
 use crate::actions::{
-    AttachFiles, CloseWindow, Compose, Copy, Cut, Hide, HideOthers, Minimize, OpenSettings, Paste,
-    Quit, Redo, Refresh, SelectAll, ShowAll, ShowDrafts, ShowImportant, ShowInbox, ShowSent,
-    SignIn, TogglePreviews, ToggleTheme, Undo, Zoom,
+    AttachFiles, CheckForUpdates, CloseWindow, Compose, Copy, Cut, Hide, HideOthers, Minimize,
+    OpenSettings, Paste, Quit, Redo, Refresh, SelectAll, ShowAll, ShowDrafts, ShowImportant,
+    ShowInbox, ShowSent, SignIn, TogglePreviews, ToggleTheme, Undo, Zoom,
 };
 use crate::store::AppStore;
 use crate::theme::Theme;
@@ -46,13 +48,14 @@ impl Ticks {
 pub(crate) fn init(cx: &mut App) {
     let store = AppStore::global(cx);
     let ticks = Ticks::read(store.read(cx), cx);
-    cx.set_menus(menus(ticks));
+    let updates = *store.read(cx).update_state() != UpdateState::Off;
+    cx.set_menus(menus(ticks, updates));
 
     let shown = Rc::new(Cell::new(ticks));
     let update = move |store: &AppStore, cx: &App| {
         let ticks = Ticks::read(store, cx);
         if shown.replace(ticks) != ticks {
-            cx.set_menus(menus(ticks));
+            cx.set_menus(menus(ticks, updates));
         }
     };
     cx.observe(&store, {
@@ -70,21 +73,27 @@ pub(crate) fn init(cx: &mut App) {
     .detach();
 }
 
-fn menus(ticks: Ticks) -> Vec<Menu> {
+/// `updates` tells whether this build has an updater.
+fn menus(ticks: Ticks, updates: bool) -> Vec<Menu> {
     let separator = MenuItem::separator;
+    let check = updates.then(|| MenuItem::action("Check for Updates…", CheckForUpdates));
     vec![
-        Menu::new("Paperplane").items([
-            MenuItem::action("Settings…", OpenSettings),
-            MenuItem::action("Sign In with Google…", SignIn),
-            separator(),
-            MenuItem::os_submenu("Services", SystemMenuType::Services),
-            separator(),
-            MenuItem::action("Hide Paperplane", Hide),
-            MenuItem::action("Hide Others", HideOthers),
-            MenuItem::action("Show All", ShowAll),
-            separator(),
-            MenuItem::action("Quit Paperplane", Quit),
-        ]),
+        Menu::new("Paperplane").items(
+            [MenuItem::action("Settings…", OpenSettings)]
+                .into_iter()
+                .chain(check)
+                .chain([
+                    MenuItem::action("Sign In with Google…", SignIn),
+                    separator(),
+                    MenuItem::os_submenu("Services", SystemMenuType::Services),
+                    separator(),
+                    MenuItem::action("Hide Paperplane", Hide),
+                    MenuItem::action("Hide Others", HideOthers),
+                    MenuItem::action("Show All", ShowAll),
+                    separator(),
+                    MenuItem::action("Quit Paperplane", Quit),
+                ]),
+        ),
         Menu::new("File").items([
             MenuItem::action("New Message", Compose),
             separator(),
@@ -152,10 +161,14 @@ fn menus(ticks: Ticks) -> Vec<Menu> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use gpui::{Action, AnyWindowHandle, AppContext as _, OwnedMenuItem, TestAppContext};
+    use paperplane_core::UpdateSupport;
+    use paperplane_core::test_support::{FakeUpdater, InMemorySettings};
 
     use super::*;
-    use crate::test_support::{memory_core, start};
+    use crate::test_support::{builder_with, memory_core, start};
     use crate::views::{ComposeView, RootView, SettingsView};
 
     struct Item {
@@ -224,6 +237,22 @@ mod tests {
                 "Window"
             ]
         );
+    }
+
+    #[gpui::test]
+    async fn only_a_build_with_an_updater_can_check_for_updates(cx: &mut TestAppContext) {
+        let has_item = |cx: &mut TestAppContext| {
+            let items = items(cx);
+            items.iter().any(|item| item.name == "Check for Updates…")
+        };
+        start_with_menus(cx);
+        assert!(!has_item(cx));
+        let updater = Arc::new(FakeUpdater::new(UpdateSupport::AnnouncesOnly));
+        let settings = Arc::new(InMemorySettings::new());
+        let core = builder_with(settings).updater(updater).build().unwrap();
+        start(cx, core);
+        cx.update(init);
+        assert!(has_item(cx));
     }
 
     #[gpui::test]

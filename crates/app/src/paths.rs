@@ -19,6 +19,7 @@ const APPLICATION: &str = "Paperplane";
 const DB_FILE: &str = "paperplane.db";
 const LOG_FILE: &str = "paperplane.log";
 const OPENED_FILES: &str = "attachments";
+const UPDATES: &str = "updates";
 
 #[derive(Debug, Clone)]
 pub struct AppPaths {
@@ -88,6 +89,11 @@ impl AppPaths {
         self.cache_dir.join(OPENED_FILES)
     }
 
+    /// Downloaded updates. Emptied at each start.
+    pub fn updates(&self) -> PathBuf {
+        self.cache_dir.join(UPDATES)
+    }
+
     pub fn db_file(&self) -> PathBuf {
         self.data_dir.join(DB_FILE)
     }
@@ -105,6 +111,7 @@ mod tests {
         assert_eq!(paths.log_file(), Path::new("/tmp/pp/logs/paperplane.log"));
         assert_eq!(paths.db_file(), Path::new("/tmp/pp/data/paperplane.db"));
         assert_eq!(paths.opened_files(), Path::new("/tmp/pp/cache/attachments"));
+        assert_eq!(paths.updates(), Path::new("/tmp/pp/cache/updates"));
     }
 
     // `PAPERPLANE_HOME= cargo run` should behave like not setting it, not write to the cwd.

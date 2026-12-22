@@ -18,11 +18,16 @@ paperplane-db.workspace = true
 paperplane-gmail.workspace = true
 paperplane-secrets.workspace = true
 paperplane-ui.workspace = true
+paperplane-updater.workspace = true
 anyhow.workspace = true
 directories.workspace = true
 reqwest.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+# Checks the update keys, so a release cannot be built with a broken one.
+[build-dependencies]
+minisign-verify.workspace = true
 
 [dev-dependencies]
 futures.workspace = true

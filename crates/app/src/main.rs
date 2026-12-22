@@ -13,8 +13,12 @@ use paperplane_core::{Core, CoreBuilder, CoreRuntime};
 use paperplane_db::Database;
 use paperplane_gmail::{GmailApi, GoogleAuth, GoogleClientConfig};
 use paperplane_secrets::KeychainSecretStore;
+use paperplane_updater::{ReleaseUpdater, UpdateConfig};
 
 use crate::paths::AppPaths;
+
+/// Set by build.rs: it ends with the number of commits when the app was built.
+const VERSION: &str = env!("PAPERPLANE_VERSION");
 
 fn main() -> ExitCode {
     let started = Instant::now();
@@ -39,7 +43,7 @@ fn run(started: Instant) -> Result<()> {
 
     logging::init(&paths)?;
     tracing::info!(
-        version = env!("CARGO_PKG_VERSION"),
+        version = VERSION,
         data_dir = %paths.data_dir().display(),
         "starting Paperplane"
     );
@@ -68,6 +72,7 @@ fn build_core(paths: &AppPaths, gmail: Option<GoogleAuth>, api: GmailApi) -> Res
         .with_context(|| format!("could not open the database at {}", db_file.display()))?;
     let runtime = CoreRuntime::new().context("could not start core's async runtime")?;
     let mut builder = CoreBuilder::new(runtime)
+        .version(VERSION)
         .settings(db.settings())
         .accounts(db.accounts())
         .mail(db.mail())
@@ -79,13 +84,35 @@ fn build_core(paths: &AppPaths, gmail: Option<GoogleAuth>, api: GmailApi) -> Res
     if let Some(gmail) = gmail {
         builder = builder.auth_provider(Arc::new(gmail));
     }
+    if let Some(updater) = updater(paths) {
+        builder = builder.updater(Arc::new(updater));
+    }
     builder.build().context("could not build core")
+}
+
+// Only a release build has an updater. The app is still useful without one, so a broken setting
+// does not keep it from starting.
+fn updater(paths: &AppPaths) -> Option<ReleaseUpdater> {
+    let config = match UpdateConfig::built_in() {
+        Ok(Some(config)) => config,
+        Ok(None) => {
+            tracing::info!("this build has no updater");
+            return None;
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the update settings are broken, so updates are off");
+            return None;
+        }
+    };
+    ReleaseUpdater::new(config, VERSION, paths.updates())
+        .inspect_err(|error| tracing::warn!(%error, "updates are off"))
+        .ok()
 }
 
 fn http_client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
-        .user_agent(concat!("Paperplane/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Paperplane/", env!("PAPERPLANE_VERSION")))
         .connect_timeout(Duration::from_secs(10))
         .build()
         .context("could not create the HTTP client")
@@ -126,6 +153,16 @@ mod tests {
     use paperplane_core::{CoreEvent, ProviderKind, SecretStore, SystemLabel};
 
     use super::*;
+
+    #[test]
+    fn the_version_ends_with_the_number_of_commits() {
+        let numbers = |version: &str| -> Vec<u32> {
+            version.split('.').map(|n| n.parse().unwrap()).collect()
+        };
+        let (built, cargo) = (numbers(VERSION), numbers(env!("CARGO_PKG_VERSION")));
+        assert_eq!(built.len(), 3, "{VERSION}");
+        assert_eq!(built[..2], cargo[..2]);
+    }
 
     /// Run by hand to check a whole real sign-in through core: Google, the account row in
     /// a throwaway database, and the refresh token in the real Keychain under a test

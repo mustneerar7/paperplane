@@ -6,7 +6,7 @@
 use tokio::sync::broadcast;
 
 use crate::error::CoreError;
-use crate::model::{AccountId, AccountStatus};
+use crate::model::{AccountId, AccountStatus, UpdateState};
 
 /// How many events a slow subscriber may fall behind before it gets [`EventRecvError::Lagged`].
 const CAPACITY: usize = 256;
@@ -27,6 +27,7 @@ pub enum CoreEvent {
     },
     SyncFinished(AccountId),
     SyncFailed(AccountId, CoreError),
+    UpdateChanged(UpdateState),
 }
 
 /// Broadcasts [`CoreEvent`]s to any number of subscribers.

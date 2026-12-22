@@ -78,5 +78,20 @@
 - GPUI 0.3's test platform panics on `reveal_path`, so tests record what the thread window would open or reveal.
 - Not yet checked: that the API takes 25 MB of files for a personal account, and `threadId` in a multipart upload.
 
+## Updates (checked 2026-12-22)
+- This repository's GitHub Releases hosts the updates, which works once the repository is public.
+- One minisign signature on the feed covers the version and the hash of every file.
+- The signing key stays on the developer's computer, so GitHub alone cannot ship an update.
+- We write our own updater, because neither existing crate we read does all that we need.
+- velopack 1.2.161 checks the hash of a package, but we found no signature check in it.
+- cargo-packager-updater 0.2.3 checks minisign signatures, but its last release was in July 2025.
+- minisign-verify 0.3.2 only verifies, so the app contains no code that could sign.
+- The 0.1.87 release is signed ad hoc, and its designated requirement is the hash of that build.
+- We are not buying an Apple Developer ID for now, so macOS announces updates and does not install them.
+- GPUI 0.3's `App::restart` waits for the process to end, and then opens the path it was given.
+- GPUI 0.3 polls the quit hooks' futures after it drops the windows, and waits 200 ms for them.
+- Not yet checked: whether a self-signed release keeps its Keychain access on a Mac without the certificate.
+- Not yet checked: whether App Management on macOS 13 and later lets the app replace its own bundle.
+
 ## Crate names
 - Package names carry a prefix (`paperplane-core`), because a crate called `core` would shadow std's `core`.

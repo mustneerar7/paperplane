@@ -33,11 +33,12 @@ pub use model::{
     MessageBody, MessageHeader, MessageId, MessageKind, NewAccount, NewLabel, NewMessage,
     ProviderKind, ReplyContext, ReplyHeaders, ReplyKind, RichDoc, Run, RunStyle, SavedDraft,
     Secret, SendCheck, SettingKey, Signature, SignatureId, SyncState, SystemLabel, Thread,
-    ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp, is_link_target,
+    ThreadAction, ThreadCursor, ThreadId, ThreadSummary, Timestamp, UpdateInfo, UpdateState,
+    UpdateSupport, is_link_target,
 };
 pub use ports::{
-    AccountRepository, ComposeRepository, MailRepository, SecretStore, SettingsRepository,
-    SyncStateRepository,
+    AccountRepository, ComposeRepository, DownloadProgress, MailRepository, SecretStore,
+    SettingsRepository, StagedUpdate, SyncStateRepository, Updater,
 };
 pub use provider::{
     AccessGrant, AccessTokens, AuthProvider, LoginOutcome, LoginSession, MailProvider,
@@ -46,11 +47,11 @@ pub use provider::{
 pub use runtime::{CoreRuntime, CoreTask};
 pub use services::{
     AccountService, ComposeService, CounterService, LoginHandle, MailService, PreferencesService,
-    SignOutOutcome, SyncService,
+    SignOutOutcome, SyncService, UpdateService,
 };
 
 use crate::received::OpenedFiles;
-use crate::services::{Scheduler, TokenCache};
+use crate::services::{Scheduler, TokenCache, Updates};
 
 /// The single cloneable handle to core that the UI and app hold.
 #[derive(Clone)]
@@ -60,6 +61,7 @@ pub struct Core {
 
 /// Everything a [`Core`] shares between its clones.
 pub(crate) struct Inner {
+    pub(crate) version: String,
     pub(crate) runtime: CoreRuntime,
     pub(crate) bus: EventBus,
     pub(crate) settings: Arc<dyn SettingsRepository>,
@@ -72,6 +74,7 @@ pub(crate) struct Inner {
     pub(crate) mail_providers: HashMap<ProviderKind, Arc<dyn MailProvider>>,
     pub(crate) tokens: Arc<TokenCache>,
     pub(crate) scheduler: Arc<Scheduler>,
+    pub(crate) updates: Arc<Updates>,
     pub(crate) counter_lock: Arc<Mutex<()>>,
     pub(crate) login_lock: Arc<Mutex<()>>,
     pub(crate) attach_lock: Arc<Mutex<()>>,
@@ -106,6 +109,15 @@ impl Core {
         SyncService::new(&self.inner)
     }
 
+    pub fn updates(&self) -> UpdateService<'_> {
+        UpdateService::new(&self.inner)
+    }
+
+    /// The version of the app, as `CoreBuilder::version` set it.
+    pub fn version(&self) -> &str {
+        &self.inner.version
+    }
+
     /// A new subscription to core events.
     pub fn events(&self) -> EventReceiver {
         self.inner.bus.subscribe()
@@ -128,6 +140,7 @@ impl fmt::Debug for Inner {
 #[must_use]
 pub struct CoreBuilder {
     runtime: CoreRuntime,
+    version: String,
     settings: Option<Arc<dyn SettingsRepository>>,
     accounts: Option<Arc<dyn AccountRepository>>,
     mail: Option<Arc<dyn MailRepository>>,
@@ -137,6 +150,7 @@ pub struct CoreBuilder {
     providers: HashMap<ProviderKind, Arc<dyn AuthProvider>>,
     mail_providers: HashMap<ProviderKind, Arc<dyn MailProvider>>,
     opened_files: Option<OpenedFiles>,
+    updater: Option<Arc<dyn Updater>>,
 }
 
 impl CoreBuilder {
@@ -144,6 +158,7 @@ impl CoreBuilder {
     pub fn new(runtime: CoreRuntime) -> Self {
         Self {
             runtime,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
             settings: None,
             accounts: None,
             mail: None,
@@ -153,7 +168,14 @@ impl CoreBuilder {
             providers: HashMap::new(),
             mail_providers: HashMap::new(),
             opened_files: None,
+            updater: None,
         }
+    }
+
+    /// Sets the version of the app. Without it, core gives Cargo's.
+    pub fn version(mut self, version: impl Into<String>) -> Self {
+        self.version = version.into();
+        self
     }
 
     /// Sets the settings port.
@@ -201,6 +223,12 @@ impl CoreBuilder {
         self
     }
 
+    /// Sets what finds new releases. Optional: without it, the app never looks for one.
+    pub fn updater(mut self, updater: Arc<dyn Updater>) -> Self {
+        self.updater = Some(updater);
+        self
+    }
+
     /// Builds the [`Core`], failing if a required port was not set.
     pub fn build(self) -> Result<Core, CoreBuildError> {
         let settings = self
@@ -218,10 +246,13 @@ impl CoreBuilder {
         if let Some(opened) = &self.opened_files {
             opened.clear();
         }
+        let bus = EventBus::new();
+        let updates = Updates::new(self.updater, settings.clone(), bus.clone());
         Ok(Core {
             inner: Arc::new(Inner {
+                version: self.version,
                 runtime: self.runtime,
-                bus: EventBus::new(),
+                bus,
                 settings,
                 accounts,
                 mail,
@@ -232,6 +263,7 @@ impl CoreBuilder {
                 mail_providers: self.mail_providers,
                 tokens: Arc::new(TokenCache::default()),
                 scheduler: Arc::new(Scheduler::new()),
+                updates: Arc::new(updates),
                 counter_lock: Arc::new(Mutex::new(())),
                 login_lock: Arc::new(Mutex::new(())),
                 attach_lock: Arc::new(Mutex::new(())),
@@ -244,6 +276,7 @@ impl CoreBuilder {
 impl fmt::Debug for CoreBuilder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CoreBuilder")
+            .field("version", &self.version)
             .field("settings", &self.settings.is_some())
             .field("accounts", &self.accounts.is_some())
             .field("mail", &self.mail.is_some())
@@ -256,6 +289,7 @@ impl fmt::Debug for CoreBuilder {
                 &self.mail_providers.keys().collect::<Vec<_>>(),
             )
             .field("opened_files", &self.opened_files)
+            .field("updater", &self.updater.is_some())
             .finish_non_exhaustive()
     }
 }

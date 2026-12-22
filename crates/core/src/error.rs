@@ -59,6 +59,10 @@ pub enum CoreError {
     #[error("{0:?} sign-in is not set up")]
     ProviderNotConfigured(ProviderKind),
 
+    /// An update is not signed by us, or is not the file that was signed for.
+    #[error("update rejected: {0}")]
+    UpdateRejected(String),
+
     #[error("cancelled")]
     Cancelled,
 }
@@ -114,6 +118,9 @@ impl CoreError {
             Self::NotFound(_) => "The item you asked for no longer exists.",
             Self::AlreadyExists(_) => "That name is already taken.",
             Self::ProviderNotConfigured(_) => "Sign-in for this mail provider is not set up yet.",
+            Self::UpdateRejected(_) => {
+                "This update could not be verified, so it was not installed."
+            }
             Self::Cancelled => "The operation was cancelled.",
         }
     }

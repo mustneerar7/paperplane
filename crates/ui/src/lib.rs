@@ -14,6 +14,7 @@ mod store;
 #[cfg(test)]
 mod test_support;
 mod theme;
+mod updates;
 mod views;
 mod window;
 
@@ -25,7 +26,7 @@ use paperplane_core::{Appearance, Core};
 use crate::assets::Assets;
 use crate::store::AppStore;
 use crate::theme::Theme;
-use crate::views::{ComposeView, RootView};
+use crate::views::RootView;
 
 pub fn init(cx: &mut App, core: Core) {
     assets::load_fonts(cx);
@@ -70,12 +71,7 @@ pub fn run(core: Core) {
             // hooks. So core is shut down here, not after `run`. Releasing the store frees the
             // last `Core` clone once GPUI drops the windows, and the runtime's drop then gives
             // in-flight writes up to its timeout to finish.
-            cx.on_app_quit(|cx| {
-                ComposeView::save_all(cx);
-                AppStore::release(cx);
-                async {}
-            })
-            .detach();
+            cx.on_app_quit(updates::on_quit).detach();
 
             let min_size = size(px(973.), px(600.));
             let options = WindowOptions {
