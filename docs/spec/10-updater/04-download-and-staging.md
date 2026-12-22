@@ -24,19 +24,16 @@
 - Compare the size and the SHA-256 at the end, and delete the file when either differs.
 - Retry twice on a network error, from the beginning.
 - Time out after 60 seconds without data, and not on the whole download, since connections differ.
+- Delete the file when the download is cancelled too, and not only when it fails.
 
 ### 3. Staging
 - Hand the checked file to this system's installer, which unpacks and checks it further.
-- The installer modules are `macos.rs`, `windows.rs` and `linux.rs`, behind `cfg(target_os)`.
-- Each has `support()`, `stage(file, info)` and a type that implements `StagedUpdate`.
+- An `Installer` has `support()` and `stage(file, update)`, which answers with a `StagedUpdate`.
+- Until steps 08 to 10, every system uses `ByHand`, which announces only.
+- The later installers are `macos.rs`, `windows.rs` and `linux.rs`, behind `cfg(target_os)`.
 - Run this work with `spawn_blocking`, since it is all disk access.
 
-### 4. Same disk
-- A rename works only within one disk, so compare the device of the folder with that of the installed app.
-- When they differ, stage in a hidden folder beside the installed app instead.
-- Remove that folder too when the app starts.
-
-### 5. When the app cannot replace itself
+### 4. When the app cannot replace itself
 - `support()` looks at where the app runs from, and at whether it may write there.
-- It gives `AnnouncesOnly` with a reason that the UI can turn into a sentence.
+- If it may not, it gives `AnnouncesOnly`.
 - The app then links to the release's page, and downloads nothing.

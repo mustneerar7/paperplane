@@ -72,6 +72,7 @@ fastrand = "2"
 # Only verifies, so the app holds no code that could sign a release.
 minisign-verify = "0.3"
 semver = { version = "1", features = ["serde"] }
+sha2 = "0.11"
 
 # HTML mail.
 scraper = { version = "0.29", default-features = false }

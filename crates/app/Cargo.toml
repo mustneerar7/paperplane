@@ -18,6 +18,7 @@ paperplane-db.workspace = true
 paperplane-gmail.workspace = true
 paperplane-secrets.workspace = true
 paperplane-ui.workspace = true
+paperplane-updater.workspace = true
 anyhow.workspace = true
 directories.workspace = true
 reqwest.workspace = true

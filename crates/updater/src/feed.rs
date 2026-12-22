@@ -19,6 +19,9 @@ const MAX_SIZE: usize = 64 * 1024;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long a download may stand still. How long it may take depends on the connection.
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// GitHub redirects a download to the server that has the file.
 const MAX_REDIRECTS: usize = 5;
 
@@ -42,11 +45,11 @@ struct FeedFile {
 
 /// A newer release, with its file for this system.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Release {
-    pub info: UpdateInfo,
-    pub url: Url,
+pub(crate) struct Release {
+    pub(crate) info: UpdateInfo,
+    pub(crate) url: Url,
     /// In hexadecimal.
-    pub sha256: String,
+    pub(crate) sha256: String,
 }
 
 /// What a file has to be made for to run here.
@@ -80,7 +83,7 @@ fn macos_version() -> Option<String> {
 }
 
 #[derive(Debug, Clone)]
-pub struct ReleaseFeed {
+pub(crate) struct ReleaseFeed {
     config: UpdateConfig,
     version: Version,
     pub(crate) system: System,
@@ -89,7 +92,7 @@ pub struct ReleaseFeed {
 
 impl ReleaseFeed {
     /// `version` is the one of the running app.
-    pub fn new(config: UpdateConfig, version: &str) -> CoreResult<Self> {
+    pub(crate) fn new(config: UpdateConfig, version: &str) -> CoreResult<Self> {
         Self::build(config, version, true)
     }
 
@@ -105,6 +108,7 @@ impl ReleaseFeed {
             .redirect(redirect::Policy::limited(MAX_REDIRECTS))
             .user_agent(format!("Paperplane/{version}"))
             .connect_timeout(Duration::from_secs(10))
+            .read_timeout(READ_TIMEOUT)
             .build()
             .map_err(|e| network("could not create the HTTP client", &e))?;
         let version = Version::parse(version)
@@ -118,7 +122,7 @@ impl ReleaseFeed {
     }
 
     /// The newest release, or `None` when there is nothing newer for this system.
-    pub async fn latest(&self) -> CoreResult<Option<Release>> {
+    pub(crate) async fn latest(&self) -> CoreResult<Option<Release>> {
         match self.fetch().await {
             // A release that came out between the two downloads makes them differ.
             Err(CoreError::UpdateRejected(_)) => self.fetch().await,

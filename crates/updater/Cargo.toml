@@ -14,13 +14,18 @@ reqwest.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
+# fs and io-util: writes a download to the disk as it arrives.
+tokio = { workspace = true, features = ["fs", "io-util"] }
 tracing.workspace = true
 
 [dev-dependencies]
 # Signs the feeds that the tests serve.
 minisign.workspace = true
-tokio.workspace = true
+tempfile.workspace = true
+# net: a server that breaks off a download.
+tokio = { workspace = true, features = ["net"] }
 wiremock.workspace = true
 
 [lints]

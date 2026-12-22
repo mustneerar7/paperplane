@@ -1,4 +1,4 @@
-//! Paperplane's updater: finds a new release and checks that we made it.
+//! Paperplane's updater: finds a new release, checks that we made it, and downloads it.
 //!
 //! Every release has a feed, `latest.json`, that lists its files. One signature on the feed
 //! covers the version and the hash of each file, so nothing else has to be trusted: not the
@@ -8,12 +8,15 @@
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
 mod config;
+mod download;
 mod feed;
+mod install;
 #[cfg(test)]
 mod test_util;
+mod updater;
 
 pub use config::{ConfigError, UpdateConfig};
-pub use feed::{Release, ReleaseFeed};
+pub use updater::ReleaseUpdater;
 
 use paperplane_core::CoreError;
 

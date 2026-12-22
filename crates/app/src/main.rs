@@ -13,6 +13,7 @@ use paperplane_core::{Core, CoreBuilder, CoreRuntime};
 use paperplane_db::Database;
 use paperplane_gmail::{GmailApi, GoogleAuth, GoogleClientConfig};
 use paperplane_secrets::KeychainSecretStore;
+use paperplane_updater::{ReleaseUpdater, UpdateConfig};
 
 use crate::paths::AppPaths;
 
@@ -83,7 +84,29 @@ fn build_core(paths: &AppPaths, gmail: Option<GoogleAuth>, api: GmailApi) -> Res
     if let Some(gmail) = gmail {
         builder = builder.auth_provider(Arc::new(gmail));
     }
+    if let Some(updater) = updater(paths) {
+        builder = builder.updater(Arc::new(updater));
+    }
     builder.build().context("could not build core")
+}
+
+// Only a release build has an updater. The app is still useful without one, so a broken setting
+// does not keep it from starting.
+fn updater(paths: &AppPaths) -> Option<ReleaseUpdater> {
+    let config = match UpdateConfig::built_in() {
+        Ok(Some(config)) => config,
+        Ok(None) => {
+            tracing::info!("this build has no updater");
+            return None;
+        }
+        Err(error) => {
+            tracing::warn!(%error, "the update settings are broken, so updates are off");
+            return None;
+        }
+    };
+    ReleaseUpdater::new(config, VERSION, paths.updates())
+        .inspect_err(|error| tracing::warn!(%error, "updates are off"))
+        .ok()
 }
 
 fn http_client() -> Result<reqwest::Client> {

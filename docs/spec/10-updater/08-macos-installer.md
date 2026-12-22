@@ -20,6 +20,8 @@
 - Without `PAPERPLANE_APPLE_TEAM`, give `AnnouncesOnly`, for the reason in step 06.
 
 ### 2. Unpacking
+- A rename works only within one disk, so compare the device of the updates folder with that of the bundle.
+- When they differ, stage in a hidden folder beside the bundle, and remove that at the next start.
 - Unpack with the `tar` and `flate2` crates into the staging folder.
 - Refuse an entry with an absolute path or `..`, a link that leaves the bundle, and anything outside `Paperplane.app`.
 
