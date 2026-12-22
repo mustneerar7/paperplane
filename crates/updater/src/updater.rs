@@ -94,7 +94,7 @@ mod tests {
 
     use super::*;
     use crate::download::sha256;
-    use crate::test_util::{FakeReleases, TARGET, feed};
+    use crate::test_util::{FEED_PATH, FakeReleases, TARGET, feed};
 
     const APP: &[u8] = b"a whole new Paperplane";
 
@@ -265,5 +265,33 @@ mod tests {
         let updater = ReleaseUpdater::new(config, "0.1.87", folder.clone()).unwrap();
         assert!(!folder.exists() && dir.path().exists());
         assert_eq!(updater.support(), UpdateSupport::AnnouncesOnly);
+    }
+
+    #[tokio::test]
+    #[ignore = "scripts/publish-release.sh runs it on the files of a release"]
+    async fn manual_signed_release_passes_every_check() {
+        let var = |name| std::env::var(name).unwrap();
+        let folder = PathBuf::from(var("PAPERPLANE_RELEASE_FOLDER"));
+        let read = |name: &str| std::fs::read(folder.join(name)).unwrap();
+
+        let releases = FakeReleases::new().await;
+        let signature = String::from_utf8(read("latest.json.minisig")).unwrap();
+        releases.serve(&read("latest.json"), Some(&signature)).await;
+        let server = releases.server.uri();
+        let key = var("PAPERPLANE_RELEASE_KEY");
+        let config = UpdateConfig::new(&format!("{server}{FEED_PATH}"), &key).unwrap();
+        let mut feed = ReleaseFeed::over_http(config, "0.0.0");
+        TARGET.clone_into(&mut feed.system.target);
+        let mut release = feed.latest().await.unwrap().unwrap();
+
+        // The real address has no file before the release is published.
+        let file = release.url.path_segments().unwrap().next_back().unwrap();
+        let route = format!("/{file}");
+        releases.serve_file(&route, &read(file)).await;
+        release.url = format!("{server}{route}").parse().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let progress: DownloadProgress = Arc::new(|_| {});
+        let file = download(&feed.http, &release, dir.path(), &progress).await;
+        assert!(file.unwrap().path().exists());
     }
 }
