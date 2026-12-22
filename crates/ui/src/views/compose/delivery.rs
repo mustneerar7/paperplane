@@ -313,6 +313,8 @@ impl ComposeView {
         };
         window.focus(&self.locked, cx);
         cx.notify();
+        // The button that restarts the app waits while a message is being sent.
+        AppStore::global(cx).update(cx, |_, cx| cx.notify());
     }
 
     pub(super) fn finished(
@@ -322,6 +324,7 @@ impl ComposeView {
         cx: &mut Context<Self>,
     ) {
         let before = std::mem::replace(&mut self.activity, Activity::Idle);
+        AppStore::global(cx).update(cx, |_, cx| cx.notify());
         let Err(error) = done else {
             match before {
                 Activity::Finishing {

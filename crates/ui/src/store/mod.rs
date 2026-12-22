@@ -6,13 +6,15 @@ mod mail;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui::{App, AppContext, Context, Entity, EventEmitter, Global, Task, WindowId};
 use paperplane_core::{
     Account, AccountId, AccountStatus, Answer, Appearance, CarriedFiles, Contact, Core, CoreError,
     CoreEvent, CoreResult, CoreTask, Draft, DraftAttachment, DraftAttachmentId, DraftId,
     MessageAttachment, MessageBody, MessageId, MessageKind, ProviderKind, ReplyKind, RichDoc,
-    SavedDraft, SignOutOutcome, Signature, SignatureId, Thread, ThreadId,
+    SavedDraft, SignOutOutcome, Signature, SignatureId, StagedUpdate, Thread, ThreadId,
+    UpdateState,
 };
 
 use self::mail::MailState;
@@ -71,6 +73,8 @@ pub(crate) struct AppStore {
     sync: HashMap<AccountId, SyncStatus>,
     read_only: HashSet<AccountId>,
     active_window: Option<WindowId>,
+    update: UpdateState,
+    automatic_updates: bool,
     login: LoginState,
     /// The running sign-in. Dropping it cancels the sign-in, down to core's loopback.
     login_task: Option<Task<()>>,
@@ -131,6 +135,7 @@ impl AppStore {
         // Subscribe before the first load, so no change can slip in between.
         let events = bridge::pump_events(cx, core.events());
         core.sync().start();
+        core.updates().start();
         let shows_previews = saved_shows_previews(&core);
         let labels_expanded = saved_labels_expanded(&core);
         let mut store = Self {
@@ -144,6 +149,8 @@ impl AppStore {
             sync: HashMap::new(),
             read_only: HashSet::new(),
             active_window: None,
+            update: UpdateState::Off,
+            automatic_updates: true,
             login: LoginState::Idle,
             login_task: None,
             _events: events,
@@ -157,12 +164,21 @@ impl AppStore {
         self.reload_accounts(cx);
         self.reload_mail(cx);
         self.reload_signatures(cx);
+        self.reload_updates(cx);
         cx.emit(StoreEvent::MailChanged);
     }
 
     fn reload_signatures(&self, cx: &mut Context<Self>) {
         let load = self.core.compose().signatures();
         bridge::run_core(cx, load, Self::apply_signatures);
+    }
+
+    fn reload_updates(&mut self, cx: &mut Context<Self>) {
+        self.apply_update(self.core.updates().state(), cx);
+        if self.installs_updates() {
+            let automatic = self.core.updates().automatic();
+            bridge::run_core(cx, automatic, Self::apply_automatic_updates);
+        }
     }
 
     fn reload_accounts(&self, cx: &mut Context<Self>) {
@@ -179,6 +195,47 @@ impl AppStore {
 
     pub(crate) fn version(&self) -> &str {
         self.core.version()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn core(&self) -> Core {
+        self.core.clone()
+    }
+
+    pub(crate) fn update_state(&self) -> &UpdateState {
+        &self.update
+    }
+
+    /// Whether the app can install an update by itself, or only say that there is one.
+    pub(crate) fn installs_updates(&self) -> bool {
+        self.core.updates().installs()
+    }
+
+    /// The update to install when the app quits.
+    pub(crate) fn staged_update(&self) -> Option<Arc<dyn StagedUpdate>> {
+        self.core.updates().staged()
+    }
+
+    pub(crate) fn check_for_updates(&self) {
+        self.core.updates().check_now();
+    }
+
+    pub(crate) fn download_update(&self) {
+        self.core.updates().download();
+    }
+
+    pub(crate) fn automatic_updates(&self) -> bool {
+        self.automatic_updates
+    }
+
+    pub(crate) fn set_automatic_updates(&mut self, automatic: bool, cx: &mut Context<Self>) {
+        self.automatic_updates = automatic;
+        bridge::run_core(
+            cx,
+            self.core.updates().set_automatic(automatic),
+            |_, (), _| {},
+        );
+        cx.notify();
     }
 
     pub(crate) fn accounts_state(&self) -> &Loadable<Vec<Account>> {
@@ -357,6 +414,9 @@ impl AppStore {
         self.core
             .sync()
             .set_foreground(self.active_window.is_some());
+        if active {
+            self.core.updates().catch_up();
+        }
     }
 
     /// Starts a Gmail sign-in, unless one is running. `login_hint` is the email of an
@@ -494,9 +554,8 @@ impl AppStore {
             CoreEvent::SignaturesChanged => self.reload_signatures(cx),
             CoreEvent::DraftsChanged => self.reload_drafts(cx),
             CoreEvent::SyncStarted(id) => self.apply_sync(id, cx, |status| status.running = true),
-            CoreEvent::SyncProgress { .. }
-            | CoreEvent::CounterChanged(_)
-            | CoreEvent::UpdateChanged(_) => {}
+            CoreEvent::UpdateChanged(state) => self.apply_update(state, cx),
+            CoreEvent::SyncProgress { .. } | CoreEvent::CounterChanged(_) => {}
             CoreEvent::SyncFinished(id) => {
                 self.apply_sync(id, cx, |status| *status = SyncStatus::default());
             }
@@ -517,6 +576,16 @@ impl AppStore {
 
     fn apply_signatures(&mut self, signatures: Vec<Signature>, cx: &mut Context<Self>) {
         self.signatures = Some(signatures);
+        cx.notify();
+    }
+
+    fn apply_update(&mut self, state: UpdateState, cx: &mut Context<Self>) {
+        self.update = state;
+        cx.notify();
+    }
+
+    fn apply_automatic_updates(&mut self, automatic: bool, cx: &mut Context<Self>) {
+        self.automatic_updates = automatic;
         cx.notify();
     }
 

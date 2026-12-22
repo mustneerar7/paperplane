@@ -21,15 +21,17 @@ pub(crate) fn memory_core() -> Core {
 }
 
 pub(crate) fn core_with(settings: impl SettingsRepository + 'static) -> Core {
+    builder_with(Arc::new(settings)).build().unwrap()
+}
+
+pub(crate) fn builder_with(settings: Arc<dyn SettingsRepository>) -> CoreBuilder {
     CoreBuilder::new(CoreRuntime::new().unwrap())
-        .settings(Arc::new(settings))
+        .settings(settings)
         .accounts(Arc::new(InMemoryAccounts::new()))
         .mail(Arc::new(InMemoryMail::new()))
         .compose(Arc::new(InMemoryCompose::new()))
         .sync_state(Arc::new(InMemorySyncState::new()))
         .secrets(Arc::new(InMemorySecretStore::new()))
-        .build()
-        .unwrap()
 }
 
 /// A core with Gmail sign-in, answered by the returned fake.

@@ -21,18 +21,20 @@
 ### 2. Settings → About
 - Below the version, show "Paperplane is up to date", the progress, the new version or the error.
 - Offer "Restart to update" when ready, "Download" when available, and "Try again" after a failure.
-- When the app only announces, say why and link to the release's page.
+- When the app only announces, ask the user to replace it by hand and link to the release's page.
 - Link "What's new" to `notes_url`, and open it in the browser.
-- Add the switch "Download updates automatically".
+- Add the switch "Download updates automatically", unless the app only announces.
 - Windows and Linux may show no menu bar, so everything is reachable from this page.
 
 ### 3. Main window
 - When an update is ready, show a small "Restart to update" button at the bottom of the sidebar.
+- When one is only available, show "Update available" there, which opens Settings → About.
 - Show no dialog, badge or animation, and nothing at all while it checks or downloads.
 
 ### 4. Before restarting
 - Keep the button disabled while any compose window is sending, with "Waiting for a message to send" as its tooltip.
 - `ComposeView::windows` lists the windows, and `Activity::is_sending` tells which are sending.
+- A compose window notifies the store when it starts and stops sending, so the button follows.
 - Drafts need no question, since `ComposeView::save_all` saves them and they stay under Drafts.
 
 ### 5. Restarting

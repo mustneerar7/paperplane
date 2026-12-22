@@ -6,19 +6,20 @@ use std::time::{Duration, Instant};
 
 use futures::executor::block_on;
 use gpui::{ExternalPaths, FileDropEvent, TestAppContext, VisualContext, VisualTestContext};
-use paperplane_core::test_support::{FakeMailProvider, MailCall};
+use paperplane_core::test_support::{FakeMailProvider, FakeUpdater, MailCall};
 use paperplane_core::{
     Attachment, CarriedFiles, Core, MessageAttachment, MessageBody, NewMessage, ReplyHeaders,
-    RichDoc,
+    RichDoc, UpdateState, UpdateSupport,
 };
 
 use super::*;
 use crate::store::Loadable;
 use crate::test_support::{
-    click, core_with_mail, finish_animations, inbox_message, memory_core, start, wait_for_threads,
+    builder_with_mail, click, core_with_mail, finish_animations, inbox_message, memory_core, start,
+    wait_for_threads,
 };
-use crate::views::SettingsView;
 use crate::views::components::Format;
+use crate::views::{RootView, SettingsView};
 
 fn open(cx: &mut TestAppContext) -> (Entity<ComposeView>, &mut VisualTestContext) {
     start(cx, memory_core());
@@ -495,6 +496,44 @@ async fn the_window_is_locked_while_sending(cx: &mut TestAppContext) {
     });
     assert!(!cx.simulate_close());
     assert!(cx.cx.has_pending_prompt(), "it can be closed again");
+}
+
+#[gpui::test]
+async fn restarting_into_an_update_waits_while_sending(cx: &mut TestAppContext) {
+    let updater = Arc::new(FakeUpdater::new(UpdateSupport::Installs));
+    updater.expect_check(Ok(Some(FakeUpdater::release("0.1.90"))));
+    let messages = vec![inbox_message("m1", "t1", "Hi")];
+    let (core, _provider) = builder_with_mail(&["ada@example.com"], messages);
+    let store = start(cx, core.updater(updater).build().unwrap());
+    let main = cx.add_window(RootView::new);
+    wait_for_threads(cx, &store, 1).await;
+    let mut main = VisualTestContext::from_window(main.into(), cx);
+    main.run_until_parked();
+    assert!(main.debug_bounds("restart-to-update").is_none());
+    store.read_with(cx, |store, _| store.check_for_updates());
+    cx.condition(&store, |store, _| {
+        matches!(store.update_state(), UpdateState::Ready(_))
+    })
+    .await;
+
+    let mut restarted = cx.expect_restart();
+    let (view, compose) = open_window(cx);
+    compose.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.lock(Finish::Send, Task::ready(()), window, cx);
+        });
+    });
+    click(&mut main, "restart-to-update");
+    main.update(|_, cx| crate::updates::restart(cx));
+    assert_eq!(restarted.try_recv(), Ok(None));
+
+    compose.update(|window, cx| {
+        view.update(cx, |view, cx| {
+            view.finished(Err(network_error()), window, cx);
+        });
+    });
+    click(&mut main, "restart-to-update");
+    assert!(restarted.try_recv().unwrap().is_some());
 }
 
 #[gpui::test]

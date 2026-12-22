@@ -196,6 +196,14 @@ impl ComposeView {
         windows.filter_map(|window| window.downcast::<Self>())
     }
 
+    /// Whether a message is on its way, which quitting could cut off.
+    pub(crate) fn is_any_sending(cx: &App) -> bool {
+        Self::windows(cx).any(|window| {
+            let view = window.read(cx);
+            view.is_ok_and(|view| view.activity.is_sending())
+        })
+    }
+
     fn window_of(id: DraftId, cx: &App) -> Option<WindowHandle<Self>> {
         Self::windows(cx).find(|window| window.read(cx).is_ok_and(|view| view.draft == Some(id)))
     }

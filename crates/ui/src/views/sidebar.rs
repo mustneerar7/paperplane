@@ -3,7 +3,7 @@ use gpui::{
     App, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled, Transformation, div, percentage, px,
 };
-use paperplane_core::{Label, LabelId};
+use paperplane_core::{Label, LabelId, UpdateState};
 
 use crate::actions::{Compose, NewLabel};
 use crate::store::AppStore;
@@ -14,6 +14,8 @@ use crate::views::components::{
 use crate::views::layout::{h_flex, v_flex};
 use crate::views::navigation::label_look;
 use crate::views::new_label::NewLabelForm;
+use crate::views::settings::SettingsView;
+use crate::views::settings::about::restart_button;
 use crate::window::{TITLE_BAR_HEIGHT, moves_window};
 
 fn compose_button() -> Button {
@@ -24,6 +26,19 @@ fn compose_button() -> Button {
         .size(ButtonSize::Large)
         .pill()
         .on_click(|_, window, cx| window.dispatch_action(Box::new(Compose), cx))
+}
+
+/// Only for an update that waits for the user.
+fn update_button(store: &AppStore, cx: &App) -> Option<Button> {
+    match store.update_state() {
+        UpdateState::Ready(_) => Some(restart_button(cx).variant(ButtonVariant::Secondary)),
+        UpdateState::Available(_) => Some(
+            Button::new("update-available")
+                .label("Update available")
+                .on_click(|_, _, cx| SettingsView::open_about(cx)),
+        ),
+        _ => None,
+    }
 }
 
 pub(crate) fn sidebar(
@@ -95,6 +110,7 @@ pub(crate) fn sidebar(
                 .children(new_label)
                 .children(user),
         )
+        .children(update_button(store, cx).map(|button| h_flex().flex_none().pt_2().child(button)))
         .child(h_flex().flex_none().pt_2().child(account_menu))
 }
 
