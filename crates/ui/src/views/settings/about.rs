@@ -1,15 +1,14 @@
 //! The About page of Settings: what the app is, and which build this is.
 
-use gpui::{AnyElement, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
+use gpui::{AnyElement, App, InteractiveElement, IntoElement, ParentElement, Styled, div, px};
 
+use crate::store::AppStore;
 use crate::theme::Theme;
 use crate::views::components::{IconName, heading, icon};
 use crate::views::layout::v_flex;
 
-/// Set by build.rs when the app is built: it ends with the number of commits by then.
-const VERSION: &str = env!("PAPERPLANE_VERSION");
-
-pub(super) fn page(theme: &Theme) -> AnyElement {
+pub(super) fn page(theme: &Theme, cx: &App) -> AnyElement {
+    let store = AppStore::global(cx).read(cx);
     v_flex()
         .size_full()
         // Sits a little above the middle, where the eye takes the middle to be.
@@ -23,7 +22,7 @@ pub(super) fn page(theme: &Theme) -> AnyElement {
             div()
                 .debug_selector(|| "build".to_owned())
                 .pt_2()
-                .child(format!("Version {VERSION}")),
+                .child(format!("Version {}", store.version())),
         )
         .child(
             div()
@@ -32,19 +31,4 @@ pub(super) fn page(theme: &Theme) -> AnyElement {
                 .child("Made with intention for human experience."),
         )
         .into_any_element()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_version_ends_with_the_number_of_commits() {
-        let numbers = |version: &str| -> Vec<u32> {
-            version.split('.').map(|n| n.parse().unwrap()).collect()
-        };
-        let (shown, cargo) = (numbers(VERSION), numbers(env!("CARGO_PKG_VERSION")));
-        assert_eq!(shown.len(), 3, "{VERSION}");
-        assert_eq!(shown[..2], cargo[..2]);
-    }
 }

@@ -33,7 +33,7 @@ fi
 cargo build --release --locked -p paperplane
 
 version=$(cargo pkgid -p paperplane | sed 's/.*[#@]//')
-# The number Settings shows, which crates/ui/build.rs works out the same way.
+# The number Settings shows, which crates/app/build.rs works out the same way.
 if commits=$(git rev-list --count HEAD 2>/dev/null); then
     version="${version%.*}.$commits"
 fi

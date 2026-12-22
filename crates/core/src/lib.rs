@@ -60,6 +60,7 @@ pub struct Core {
 
 /// Everything a [`Core`] shares between its clones.
 pub(crate) struct Inner {
+    pub(crate) version: String,
     pub(crate) runtime: CoreRuntime,
     pub(crate) bus: EventBus,
     pub(crate) settings: Arc<dyn SettingsRepository>,
@@ -106,6 +107,11 @@ impl Core {
         SyncService::new(&self.inner)
     }
 
+    /// The version of the app, as `CoreBuilder::version` set it.
+    pub fn version(&self) -> &str {
+        &self.inner.version
+    }
+
     /// A new subscription to core events.
     pub fn events(&self) -> EventReceiver {
         self.inner.bus.subscribe()
@@ -128,6 +134,7 @@ impl fmt::Debug for Inner {
 #[must_use]
 pub struct CoreBuilder {
     runtime: CoreRuntime,
+    version: String,
     settings: Option<Arc<dyn SettingsRepository>>,
     accounts: Option<Arc<dyn AccountRepository>>,
     mail: Option<Arc<dyn MailRepository>>,
@@ -144,6 +151,7 @@ impl CoreBuilder {
     pub fn new(runtime: CoreRuntime) -> Self {
         Self {
             runtime,
+            version: env!("CARGO_PKG_VERSION").to_owned(),
             settings: None,
             accounts: None,
             mail: None,
@@ -154,6 +162,12 @@ impl CoreBuilder {
             mail_providers: HashMap::new(),
             opened_files: None,
         }
+    }
+
+    /// Sets the version of the app. Without it, core gives Cargo's.
+    pub fn version(mut self, version: impl Into<String>) -> Self {
+        self.version = version.into();
+        self
     }
 
     /// Sets the settings port.
@@ -220,6 +234,7 @@ impl CoreBuilder {
         }
         Ok(Core {
             inner: Arc::new(Inner {
+                version: self.version,
                 runtime: self.runtime,
                 bus: EventBus::new(),
                 settings,
@@ -244,6 +259,7 @@ impl CoreBuilder {
 impl fmt::Debug for CoreBuilder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("CoreBuilder")
+            .field("version", &self.version)
             .field("settings", &self.settings.is_some())
             .field("accounts", &self.accounts.is_some())
             .field("mail", &self.mail.is_some())

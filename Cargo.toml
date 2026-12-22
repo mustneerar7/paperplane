@@ -67,6 +67,10 @@ mime_guess = { version = "2.0", default-features = false }
 # Jitter for retry delays, names for the stored copies of attachments, and temporary names.
 fastrand = "2"
 
+# Updates.
+# Only verifies, so the app holds no code that could sign a release.
+minisign-verify = "0.3"
+
 # HTML mail.
 scraper = { version = "0.29", default-features = false }
 # The tree that scraper returns.

@@ -159,7 +159,7 @@ impl SettingsView {
             Page::General => general::page(&self.appearance, theme, cx),
             Page::Accounts => accounts::page(theme, cx),
             Page::Signatures => return self.signatures.clone().into_any_element(),
-            Page::About => return about::page(theme),
+            Page::About => return about::page(theme, cx),
         };
         div()
             .id("settings-options")

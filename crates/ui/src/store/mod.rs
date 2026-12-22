@@ -177,6 +177,10 @@ impl AppStore {
         .detach();
     }
 
+    pub(crate) fn version(&self) -> &str {
+        self.core.version()
+    }
+
     pub(crate) fn accounts_state(&self) -> &Loadable<Vec<Account>> {
         &self.accounts
     }
