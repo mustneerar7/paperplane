@@ -23,6 +23,10 @@
 - Offer "Restart to update" when ready, "Download" when available, and "Try again" after a failure.
 - When the app only announces, ask the user to replace it by hand and link to the release's page.
 - Link "What's new" to `notes_url`, and open it in the browser.
+- Below all that, show the notes of the new version, or of the running one when there is none, as "What's new in" that version.
+- The running version's notes are built into the app through `PAPERPLANE_RELEASE_NOTES`, so they need no network.
+- Draw the notes with the renderer for HTML mail, which has no images, scripts or forms.
+- Leave the section out when there are no notes, as in a local build.
 - Add the switch "Download updates automatically", unless the app only announces.
 - Windows and Linux may show no menu bar, so everything is reachable from this page.
 
@@ -51,4 +55,4 @@
 - If the install fails, log it and let the app quit, since the old version is still in place.
 
 ### 7. After an update
-- Show nothing special at the next start, and let About show the new version.
+- Show nothing special at the next start, and let About show the new version and its notes.

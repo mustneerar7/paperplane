@@ -248,6 +248,7 @@ mod tests {
         let update = UpdateInfo {
             version: "0.1.90".to_owned(),
             notes_url: String::new(),
+            notes: None,
             size: 1,
         };
         let result = s.updater.stage(&update, Arc::new(|_| {})).await;

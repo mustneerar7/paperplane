@@ -197,6 +197,11 @@ impl AppStore {
         self.core.version()
     }
 
+    /// What is new in this version, in Markdown.
+    pub(crate) fn release_notes(&self) -> Option<&str> {
+        self.core.release_notes()
+    }
+
     #[cfg(test)]
     pub(crate) fn core(&self) -> Core {
         self.core.clone()

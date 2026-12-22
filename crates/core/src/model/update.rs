@@ -7,6 +7,8 @@ pub struct UpdateInfo {
     pub version: String,
     /// The page that says what is new, where the release can also be downloaded by hand.
     pub notes_url: String,
+    /// What is new, in Markdown.
+    pub notes: Option<String>,
     /// The size of the download, in bytes.
     pub size: u64,
 }

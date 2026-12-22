@@ -17,13 +17,14 @@
 - Run `release.yml` for every push to `main`, and find the pull request that the commit came from.
 - Stop without an error when there is none, or when it has no `release` label.
 - Take the release notes from the "Release notes" part of its description, and fail when that is missing.
+- Refuse notes over 20 KB, since they go into the feed and apps refuse one over 64 KB.
 - A run by hand is a rehearsal, which does everything except publish.
 
 ### 2. Build
 - Run one job per target. For now there is only `macos-aarch64`, whose file is the DMG.
-- Give each job the Google client and the updater's variables.
+- Give each job the Google client, the updater's variables and the release notes.
 - `scripts/release-feed.sh` checks that the app has the right version, and has the feed and the keys built in.
-- It then writes `latest.json` from the file's name, size and hash.
+- It then writes `latest.json` from the file's name, size and hash, and the notes.
 
 ### 3. Signing
 - Sign the feed with `minisign` in a job of its own, the only one that gets the key and its password.

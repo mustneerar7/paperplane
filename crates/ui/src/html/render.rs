@@ -2,12 +2,14 @@
 
 use std::cell::Cell as StdCell;
 use std::ops::Range;
+use std::sync::Arc;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Div, Font, FontStyle, FontWeight, Hsla, InteractiveElement, InteractiveText,
-    IntoElement, ParentElement, SharedString, StatefulInteractiveElement, StrikethroughStyle,
-    Styled, StyledText, TextRun, UnderlineStyle, div, px, relative, white,
+    IntoElement, ParentElement, Pixels, SharedString, StatefulInteractiveElement,
+    StrikethroughStyle, Styled, StyledText, TextRun, TextSystem, UnderlineStyle, div, px, relative,
+    white,
 };
 
 use super::{
@@ -39,7 +41,7 @@ pub(crate) fn render(document: &Document, id: &str, cx: &App) -> Div {
         .children(painter.blocks(&document.blocks))
 }
 
-pub(crate) fn font(style: &TextStyle) -> Font {
+fn font(style: &TextStyle) -> Font {
     let family = if style.mono { MONO_FONT } else { BODY_FONT };
     Font {
         weight: FontWeight(style.weight),
@@ -49,6 +51,15 @@ pub(crate) fn font(style: &TextStyle) -> Font {
             FontStyle::Normal
         },
         ..gpui::font(family)
+    }
+}
+
+/// What `parse` measures text with.
+pub(crate) fn measure(fonts: Arc<TextSystem>) -> impl Fn(&str, &TextStyle) -> f32 {
+    move |text, style| {
+        let font = fonts.resolve_font(&font(style));
+        let width = |c| fonts.layout_width(font, px(style.size), c);
+        text.chars().map(width).sum::<Pixels>().into()
     }
 }
 

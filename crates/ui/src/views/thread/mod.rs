@@ -10,9 +10,9 @@ use std::rc::Rc;
 
 use gpui::{
     App, AppContext, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, KeyBinding, ParentElement, Pixels, Render, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TaskExt as _, Window,
-    WindowBounds, WindowOptions, actions, div, px, size,
+    InteractiveElement, IntoElement, KeyBinding, ParentElement, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, TaskExt as _, Window, WindowBounds,
+    WindowOptions, actions, div, px, size,
 };
 use paperplane_core::{
     CoreResult, MessageBody, MessageHeader, MessageId, ReplyKind, Thread, ThreadId,
@@ -264,13 +264,8 @@ impl ThreadView {
     /// Reads the HTML off the main thread, since a newsletter can take longer than a frame.
     fn read_html(&self, id: MessageId, html: String, text: SharedString, cx: &mut Context<Self>) {
         let fonts = cx.text_system().clone();
-        let document = cx.background_spawn(async move {
-            html::parse(&html, &|text, style| {
-                let font = fonts.resolve_font(&html::font(style));
-                let width = |c| fonts.layout_width(font, px(style.size()), c);
-                text.chars().map(width).sum::<Pixels>().into()
-            })
-        });
+        let document =
+            cx.background_spawn(async move { html::parse(&html, &html::measure(fonts)) });
         cx.spawn(async move |view, cx| {
             let body = match document.await {
                 Some(document) => Body::Html(Rc::new(document)),
@@ -686,7 +681,7 @@ mod tests {
         finish_animations(cx);
     }
 
-    fn bar_height(cx: &mut VisualTestContext) -> Pixels {
+    fn bar_height(cx: &mut VisualTestContext) -> gpui::Pixels {
         cx.debug_bounds("title-bar").unwrap().size.height
     }
 

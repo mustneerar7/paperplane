@@ -51,6 +51,8 @@ reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"
 bytes = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Reads release notes.
+pulldown-cmark = { version = "0.13.6", default-features = false, features = ["html"] }
 # Shows dates in the local time zone.
 jiff = "1"
 # Gmail sends raw messages as base64url.
