@@ -44,6 +44,10 @@ impl NavIcon {
     }
 }
 
+/// The group of an item and the button that takes the place of its count while the pointer is
+/// on either.
+pub(crate) const ITEM_WITH_BUTTON: &str = "item-with-button";
+
 pub(crate) fn nav_item(
     id: impl Into<SharedString>,
     icon_name: impl Into<NavIcon>,
@@ -81,6 +85,7 @@ pub(crate) fn nav_item(
                 div()
                     .flex_none()
                     .text_size(px(11.))
+                    .group_hover(ITEM_WITH_BUTTON, |style| style.invisible())
                     .child(unread.to_string()),
             )
         })

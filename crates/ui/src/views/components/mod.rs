@@ -18,12 +18,12 @@ pub(crate) use app_bar::app_bar;
 pub(crate) use avatar::avatar;
 pub(crate) use button::{Button, ButtonSize, ButtonVariant};
 pub(crate) use collapsing_title::CollapsingTitle;
-pub(crate) use dropdown::{Dropdown, choice, menu_entry};
+pub(crate) use dropdown::{Dropdown, choice, marked_entry, menu_entry};
 pub(crate) use error_bar::error_bar;
 pub(crate) use file_chip::{CHIP_HEIGHT, file_chip};
 pub(crate) use heading::heading;
 pub(crate) use icon::{IconName, icon, spinning_arrow};
-pub(crate) use nav_item::{NavIcon, nav_item};
+pub(crate) use nav_item::{ITEM_WITH_BUTTON, NavIcon, nav_item};
 pub(crate) use recipient_input::{RecipientInput, RecipientInputEvent};
 #[cfg(test)]
 pub(crate) use rich_editor::Format;

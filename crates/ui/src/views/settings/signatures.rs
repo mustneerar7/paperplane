@@ -23,8 +23,9 @@ use crate::views::layout::{h_flex, v_flex};
 const NO_SIGNATURE: &str = "No signature";
 const NOTHING_TO_IMPORT: &str = "Gmail has no signature with text for this account.";
 const LIST_WIDTH: Pixels = px(200.);
-/// Past this, a wider window leaves room beside the signature instead of stretching it.
+/// Past this, a wider window leaves room around the page instead of stretching it.
 const EDITOR_WIDTH: Pixels = px(620.);
+const GAP: Pixels = px(16.);
 
 pub(crate) struct SignaturesPage {
     selected: Option<(AccountId, SignatureId)>,
@@ -468,8 +469,6 @@ impl Render for SignaturesPage {
             .flex_none()
             .w(LIST_WIDTH)
             .h_full()
-            // The rows keep their text in line with the page's heading.
-            .ml(px(-8.))
             .gap_4()
             .child(
                 v_flex()
@@ -477,14 +476,18 @@ impl Render for SignaturesPage {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .gap_5()
+                    .gap_4()
                     .children(groups),
             )
             .children(error);
         h_flex()
             .size_full()
+            .max_w(LIST_WIDTH + GAP + EDITOR_WIDTH)
+            .mx_auto()
+            .pt_4()
+            .pb_4()
             .items_start()
-            .gap_4()
+            .gap(GAP)
             .child(list)
             .child(
                 div()

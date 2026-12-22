@@ -67,10 +67,9 @@ impl RootView {
         self.open_label_form(None, window, cx);
     }
 
-    /// Changes the label being looked at, if it is one of the user's own.
-    fn rename_label(&mut self, _: &RenameLabel, window: &mut Window, cx: &mut Context<Self>) {
-        let store = AppStore::global(cx).read(cx);
-        let label = store.selected_label().filter(|l| l.system().is_none());
+    fn rename_label(&mut self, action: &RenameLabel, window: &mut Window, cx: &mut Context<Self>) {
+        let mut labels = AppStore::global(cx).read(cx).labels().iter();
+        let label = labels.find(|l| l.id == action.0 && l.system().is_none());
         if let Some(label) = label.cloned() {
             self.open_label_form(Some(label), window, cx);
         }
@@ -122,7 +121,7 @@ impl Focusable for RootView {
 }
 
 impl Render for RootView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *Theme::get(cx);
         let store = AppStore::global(cx);
         let (signed_in, page) = match store.read(cx).accounts_state() {
@@ -178,7 +177,7 @@ impl Render for RootView {
                     .label_form
                     .as_ref()
                     .map(|(editing, form, _)| (*editing, form.clone()));
-                sidebar(self.account_menu.clone(), form, cx)
+                sidebar(self.account_menu.clone(), form, window, cx)
             }))
             .child(content)
     }

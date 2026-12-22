@@ -35,7 +35,7 @@ fn current_account(cx: &mut Context<Dropdown>) -> AnyElement {
     let theme = *Theme::get(cx);
     let store = AppStore::global(cx);
     let store = store.read(cx);
-    let card = h_flex().h(px(44.)).gap_2p5().px_1p5().rounded(px(8.));
+    let card = h_flex().h(px(40.)).gap_2p5().px_1p5().rounded(px(8.));
     let account = match (store.accounts_state(), store.selected_account()) {
         // Not yet known: the card would flash and change.
         (Loadable::Loading, _) => return card.into_any_element(),
@@ -60,11 +60,11 @@ fn name_and_email((title, subtitle): (String, Option<String>), theme: &Theme) ->
     v_flex()
         .flex_1()
         .min_w_0()
-        .gap_0p5()
         .child(
             div()
                 .truncate()
                 .text_sm()
+                .line_height(px(18.))
                 .font_weight(FontWeight::MEDIUM)
                 .child(title),
         )
@@ -72,6 +72,7 @@ fn name_and_email((title, subtitle): (String, Option<String>), theme: &Theme) ->
             div()
                 .truncate()
                 .text_xs()
+                .line_height(px(15.))
                 .text_color(theme.text_muted)
                 .child(SharedString::from(email))
         }))
@@ -119,9 +120,10 @@ fn manage_accounts(cx: &mut Context<Dropdown>) -> AnyElement {
         .id("manage-accounts")
         .debug_selector(|| "manage-accounts".to_owned())
         .gap_2p5()
-        .p_1p5()
+        .px_1p5()
+        .py_1()
         .rounded(px(8.))
-        .text_sm()
+        .text_size(px(13.))
         .text_color(theme.text_muted)
         .hover(move |style| style.bg(theme.surface))
         // As wide as a picture, so the text lines up with the names.
