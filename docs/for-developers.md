@@ -56,8 +56,8 @@ scripts/build-dmg.sh     # writes dist/Paperplane-<version>-<arch>.dmg
 - The build is for this Mac's processor only.
 - The DMG is not notarised, as that needs a paid Apple Developer account. On another Mac, the
   first open is blocked: go to System Settings → Privacy & Security and choose **Open Anyway**.
-- The Release workflow builds one on GitHub. Run by hand from the Actions tab, it keeps the DMG
-  as an artifact of the run. It needs the two values from `.env` as repository secrets with the
+- The Release workflow builds one on GitHub. Run by hand from the Actions tab, it publishes
+  nothing and keeps the DMG as an artifact of the run. It needs the two values from `.env` as repository secrets with the
   same names.
 - Settings → About shows the version as `0.1.<number of commits>`, which `crates/app/build.rs`
   works out from git at build time. The DMG's name and its Finder version carry the same number.
@@ -68,20 +68,28 @@ scripts/build-dmg.sh     # writes dist/Paperplane-<version>-<arch>.dmg
 
 ## Releasing
 
-Only the maintainer can release, as it takes the signing key. A release is for Macs with Apple
-silicon.
+GitHub does the whole release. It is for Macs with Apple silicon.
 
-1. On an up-to-date `main`, tag the commit with its version and push the tag:
+1. End the pull request's description with the notes for users:
 
-   ```sh
-   tag=v$(scripts/version.sh)
-   git tag "$tag" && git push origin "$tag"
+   ```md
+   ## Release notes
+
+   Paperplane now tells you when there is a new version.
+
+   - **Update notice:** …
    ```
 
-2. Wait for the Release workflow. It builds the DMG and puts it in a draft release.
-3. Write the release notes in the draft on GitHub.
-4. Run `scripts/publish-release.sh "$tag"`. It checks the DMG, shows what it will sign, and
-   asks. After a yes it signs the feed, tests it with the updater's own code, and publishes.
+   Everything after that heading becomes the notes. The workflow adds how to install.
+2. Give the pull request the `release` label, and merge it.
+
+The Release workflow then builds the DMG, checks it, signs the feed, tests both with the
+updater's own code, and publishes. A merge without the label publishes nothing.
+
+- If you forgot the label or the notes, add them to the merged pull request, then choose
+  **Re-run all jobs** on the merge's Release run.
+- To try a release without publishing it, run the workflow by hand from the Actions tab. It
+  does everything else, and keeps the DMG as an artifact.
 
 The feed is `latest.json`, which installed apps read to find an update. An app trusts it only
 with a signature from a key that was built into it.
@@ -101,9 +109,9 @@ has the bad one needs a new release with the fix.
    minisign -G -s ~/.minisign/paperplane-spare.key -p ~/.minisign/paperplane-spare.pub
    ```
 
-   Move `paperplane-spare.key` to a place that is not on this Mac, and keep a backup of
-   `paperplane.key`. If both are lost, installed apps can never be updated again.
-3. Give GitHub the feed's address and the two public keys. They are not secret:
+   Move `paperplane-spare.key` to a place that is not on this Mac and not on GitHub, and keep a
+   backup of `paperplane.key`. If both are lost, installed apps can never be updated again.
+3. Give GitHub the feed's address and the two public keys, which are not secret:
 
    ```sh
    gh variable set PAPERPLANE_UPDATE_FEED --body \
@@ -112,16 +120,32 @@ has the bad one needs a new release with the fix.
        "$(sed -n 2p ~/.minisign/paperplane.pub),$(sed -n 2p ~/.minisign/paperplane-spare.pub)"
    ```
 
-A build without these two values has no updater, which is what forks and local builds want.
+4. Give GitHub the signing key and its password, which are secret. The second command asks for
+   the password:
+
+   ```sh
+   gh secret set PAPERPLANE_SIGNING_KEY < ~/.minisign/paperplane.key
+   gh secret set PAPERPLANE_SIGNING_PASSWORD
+   ```
+
+5. Create the label: `gh label create release --description "Merging publishes a new version"`.
+
+A build without the two variables has no updater, which is what forks and local builds want.
+
+Whoever controls the GitHub account can publish an update that every installed app accepts, so
+protect the account with a passkey.
 
 ### While the repository is private
 
 - Installed apps cannot see the feed, so they find no update. Never build a GitHub token into
   the app to get around that: anyone with the app could read it.
-- Releasing works as above, as the script downloads the draft with your own `gh` sign-in. It
-  tests the signed feed and the DMG on a local server.
-- GitHub does not attest builds of a private repository, so the script says that it skipped
-  that check.
+- GitHub does not attest builds of a private repository, so the workflow skips that step.
+
+### When the repository goes public
+
+- Protect `main`: only pull requests, with the `check` job passing, and no force pushes.
+- Protect `v*` tags, so that a published one cannot be moved or deleted.
+- Move the two signing secrets to an environment that only `main` can use.
 
 ## Gmail sign-in
 

@@ -1,12 +1,14 @@
 name: Release
 
-# Pushing a version tag such as v0.1.120 makes a draft release, which only
-# scripts/publish-release.sh signs and publishes. A run by hand from the Actions tab builds the
-# DMG and keeps it as an artifact.
+# Merging a pull request with the "release" label publishes a new version, with the notes under
+# "Release notes" in its description. Any other merge does nothing here.
+#
+# A run by hand from the Actions tab is a rehearsal: it does everything except publish, and
+# keeps the DMG as an artifact.
 on:
   workflow_dispatch:
   push:
-    tags: ["v*"]
+    branches: [main]
 
 permissions:
   contents: read
@@ -17,9 +19,60 @@ env:
 # Actions are pinned to a commit and nothing comes from a cache, so that no one else can change
 # what goes into a release.
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+      contents: read
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+    steps:
+      - name: Look for the release label
+        id: plan
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # GitHub may need a moment to connect the commit to its pull request.
+          for _ in 1 2 3 4 5; do
+            gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+              --jq "map(select(.merge_commit_sha == \"$GITHUB_SHA\")) | first // empty" >pull.json
+            [ ! -s pull.json ] || break
+            sleep 3
+          done
+          if [ ! -s pull.json ]; then
+            echo "This commit did not come from a pull request, so there is no release."
+            exit 0
+          fi
+          if ! jq -e 'any(.labels[]; .name == "release")' pull.json >/dev/null; then
+            echo "The pull request has no release label, so there is no release."
+            exit 0
+          fi
+          jq -r '.body // ""' pull.json | tr -d '\r' |
+            awk 'found { print } /^#+ Release notes *$/ { found = 1 }' >notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "::error::Add a \"## Release notes\" part at the end of the pull request's description, then run this again."
+            exit 1
+          fi
+          echo "release=true" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.plan.outputs.release == 'true'
+        with:
+          name: notes
+          path: notes.md
+
   macos-aarch64:
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' || needs.plan.outputs.release == 'true'
     runs-on: macos-latest
     timeout-minutes: 45
+    outputs:
+      version: ${{ steps.feed.outputs.version }}
+    env:
+      PAPERPLANE_UPDATE_FEED: ${{ vars.PAPERPLANE_UPDATE_FEED }}
+      PAPERPLANE_UPDATE_KEYS: ${{ vars.PAPERPLANE_UPDATE_KEYS }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,26 +82,17 @@ jobs:
       - name: Install pinned toolchain
         run: rustup show active-toolchain || rustup toolchain install
 
-      - name: Check the tag
-        if: github.event_name == 'push'
-        run: |
-          version=$(scripts/version.sh)
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "::error::this commit is version $version, so its tag must be v$version"
-            exit 1
-          fi
-          if ! git merge-base --is-ancestor HEAD origin/main; then
-            echo "::error::$GITHUB_REF_NAME is not on main"
-            exit 1
-          fi
-
       - name: Build the DMG
         env:
           PAPERPLANE_GOOGLE_CLIENT_ID: ${{ secrets.PAPERPLANE_GOOGLE_CLIENT_ID }}
           PAPERPLANE_GOOGLE_CLIENT_SECRET: ${{ secrets.PAPERPLANE_GOOGLE_CLIENT_SECRET }}
-          PAPERPLANE_UPDATE_FEED: ${{ vars.PAPERPLANE_UPDATE_FEED }}
-          PAPERPLANE_UPDATE_KEYS: ${{ vars.PAPERPLANE_UPDATE_KEYS }}
         run: scripts/build-dmg.sh
+
+      - name: Check the app and write its feed
+        id: feed
+        run: |
+          scripts/release-feed.sh dist/*.dmg
+          echo "version=$(scripts/version.sh)" >>"$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -56,31 +100,155 @@ jobs:
           archive: false
           if-no-files-found: error
 
-  # Runs none of the project's code, as it may write to the repository.
-  draft:
-    if: github.event_name == 'push'
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: feed
+          path: dist/latest.json
+          if-no-files-found: error
+
+  # The only job that sees the signing key. It runs nothing from this repository and no action
+  # other than GitHub's own, so that no code of ours or of a dependency can read the key.
+  sign:
     needs: macos-aarch64
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: feed
+
+      - name: Install minisign
+        run: |
+          curl -fsSL -o minisign.tar.gz \
+            https://github.com/jedisct1/minisign/releases/download/2.0.1/minisign-2.0.1-linux.tar.gz
+          echo "a6e6f0eb5affcd13b730fcd04acc0537c9260ef03eee0b510af2c35255c4273d  minisign.tar.gz" |
+            shasum -a 256 -c
+          tar -xzf minisign.tar.gz --strip-components 2 minisign-linux/x86_64/minisign
+
+      - name: Sign the feed
+        env:
+          KEY: ${{ secrets.PAPERPLANE_SIGNING_KEY }}
+          PASSWORD: ${{ secrets.PAPERPLANE_SIGNING_PASSWORD }}
+          VERSION: ${{ needs.macos-aarch64.outputs.version }}
+        run: |
+          if [ -z "$KEY" ] || [ -z "$PASSWORD" ]; then
+            echo "::error::Set the secrets PAPERPLANE_SIGNING_KEY and PAPERPLANE_SIGNING_PASSWORD."
+            exit 1
+          fi
+          cat latest.json
+          umask 077
+          trap 'rm -f signing.key' EXIT
+          printf '%s\n' "$KEY" >signing.key
+          printf '%s\n' "$PASSWORD" | ./minisign -S -s signing.key -t "Paperplane $VERSION" \
+            -x latest.json.minisig -m latest.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-feed
+          path: |
+            latest.json
+            latest.json.minisig
+          if-no-files-found: error
+
+  verify:
+    needs: sign
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{*.dmg,signed-feed}"
+          path: release
+          merge-multiple: true
+
+      - name: Check the release the way the app does
+        env:
+          PAPERPLANE_RELEASE_FOLDER: ${{ github.workspace }}/release
+          PAPERPLANE_RELEASE_KEYS: ${{ vars.PAPERPLANE_UPDATE_KEYS }}
+        run: |
+          cargo test --locked -p paperplane-updater --lib -- \
+            --ignored manual_signed_release | tee checks
+          # Cargo also succeeds when no test has that name.
+          grep -q ' 1 passed' checks
+
+  # Runs none of the project's code, as it may write to the repository.
+  publish:
+    if: needs.plan.outputs.release == 'true'
+    needs: [plan, macos-aarch64, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: publish
     permissions:
       contents: write
       id-token: write
       attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.macos-aarch64.outputs.version }}
     steps:
+      - name: Check that the version is new
+        run: |
+          latest=$(gh release view --json tagName --jq .tagName)
+          newest=$(printf '%s\n' "$latest" "v$VERSION" | sort -V | tail -n 1)
+          if [ "$latest" = "v$VERSION" ] || [ "$newest" != "v$VERSION" ]; then
+            echo "::error::$latest is already out, so v$VERSION would not be an update."
+            exit 1
+          fi
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: dist
+          pattern: "{*.dmg,signed-feed}"
+          path: release
           merge-multiple: true
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
 
       # GitHub offers attestations for private repositories only to Enterprise Cloud.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         if: ${{ !github.event.repository.private }}
         with:
-          subject-path: dist/*
+          subject-path: release/*
 
-      - name: Make the draft
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Publish
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-            --draft --verify-tag --title "Paperplane ${GITHUB_REF_NAME#v}" --notes ""
+          cat >>notes.md <<EOF
+
+          ## Install
+
+          1. Download \`Paperplane-$VERSION-arm64.dmg\` below and open it.
+          2. Drag Paperplane onto Applications, and replace the old version if macOS asks.
+          3. The app is not notarised, so macOS blocks the first open. Go to System Settings → Privacy & Security and choose **Open Anyway**.
+
+          Needs a Mac with Apple silicon and macOS 11 or later.
+          EOF
+          gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --latest \
+            --title "Paperplane $VERSION" --notes-file notes.md
+
+      - name: Check what apps get
+        if: ${{ !github.event.repository.private }}
+        env:
+          FEED: ${{ vars.PAPERPLANE_UPDATE_FEED }}
+        run: |
+          # GitHub takes a moment to move the latest release.
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            if curl -fsSL "$FEED" -o latest.json &&
+              curl -fsSL "$FEED.minisig" -o latest.json.minisig &&
+              cmp latest.json release/latest.json &&
+              cmp latest.json.minisig release/latest.json.minisig; then
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::v$VERSION is published, but $FEED does not have its feed."
+          exit 1
