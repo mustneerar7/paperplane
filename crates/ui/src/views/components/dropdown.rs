@@ -1,8 +1,9 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, Div, FocusHandle, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    Subscription, Window, deferred, div, px, relative,
+    Anchor, AnchoredPositionMode, AnyElement, Bounds, Context, Div, FocusHandle, Hsla,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Pixels, Render,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, Subscription, Window, anchored,
+    deferred, div, point, px, relative, size,
 };
 
 use crate::theme::Theme;
@@ -17,6 +18,7 @@ enum Place {
     BelowLeft,
     BelowRight,
     BelowAppBar,
+    InRow(Pixels),
 }
 
 /// Something to click, with a menu that opens next to it: below, unless told otherwise.
@@ -84,6 +86,17 @@ impl Dropdown {
         self
     }
 
+    /// For a square button of this size in a row that is itself clickable and shows the button
+    /// while the pointer is on it. The menu opens below, or above where the window ends.
+    pub(crate) fn in_row(mut self, button: Pixels) -> Self {
+        self.place = Place::InRow(button);
+        self
+    }
+
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
     fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = true;
         self.focused_before = window.focused(cx);
@@ -103,11 +116,15 @@ impl Dropdown {
         cx.notify();
     }
 
-    fn menu(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn menu(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let selector = format!("{}-menu", self.id);
-        v_flex()
-            .absolute()
+        let menu = v_flex()
             .map(|this| match self.place {
+                Place::InRow(_) => this,
+                _ => this.absolute(),
+            })
+            .map(|this| match self.place {
+                Place::InRow(_) => this,
                 // Just above what was clicked, however tall that is.
                 Place::Above => this.bottom(relative(1.)).mb_2().left_0(),
                 Place::BelowAppBar => this.top(px(44.)).right_0(),
@@ -133,7 +150,25 @@ impl Dropdown {
             .border_color(theme.border)
             .bg(theme.background)
             .shadow_lg()
-            .child((self.content)(cx))
+            .child((self.content)(cx));
+        let Place::InRow(button) = self.place else {
+            return deferred(menu).into_any_element();
+        };
+        let target = Bounds::new(point(px(0.), px(0.)), size(button, button));
+        // Pinned to the button's top left, which the target is measured from.
+        div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .child(deferred(
+                anchored()
+                    .anchor(Anchor::TopRight)
+                    .position_mode(AnchoredPositionMode::Local)
+                    .attach(target, Anchor::BottomRight)
+                    .offset(point(px(0.), px(4.)))
+                    .child(menu),
+            ))
+            .into_any_element()
     }
 }
 
@@ -229,11 +264,16 @@ impl Render for Dropdown {
                 true => this.flex_1().min_w_0(),
                 false => this.flex_none(),
             })
-            // Pressing it in the app bar must not drag the window.
-            .occlude()
-            .child(trigger)
-            .when(self.open, |this| {
-                this.child(deferred(self.menu(&theme, cx)))
+            .map(|this| match self.place {
+                // Neither a press here nor its click is one on the row. Hiding the row from the
+                // pointer would do that too, but the row would take the button away again.
+                Place::InRow(_) => {
+                    this.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                }
+                // Pressing it in the app bar must not drag the window.
+                _ => this.occlude(),
             })
+            .child(trigger)
+            .when(self.open, |this| this.child(self.menu(&theme, cx)))
     }
 }

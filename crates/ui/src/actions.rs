@@ -5,7 +5,8 @@
 //! an action means while it has focus. So adding a menu item or a command palette later means
 //! dispatching the same action, not writing new behaviour.
 
-use gpui::{App, KeyBinding, Window, actions};
+use gpui::{Action, App, KeyBinding, Window, actions};
+use paperplane_core::LabelId;
 
 use crate::store::AppStore;
 use crate::theme::Theme;
@@ -24,7 +25,6 @@ actions!(
         ToggleTheme,
         Compose,
         NewLabel,
-        RenameLabel,
         AttachFiles,
         OpenSettings,
         ManageAccounts,
@@ -46,6 +46,11 @@ actions!(
         ShowAll,
     ]
 );
+
+/// Opens the form that changes this label.
+#[derive(Clone, PartialEq, Action)]
+#[action(namespace = paperplane, no_json)]
+pub(crate) struct RenameLabel(pub(crate) LabelId);
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys([

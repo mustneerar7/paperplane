@@ -1,18 +1,16 @@
 //! The three-dot menu in the app bar: how the mail list looks, and the way to Settings. On a
 //! label of the user's own, it also changes that label's color, renames it or deletes it.
 
-use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, PromptLevel, Rgba,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window,
+    div, px,
 };
-use paperplane_core::{Label, LabelColor};
 
-use crate::actions::{OpenSettings, RenameLabel};
+use crate::actions::OpenSettings;
 use crate::store::AppStore;
 use crate::theme::Theme;
-use crate::views::components::{Button, ButtonVariant, Dropdown, IconName, icon, marked_entry};
-use crate::views::layout::h_flex;
+use crate::views::components::{Button, ButtonVariant, Dropdown, IconName, marked_entry};
+use crate::views::label_options::label_options;
 
 pub(crate) fn list_options(window: &mut Window, cx: &mut Context<Dropdown>) -> Dropdown {
     Dropdown::new(
@@ -65,102 +63,17 @@ fn options(cx: &mut Context<Dropdown>) -> AnyElement {
         .selected_label()
         .filter(|l| l.system().is_none())
         .cloned();
-    let label_options = own.map(|label| {
-        let rename = entry(
-            "rename-label",
-            Some(IconName::NotePencil),
-            "Rename label",
-            theme.text_muted,
-        )
-        .on_click(cx.listener(|menu, _, window, cx| {
-            menu.close(window, cx);
-            window.dispatch_action(Box::new(RenameLabel), cx);
-        }));
-        let trash = Some(IconName::Trash);
-        let delete = entry("delete-label", trash, "Delete label", theme.danger).on_click(
-            cx.listener(move |menu, _, window, cx| {
-                menu.close(window, cx);
-                ask_to_delete(&label, window, cx);
-            }),
-        );
+    let own = own.map(|label| {
         div()
             .child(div().my_1().h(px(1.)).bg(theme.divider))
-            .child(colors(own_color(cx), cx))
-            .child(rename)
-            .child(delete)
+            .child(label_options(label, cx))
     });
     div()
         .p_1()
         .child(previews)
         .child(settings)
-        .children(label_options)
+        .children(own)
         .into_any_element()
-}
-
-fn own_color(cx: &Context<Dropdown>) -> Option<String> {
-    let store = AppStore::global(cx).read(cx);
-    store.selected_label().and_then(|l| l.color.clone())
-}
-
-// A dot in each of Gmail's colors, the label's own ticked.
-fn colors(current: Option<String>, cx: &mut Context<Dropdown>) -> impl IntoElement {
-    let swatches = LabelColor::PALETTE
-        .into_iter()
-        .enumerate()
-        .map(|(i, color)| {
-            let picked = current
-                .as_deref()
-                .is_some_and(|c| c.eq_ignore_ascii_case(color.background));
-            let rgba = |hex: &str| Rgba::try_from(hex).unwrap_or_default();
-            div()
-                .id(("label-recolor", i))
-                .debug_selector(move || format!("label-recolor-{i}"))
-                .flex_none()
-                .size(px(14.))
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(rgba(color.background))
-                .cursor_pointer()
-                .when(picked, |this| {
-                    this.child(icon(IconName::Check, px(10.), rgba(color.text).into()))
-                })
-                .on_click(cx.listener(move |menu, _, window, cx| {
-                    AppStore::global(cx).update(cx, |store, cx| {
-                        if let Some(label) = store.selected_label().map(|l| l.id) {
-                            store.recolor_label(label, color, cx);
-                        }
-                    });
-                    menu.close(window, cx);
-                }))
-        });
-    h_flex()
-        .debug_selector(|| "label-colors-row".to_owned())
-        .gap_1p5()
-        .px_2p5()
-        .py_1p5()
-        .children(swatches)
-}
-
-fn ask_to_delete(label: &Label, window: &mut Window, cx: &mut Context<Dropdown>) {
-    let question = format!("Delete the label “{}”?", label.name);
-    let answer = window.prompt(
-        PromptLevel::Warning,
-        &question,
-        Some("Its mail stays where it is. The label is deleted in Gmail too."),
-        &["Delete", "Cancel"],
-        cx,
-    );
-    let id = label.id;
-    cx.spawn(async move |_, cx| {
-        if answer.await == Ok(0) {
-            cx.update(|cx| {
-                AppStore::global(cx).update(cx, |store, cx| store.delete_label(id, cx));
-            });
-        }
-    })
-    .detach();
 }
 
 #[cfg(test)]

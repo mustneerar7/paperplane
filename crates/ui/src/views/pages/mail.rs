@@ -42,8 +42,8 @@ fn theme_toggle(theme: &Theme) -> Button {
 /// How near the end of the list the next page is asked for, in rows.
 const LOAD_AHEAD: usize = 30;
 
-const ROW_HEIGHT: Pixels = px(40.);
-const PREVIEW_HEIGHT: Pixels = px(20.);
+const ROW_HEIGHT: Pixels = px(32.);
+const PREVIEW_HEIGHT: Pixels = px(18.);
 /// The room a row keeps for who it is from, before the subject.
 const WHO_WIDTH: Pixels = px(168.);
 const WHO_GAP: Pixels = px(16.);
@@ -542,7 +542,7 @@ fn preview(name: &str, text: SharedString, indent: Pixels, shown: f32, theme: &T
                 .w_full()
                 .truncate()
                 .text_xs()
-                .line_height(px(18.))
+                .line_height(PREVIEW_HEIGHT)
                 .text_color(theme.text_muted)
                 .child(text),
         )
@@ -721,6 +721,9 @@ mod tests {
     };
     use crate::views::RootView;
 
+    /// Of a row with its preview.
+    const FULL_HEIGHT: Pixels = px(50.);
+
     #[gpui::test]
     async fn a_row_names_the_sender_before_the_subject(cx: &mut TestAppContext) {
         let (store, _provider, cx) = inbox(cx, 1).await;
@@ -765,7 +768,7 @@ mod tests {
         let list = cx.debug_bounds("threads").unwrap();
         cx.simulate_event(ScrollEvent {
             position: list.center(),
-            delta: ScrollDelta::Pixels(point(px(0.), px(-80. * 60.))),
+            delta: ScrollDelta::Pixels(point(px(0.), FULL_HEIGHT * -80.)),
             ..Default::default()
         });
         wait_for_threads(cx, &store, 150).await;
@@ -785,7 +788,7 @@ mod tests {
         let list = cx.debug_bounds("threads").unwrap();
         cx.simulate_event(ScrollEvent {
             position: list.center(),
-            delta: ScrollDelta::Pixels(point(px(0.), px(-30. * 60.))),
+            delta: ScrollDelta::Pixels(point(px(0.), FULL_HEIGHT * -30.)),
             ..Default::default()
         });
         cx.run_until_parked();
@@ -795,7 +798,7 @@ mod tests {
         });
         let row: &'static str = format!("thread-{id}").leak();
         let before = cx.debug_bounds(row).unwrap();
-        assert_eq!(before.size.height, px(60.));
+        assert_eq!(before.size.height, FULL_HEIGHT);
 
         store.update(cx, |store, cx| store.set_shows_previews(false, cx));
         cx.run_until_parked();
@@ -803,12 +806,12 @@ mod tests {
         cx.update(|window, cx| window.simulate_next_frame(cx));
         cx.run_until_parked();
         let halfway = cx.debug_bounds(row).unwrap();
-        assert!(halfway.size.height < px(60.) && halfway.size.height > px(40.));
+        assert!(halfway.size.height < FULL_HEIGHT && halfway.size.height > ROW_HEIGHT);
         assert!((halfway.top() - before.top()).abs() < px(1.));
 
         finish_animations(cx);
         let after = cx.debug_bounds(row).unwrap();
-        assert_eq!(after.size.height, px(40.));
+        assert_eq!(after.size.height, ROW_HEIGHT);
         assert!((after.top() - before.top()).abs() < px(1.));
     }
 
