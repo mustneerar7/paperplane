@@ -20,6 +20,9 @@ use crate::paths::AppPaths;
 /// Set by build.rs: it ends with the number of commits when the app was built.
 const VERSION: &str = env!("PAPERPLANE_VERSION");
 
+/// Set by the Release workflow.
+const RELEASE_NOTES: Option<&str> = option_env!("PAPERPLANE_RELEASE_NOTES");
+
 fn main() -> ExitCode {
     let started = Instant::now();
     match run(started) {
@@ -73,6 +76,7 @@ fn build_core(paths: &AppPaths, gmail: Option<GoogleAuth>, api: GmailApi) -> Res
     let runtime = CoreRuntime::new().context("could not start core's async runtime")?;
     let mut builder = CoreBuilder::new(runtime)
         .version(VERSION)
+        .release_notes(RELEASE_NOTES.unwrap_or_default())
         .settings(db.settings())
         .accounts(db.accounts())
         .mail(db.mail())

@@ -62,6 +62,7 @@ pub struct Core {
 /// Everything a [`Core`] shares between its clones.
 pub(crate) struct Inner {
     pub(crate) version: String,
+    pub(crate) release_notes: String,
     pub(crate) runtime: CoreRuntime,
     pub(crate) bus: EventBus,
     pub(crate) settings: Arc<dyn SettingsRepository>,
@@ -118,6 +119,12 @@ impl Core {
         &self.inner.version
     }
 
+    /// What is new in this version, in Markdown. Only a release has notes.
+    pub fn release_notes(&self) -> Option<&str> {
+        let notes = self.inner.release_notes.trim();
+        (!notes.is_empty()).then_some(notes)
+    }
+
     /// A new subscription to core events.
     pub fn events(&self) -> EventReceiver {
         self.inner.bus.subscribe()
@@ -141,6 +148,7 @@ impl fmt::Debug for Inner {
 pub struct CoreBuilder {
     runtime: CoreRuntime,
     version: String,
+    release_notes: String,
     settings: Option<Arc<dyn SettingsRepository>>,
     accounts: Option<Arc<dyn AccountRepository>>,
     mail: Option<Arc<dyn MailRepository>>,
@@ -159,6 +167,7 @@ impl CoreBuilder {
         Self {
             runtime,
             version: env!("CARGO_PKG_VERSION").to_owned(),
+            release_notes: String::new(),
             settings: None,
             accounts: None,
             mail: None,
@@ -175,6 +184,12 @@ impl CoreBuilder {
     /// Sets the version of the app. Without it, core gives Cargo's.
     pub fn version(mut self, version: impl Into<String>) -> Self {
         self.version = version.into();
+        self
+    }
+
+    /// Sets what is new in this version, in Markdown. Optional.
+    pub fn release_notes(mut self, notes: impl Into<String>) -> Self {
+        self.release_notes = notes.into();
         self
     }
 
@@ -251,6 +266,7 @@ impl CoreBuilder {
         Ok(Core {
             inner: Arc::new(Inner {
                 version: self.version,
+                release_notes: self.release_notes,
                 runtime: self.runtime,
                 bus,
                 settings,

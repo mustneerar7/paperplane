@@ -3,7 +3,8 @@
 #
 #     scripts/release-feed.sh dist/Paperplane-0.1.120-arm64.dmg
 #
-# The Release workflow runs it, with the update settings that the DMG was built with.
+# The Release workflow runs it, with the update settings and the release notes that the DMG was
+# built with.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -42,6 +43,7 @@ jq -n \
     --argjson size "$(stat -f %z "$dmg")" \
     --arg sha256 "$(shasum -a 256 "$dmg" | cut -d ' ' -f 1)" \
     --arg min_os "$min_os" \
+    --arg whats_new "${PAPERPLANE_RELEASE_NOTES:-}" \
     '{
         schema: 1,
         version: $version,
@@ -49,4 +51,4 @@ jq -n \
         platforms: {
             "macos-aarch64": { url: $url, size: $size, sha256: $sha256, min_os: $min_os }
         }
-    }' | tee "$(dirname "$dmg")/latest.json"
+    } + if $whats_new == "" then {} else { notes: $whats_new } end' | tee "$(dirname "$dmg")/latest.json"

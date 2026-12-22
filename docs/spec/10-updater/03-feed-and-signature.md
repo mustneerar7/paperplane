@@ -26,6 +26,7 @@
 ### 3. Format
 - `schema` is `1`, and a reader refuses a number it does not know.
 - `version` is the release's version, and `notes_url` is its page.
+- `notes` is what is new, in Markdown. It is optional, and releases up to 0.1.100 have none.
 - `platforms` maps a target, such as `macos-aarch64`, to its file.
 - Each file has `url`, `size`, `sha256` and an optional `min_os`.
 - Point each `url` at the release's own tag, never at `latest`.
@@ -51,4 +52,4 @@
 
 ### 7. Limits of this design
 - Someone who controls the network can hide a new release, but cannot forge one.
-- Someone with the signing key can ship anything, so the key never leaves the developer's computer.
+- Someone with the signing key can ship anything, and step 07 says who can reach it.

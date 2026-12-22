@@ -80,7 +80,9 @@ GitHub does the whole release. It is for Macs with Apple silicon.
    - **Update notice:** …
    ```
 
-   Everything after that heading becomes the notes. The workflow adds how to install.
+   Everything after that heading becomes the notes, up to 20 KB. They show on the release's
+   page, where the workflow adds how to install, and in Settings → About under "What's new".
+   About draws headings, lists, links and bold text, but no images.
 2. Give the pull request the `release` label, and merge it.
 
 The Release workflow then builds the DMG, checks it, signs the feed, tests both with the

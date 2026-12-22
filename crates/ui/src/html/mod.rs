@@ -18,7 +18,7 @@ mod rich;
 use gpui::{Hsla, SharedString};
 
 pub(crate) use parse::parse;
-pub(crate) use render::{font, render};
+pub(crate) use render::{measure, render};
 pub(crate) use rich::to_rich_doc;
 
 /// The room for a list item's bullet or number, in pixels.
@@ -194,11 +194,5 @@ impl Column {
             Some(Length::Px(width)) => width.max(self.min),
             Some(Length::Part(_)) | None => self.max,
         }
-    }
-}
-
-impl TextStyle {
-    pub(crate) fn size(&self) -> f32 {
-        self.size
     }
 }

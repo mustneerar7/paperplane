@@ -31,6 +31,8 @@ struct Feed {
     schema: u32,
     version: Version,
     notes_url: String,
+    /// In Markdown. Releases up to 0.1.100 have none.
+    notes: Option<String>,
     platforms: HashMap<String, FeedFile>,
 }
 
@@ -211,6 +213,7 @@ impl ReleaseFeed {
             info: UpdateInfo {
                 version,
                 notes_url: feed.notes_url,
+                notes: feed.notes,
                 size: file.size,
             },
             url,
@@ -264,6 +267,20 @@ mod tests {
         assert_eq!(release.info.notes_url, "https://example.com/notes");
         assert_eq!(release.info.size, 3);
         assert_eq!(release.url.as_str(), "https://example.com/app");
+        assert_eq!(release.info.notes, None);
+    }
+
+    #[tokio::test]
+    async fn a_release_brings_its_notes() {
+        let releases = FakeReleases::new().await;
+        let mut feed = feed("0.1.100", "https://example.com/app", b"app");
+        feed["notes"] = json!("- **New:** a paper plane\n");
+        releases.publish(&feed).await;
+        let release = latest(&releases, "0.1.99").await.unwrap().unwrap();
+        assert_eq!(
+            release.info.notes.as_deref(),
+            Some("- **New:** a paper plane\n")
+        );
     }
 
     #[tokio::test]

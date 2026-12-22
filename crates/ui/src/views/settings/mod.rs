@@ -69,6 +69,7 @@ pub(crate) struct SettingsView {
     appearance: Entity<Dropdown>,
     /// Kept while another page shows, so what is being typed there is not lost.
     signatures: Entity<SignaturesPage>,
+    notes: about::Notes,
     _store: Subscription,
 }
 
@@ -130,6 +131,7 @@ impl SettingsView {
             page: Page::General,
             appearance: cx.new(|cx| general::appearance_menu(window, cx)),
             signatures: cx.new(|cx| SignaturesPage::new(window, cx)),
+            notes: about::Notes::default(),
             _store: cx.observe(&AppStore::global(cx), |_, _, cx| cx.notify()),
         }
     }
@@ -159,12 +161,12 @@ impl SettingsView {
             .child(v_flex().gap_0p5().children(pages))
     }
 
-    fn page(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn page(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let sections = match self.page {
             Page::General => general::page(&self.appearance, theme, cx),
             Page::Accounts => accounts::page(theme, cx),
             Page::Signatures => return self.signatures.clone().into_any_element(),
-            Page::About => return about::page(theme, cx),
+            Page::About => return about::page(&mut self.notes, theme, cx),
         };
         div()
             .id("settings-options")

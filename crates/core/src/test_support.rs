@@ -1401,6 +1401,7 @@ impl FakeUpdater {
         UpdateInfo {
             version: version.to_owned(),
             notes_url: format!("https://releases.example/{version}"),
+            notes: None,
             size: 1000,
         }
     }
