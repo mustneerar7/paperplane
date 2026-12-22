@@ -11,7 +11,7 @@
 
 ## What we want
 - An update never interrupts the user, and never loses a draft or a message being sent.
-- Nothing is installed unless our own key signed for it, even if the GitHub account is stolen.
+- Nothing is installed unless our own key signed for it. The key is a GitHub secret, and step 07 says what that risks.
 - A failed update leaves the installed version working.
 - A build that someone makes from the public sources never replaces itself with ours.
 
@@ -30,7 +30,7 @@
 - Copies from a package manager, such as deb or Flatpak, never update themselves.
 
 ## What already exists
-- `scripts/build-dmg.sh` and the Release workflow build an arm64 DMG for each `v*` tag.
+- `scripts/build-dmg.sh` and the Release workflow build an arm64 DMG for each release.
 - `crates/ui/build.rs` works out the real version, but the log and the User-Agent still say `0.1.0`.
 - `db` backs up the database before it migrates, and refuses one with migrations it does not know.
 - GPUI has `App::restart` and `App::set_restart_path` on all three systems.

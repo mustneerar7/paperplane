@@ -268,7 +268,7 @@ mod tests {
     }
 
     #[tokio::test]
-    #[ignore = "scripts/publish-release.sh runs it on the files of a release"]
+    #[ignore = "the Release workflow runs it on the files of a release"]
     async fn manual_signed_release_passes_every_check() {
         let var = |name| std::env::var(name).unwrap();
         let folder = PathBuf::from(var("PAPERPLANE_RELEASE_FOLDER"));
@@ -278,8 +278,8 @@ mod tests {
         let signature = String::from_utf8(read("latest.json.minisig")).unwrap();
         releases.serve(&read("latest.json"), Some(&signature)).await;
         let server = releases.server.uri();
-        let key = var("PAPERPLANE_RELEASE_KEY");
-        let config = UpdateConfig::new(&format!("{server}{FEED_PATH}"), &key).unwrap();
+        let keys = var("PAPERPLANE_RELEASE_KEYS");
+        let config = UpdateConfig::new(&format!("{server}{FEED_PATH}"), &keys).unwrap();
         let mut feed = ReleaseFeed::over_http(config, "0.0.0");
         TARGET.clone_into(&mut feed.system.target);
         let mut release = feed.latest().await.unwrap().unwrap();

@@ -1,51 +1,62 @@
 # Step 07 — Release workflow
 
 ## What
-- Building every file on GitHub, and publishing them with a signed feed from the developer's computer.
+- Building, signing and publishing every release on GitHub, when a pull request is merged.
 
 ## Why
+- A release that takes one label is quick to make, and leaves no step to forget.
 - Building on GitHub shows the public which commit a release came from.
-- Signing by hand means that neither a stolen GitHub login nor a bad workflow can reach users.
 
 ## What we want
-- A release takes a tag, a wait and one local command.
-- Users see a release only when all its files are there.
+- Merging a pull request with the `release` label publishes a version, and any other merge does not.
+- Users see a release only when all its files are there and have passed the app's own checks.
 
 ## Algorithm
 
 ### 1. Trigger
-- Rename `dmg.yml` to `release.yml`, and run it for `v*` tags.
-- Fail when the tag is not `v` plus the version that `build.rs` works out, or is not on `main`.
+- Run `release.yml` for every push to `main`, and find the pull request that the commit came from.
+- Stop without an error when there is none, or when it has no `release` label.
+- Take the release notes from the "Release notes" part of its description, and fail when that is missing.
+- A run by hand is a rehearsal, which does everything except publish.
 
-### 2. Builds
+### 2. Build
 - Run one job per target. For now there is only `macos-aarch64`, whose file is the DMG.
-- Give each job the Google client, the updater's variables and, from step 06 on, its own signing secrets.
-- A last job attests every file with `actions/attest-build-provenance` and collects them into a draft release.
-- It is the only job with `contents: write`, and runs none of the project's code.
-- Skip the attestations while the repository is private, since GitHub offers them there only to Enterprise Cloud.
+- Give each job the Google client and the updater's variables.
+- `scripts/release-feed.sh` checks that the app has the right version, and has the feed and the keys built in.
+- It then writes `latest.json` from the file's name, size and hash.
 
-### 3. Safety in a public repository
-- From step 06 on, keep the signing secrets in an environment named `release`, limited to `v*` tags and approved by hand.
-- Never use `pull_request_target`, so code from a fork never runs with secrets.
-- Pin every action to a commit hash, and restore no cache in the release jobs.
-- Protect `v*` tags with a ruleset, so a published one cannot move.
+### 3. Signing
+- Sign the feed with `minisign` in a job of its own, the only one that gets the key and its password.
+- That job checks out no code and has no permissions, so neither our code nor a dependency can read the key.
+- Download `minisign` itself with a pinned hash.
 
 ### 4. Publishing
-- Add `scripts/publish-release.sh <tag>`, which needs `gh` and `minisign`.
-- Download the draft's files into an empty folder.
-- Run `gh attestation verify` on each, with `--repo`, `--signer-workflow`, and `--source-ref` and `--source-digest` for this tag.
-- Check that the app has the right version, and has the feed and the public key built in.
-- Write `latest.json` from the files' names, sizes and hashes.
-- Show the version, the targets and the hashes, and ask before signing.
-- Sign it with `minisign`, and run the updater's own checks on the feed and the files from a local server.
-- Upload the feed with its signature, and publish with `gh release edit --draft=false --latest`.
+- Run the updater's own checks on the signed feed and the files, from a local server and without any secrets.
+- Refuse a version that is not newer than the latest release.
+- Attest every file with `actions/attest-build-provenance`, once the repository is public.
+- Create the tag and the release with all its files at once, and make it the latest.
 - Download the public feed and compare it with the signed one, since that is what users will get.
+- Only the publishing job has `contents: write`, and it runs none of the project's code.
 
-### 5. Keys
-- Create two `minisign` key pairs, each with a password, and store the spare offline.
+### 5. Safety in a public repository
+- Never use `pull_request_target`, so code from a fork never runs with secrets.
+- Pin every action to a commit hash, and restore no cache.
+- Protect `main` with a ruleset that asks for a pull request and a passing `check` job.
+- Protect `v*` tags with a ruleset, so a published one cannot move.
+- Move the signing secrets to an environment named `release` that only `main` can use.
+- Rulesets need a public repository or GitHub Pro, so they wait until we go public.
+
+### 6. Keys
+- Create two `minisign` key pairs, each with a password.
+- The main one is a GitHub secret, with a backup, and the spare is kept offline and never on GitHub.
 - To change keys, release a version that trusts the new one first, and sign that with the old one.
 - If the key leaks, do the same at once with the spare, and say so in the release notes.
 
-### 6. A bad release
+### 7. What we accept
+- The key was meant to stay on the developer's computer. We gave that up on 2026-12-22 for releases without a manual step.
+- Whoever takes over the GitHub account can now publish an update that every app accepts.
+- A passkey on the account makes that unlikely, and the spare key lets us recover the apps that a forged update has not reached.
+
+### 8. A bad release
 - Mark the last good release as latest again, so nobody else updates to the bad one.
 - Fix users who already have it with a higher version, since there are no downgrades.
