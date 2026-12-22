@@ -5,6 +5,7 @@ pub enum SettingKey {
     Appearance,
     ShowsPreviews,
     LabelsExpanded,
+    AutomaticUpdates,
 }
 
 impl SettingKey {
@@ -16,6 +17,7 @@ impl SettingKey {
             Self::Appearance => "appearance",
             Self::ShowsPreviews => "shows_previews",
             Self::LabelsExpanded => "labels_expanded",
+            Self::AutomaticUpdates => "automatic_updates",
         }
     }
 }

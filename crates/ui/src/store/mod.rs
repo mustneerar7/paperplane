@@ -494,7 +494,9 @@ impl AppStore {
             CoreEvent::SignaturesChanged => self.reload_signatures(cx),
             CoreEvent::DraftsChanged => self.reload_drafts(cx),
             CoreEvent::SyncStarted(id) => self.apply_sync(id, cx, |status| status.running = true),
-            CoreEvent::SyncProgress { .. } | CoreEvent::CounterChanged(_) => {}
+            CoreEvent::SyncProgress { .. }
+            | CoreEvent::CounterChanged(_)
+            | CoreEvent::UpdateChanged(_) => {}
             CoreEvent::SyncFinished(id) => {
                 self.apply_sync(id, cx, |status| *status = SyncStatus::default());
             }

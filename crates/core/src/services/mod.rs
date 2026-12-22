@@ -1,4 +1,4 @@
-//! Application services: the counter, accounts, preferences and mail sync.
+//! Application services: the counter, accounts, preferences, mail sync and updates.
 
 mod accounts;
 mod compose;
@@ -10,6 +10,7 @@ mod preferences;
 mod scheduler;
 mod sync;
 mod tokens;
+mod updates;
 
 pub use accounts::{AccountService, LoginHandle, SignOutOutcome};
 pub use compose::ComposeService;
@@ -20,3 +21,5 @@ pub use preferences::PreferencesService;
 pub(crate) use scheduler::Scheduler;
 pub use sync::SyncService;
 pub(crate) use tokens::TokenCache;
+pub use updates::UpdateService;
+pub(crate) use updates::Updates;
