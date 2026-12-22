@@ -36,7 +36,7 @@ struct Feed {
 
 #[derive(Debug, Deserialize)]
 struct FeedFile {
-    url: Url,
+    url: String,
     size: u64,
     sha256: String,
     /// The oldest system the release starts on.
@@ -206,13 +206,14 @@ impl ReleaseFeed {
                 return Ok(None);
             }
         }
+        let url = Url::parse(&file.url).map_err(|_| rejected("the feed has a broken address"))?;
         Ok(Some(Release {
             info: UpdateInfo {
                 version,
                 notes_url: feed.notes_url,
                 size: file.size,
             },
-            url: file.url,
+            url,
             sha256: file.sha256,
         }))
     }
