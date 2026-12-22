@@ -5,7 +5,7 @@ use gpui::{
 };
 
 use crate::theme::Theme;
-use crate::views::components::{IconName, icon};
+use crate::views::components::{AnimatedIcon, IconName, icon};
 use crate::views::layout::h_flex;
 
 /// What goes before a navigation item's name: an icon, or a dot in the item's own color, such
@@ -63,6 +63,12 @@ pub(crate) fn nav_item(
     } else {
         theme.text_muted
     };
+    let icon = match icon_name.into() {
+        NavIcon::Icon(name) => AnimatedIcon::new("icon", name, px(16.), color)
+            .selected(selected)
+            .into_any_element(),
+        dot => dot.render(px(16.), color),
+    };
     let (hover, pressed) = (theme.surface, theme.surface_hover);
     h_flex()
         .id(id)
@@ -78,7 +84,7 @@ pub(crate) fn nav_item(
         .when(selected, |this| {
             this.bg(theme.surface).font_weight(FontWeight::MEDIUM)
         })
-        .child(icon_name.into().render(px(16.), color))
+        .child(icon)
         .child(div().flex_1().min_w_0().truncate().child(label.into()))
         .when(unread > 0, |this| {
             this.child(
