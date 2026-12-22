@@ -18,7 +18,10 @@ pub(crate) use app_bar::app_bar;
 pub(crate) use avatar::avatar;
 pub(crate) use button::{Button, ButtonSize, ButtonVariant};
 pub(crate) use collapsing_title::CollapsingTitle;
-pub(crate) use dropdown::{Dropdown, choice, marked_entry, menu_entry};
+pub(crate) use dropdown::{
+    Dropdown, MENU_GAP, MENU_MARK, choice, menu_divider, menu_entry, menu_mark, menu_panel,
+    menu_row,
+};
 pub(crate) use error_bar::error_bar;
 pub(crate) use file_chip::{CHIP_HEIGHT, file_chip};
 pub(crate) use heading::heading;

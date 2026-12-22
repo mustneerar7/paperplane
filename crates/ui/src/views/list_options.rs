@@ -9,7 +9,9 @@ use gpui::{
 use crate::actions::OpenSettings;
 use crate::store::AppStore;
 use crate::theme::Theme;
-use crate::views::components::{Button, ButtonVariant, Dropdown, IconName, marked_entry};
+use crate::views::components::{
+    Button, ButtonVariant, Dropdown, IconName, menu_divider, menu_entry,
+};
 use crate::views::label_options::label_options;
 
 pub(crate) fn list_options(window: &mut Window, cx: &mut Context<Dropdown>) -> Dropdown {
@@ -32,7 +34,7 @@ fn options(cx: &mut Context<Dropdown>) -> AnyElement {
     let theme = *Theme::get(cx);
     let shows_previews = AppStore::global(cx).read(cx).shows_previews();
     let entry = |id: &'static str, mark: Option<IconName>, name: &'static str, color| {
-        marked_entry(id, mark, name, color, &theme)
+        menu_entry(id, mark, name, color, &theme)
     };
     let check = shows_previews.then_some(IconName::Check);
     let previews = entry(
@@ -65,7 +67,7 @@ fn options(cx: &mut Context<Dropdown>) -> AnyElement {
         .cloned();
     let own = own.map(|label| {
         div()
-            .child(div().my_1().h(px(1.)).bg(theme.divider))
+            .child(menu_divider(&theme))
             .child(label_options(label, cx))
     });
     div()

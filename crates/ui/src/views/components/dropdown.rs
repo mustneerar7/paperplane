@@ -10,6 +10,10 @@ use crate::theme::Theme;
 use crate::views::components::{IconName, icon};
 use crate::views::layout::{h_flex, v_flex};
 
+pub(crate) const MENU_MARK: Pixels = px(16.);
+/// Between a menu and what opens it.
+pub(crate) const MENU_GAP: Pixels = px(4.);
+
 type Part = Box<dyn Fn(&mut Context<Dropdown>) -> AnyElement>;
 
 #[derive(Debug, Clone, Copy)]
@@ -118,18 +122,17 @@ impl Dropdown {
 
     fn menu(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let selector = format!("{}-menu", self.id);
-        let menu = v_flex()
+        let menu = menu_panel(theme)
             .map(|this| match self.place {
                 Place::InRow(_) => this,
                 _ => this.absolute(),
             })
             .map(|this| match self.place {
                 Place::InRow(_) => this,
-                // Just above what was clicked, however tall that is.
-                Place::Above => this.bottom(relative(1.)).mb_2().left_0(),
+                Place::Above => this.bottom(relative(1.)).mb(MENU_GAP).left_0(),
                 Place::BelowAppBar => this.top(px(44.)).right_0(),
-                Place::BelowRight => this.top(px(30.)).right_0(),
-                Place::BelowLeft => this.top(px(30.)).left_0(),
+                Place::BelowRight => this.top(relative(1.)).mt(MENU_GAP).right_0(),
+                Place::BelowLeft => this.top(relative(1.)).mt(MENU_GAP).left_0(),
             })
             .map(|this| match self.width {
                 Some(width) => this.w(width),
@@ -137,19 +140,12 @@ impl Dropdown {
             })
             .track_focus(&self.focus_handle)
             .debug_selector(|| selector)
-            // The menu lies over the page.
-            .occlude()
             .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close(window, cx)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
                     this.close(window, cx);
                 }
             }))
-            .rounded(px(10.))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.background)
-            .shadow_lg()
             .child((self.content)(cx));
         let Place::InRow(button) = self.place else {
             return deferred(menu).into_any_element();
@@ -165,7 +161,7 @@ impl Dropdown {
                     .anchor(Anchor::TopRight)
                     .position_mode(AnchoredPositionMode::Local)
                     .attach(target, Anchor::BottomRight)
-                    .offset(point(px(0.), px(4.)))
+                    .offset(point(px(0.), MENU_GAP))
                     .child(menu),
             ))
             .into_any_element()
@@ -190,49 +186,28 @@ pub(crate) fn choice(
         .child(icon(IconName::CaretDown, px(12.), theme.text_muted))
 }
 
-/// One choice in a menu. Act on a click, not on the mouse going down: that would close the menu
-/// before it takes the focus, which then would not go back to where it was.
-pub(crate) fn menu_entry(
-    selector: impl Into<String>,
-    label: impl Into<SharedString>,
-    selected: bool,
-    theme: &Theme,
-) -> Stateful<Div> {
-    let hover = theme.surface_hover;
-    let selector = selector.into();
-    div()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(|| selector)
-        .px_2()
-        .py_1()
-        .rounded(px(6.))
-        .truncate()
-        .when(selected, |this| this.bg(theme.surface))
-        .hover(move |style| style.bg(hover))
-        .child(label.into())
+/// The box every menu is drawn in. It lies over the page, so nothing below it is pointed at.
+pub(crate) fn menu_panel(theme: &Theme) -> Div {
+    v_flex()
+        .occlude()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.background)
+        .shadow_lg()
 }
 
-/// An entry with a slot before its name, for a tick or an icon. Sized like the sidebar's. The
-/// pointed-at one lights up, unless it has a color of its own. Act on a click, as in `menu_entry`.
-pub(crate) fn marked_entry(
-    id: impl Into<SharedString>,
-    mark: Option<IconName>,
-    name: impl Into<SharedString>,
-    color: Hsla,
-    theme: &Theme,
-) -> Stateful<Div> {
-    const MARK: Pixels = px(16.);
+pub(crate) fn menu_divider(theme: &Theme) -> Div {
+    div().my_1().h(px(1.)).bg(theme.divider)
+}
+
+/// A line in a menu, sized like the sidebar's. The pointed-at one lights up, unless it has a
+/// color of its own. Act on a click, not on the mouse going down: that would close the menu
+/// before it takes the focus, which then would not go back to where it was.
+pub(crate) fn menu_row(id: impl Into<SharedString>, color: Hsla, theme: &Theme) -> Stateful<Div> {
     let id: SharedString = id.into();
     let selector = id.to_string();
-    let hover = theme.surface;
-    let lit = if color == theme.text_muted {
-        theme.text
-    } else {
-        color
-    };
-    let mark = mark.map(|mark| {
-        icon(mark, MARK, color).group_hover(id.clone(), move |style| style.text_color(lit))
-    });
+    let (hover, lit) = (theme.surface, lit(color, theme));
     h_flex()
         .id(id.clone())
         .group(id)
@@ -242,10 +217,46 @@ pub(crate) fn marked_entry(
         .py_1()
         .rounded(px(6.))
         .text_size(px(13.))
-        .hover(move |style| style.bg(hover).text_color(lit))
-        .child(div().flex_none().size(MARK).children(mark))
         .text_color(color)
-        .child(div().flex_1().child(name.into()))
+        .hover(move |style| style.bg(hover).text_color(lit))
+}
+
+/// The slot for a tick or an icon in the `menu_row` with this id. It keeps its room when empty,
+/// so names line up.
+pub(crate) fn menu_mark(
+    row: impl Into<SharedString>,
+    mark: Option<IconName>,
+    color: Hsla,
+    theme: &Theme,
+) -> Div {
+    let lit = lit(color, theme);
+    let mark = mark.map(|mark| {
+        icon(mark, MENU_MARK, color).group_hover(row.into(), move |style| style.text_color(lit))
+    });
+    div().flex_none().size(MENU_MARK).children(mark)
+}
+
+/// A `menu_row` with a mark before its name. In a menu that picks one of several, a tick marks
+/// the current one.
+pub(crate) fn menu_entry(
+    id: impl Into<SharedString>,
+    mark: Option<IconName>,
+    name: impl Into<SharedString>,
+    color: Hsla,
+    theme: &Theme,
+) -> Stateful<Div> {
+    let id: SharedString = id.into();
+    menu_row(id.clone(), color, theme)
+        .child(menu_mark(id, mark, color, theme))
+        .child(div().flex_1().min_w_0().truncate().child(name.into()))
+}
+
+fn lit(color: Hsla, theme: &Theme) -> Hsla {
+    if color == theme.text_muted {
+        theme.text
+    } else {
+        color
+    }
 }
 
 impl Render for Dropdown {

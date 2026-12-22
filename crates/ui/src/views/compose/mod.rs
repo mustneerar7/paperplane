@@ -30,8 +30,9 @@ use crate::file_size::format_size;
 use crate::store::AppStore;
 use crate::theme::{BODY_FONT, Theme};
 use crate::views::components::{
-    Button, ButtonSize, ButtonVariant, Dropdown, RecipientInput, RecipientInputEvent, RichEditor,
-    RichEditorEvent, TextInput, TextInputEvent, choice, error_bar, format_bar, menu_entry,
+    Button, ButtonSize, ButtonVariant, Dropdown, IconName, RecipientInput, RecipientInputEvent,
+    RichEditor, RichEditorEvent, TextInput, TextInputEvent, choice, error_bar, format_bar,
+    menu_divider, menu_entry,
 };
 use crate::views::layout::{SLIDE, h_flex, v_flex};
 use crate::views::send_off;
@@ -709,8 +710,9 @@ fn senders(compose: &WeakEntity<ComposeView>, cx: &mut Context<Dropdown>) -> Any
             let compose = compose.clone();
             menu_entry(
                 format!("from-{}", id.get()),
+                (current == Some(id)).then_some(IconName::Check),
                 account.email.clone(),
-                current == Some(id),
+                theme.text_muted,
                 &theme,
             )
             .on_click(cx.listener(move |menu, _, window, cx| {
@@ -758,8 +760,9 @@ fn signatures(compose: &WeakEntity<ComposeView>, cx: &mut Context<Dropdown>) -> 
         let compose = compose.clone();
         menu_entry(
             format!("signature-{}", id.map_or(0, SignatureId::get)),
+            (current == id).then_some(IconName::Check),
             name,
-            current == id,
+            theme.text_muted,
             &theme,
         )
         .on_click(cx.listener(move |menu, _, window, cx| {
@@ -769,15 +772,21 @@ fn signatures(compose: &WeakEntity<ComposeView>, cx: &mut Context<Dropdown>) -> 
             menu.close(window, cx);
         }))
     });
-    let edit = menu_entry("edit-signatures", "Edit signatures…", false, &theme)
-        .text_color(theme.text_muted)
-        .on_click(cx.listener(|menu, _, window, cx| {
-            menu.close(window, cx);
-            window.dispatch_action(Box::new(OpenSettings), cx);
-        }));
+    let edit = menu_entry(
+        "edit-signatures",
+        Some(IconName::GearSix),
+        "Edit signatures…",
+        theme.text_muted,
+        &theme,
+    )
+    .on_click(cx.listener(|menu, _, window, cx| {
+        menu.close(window, cx);
+        window.dispatch_action(Box::new(OpenSettings), cx);
+    }));
     v_flex()
         .p_1()
         .children(entries)
+        .child(menu_divider(&theme))
         .child(edit)
         .into_any_element()
 }

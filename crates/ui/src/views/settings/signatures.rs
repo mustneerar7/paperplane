@@ -431,14 +431,19 @@ fn default_menu(
             let theme = *Theme::get(cx);
             let entries = choices.into_iter().map(|(signature, name, chosen)| {
                 let selector = format!("{id}-{}", signature.map_or(0, SignatureId::get));
-                menu_entry(selector, name, chosen, &theme).on_click(cx.listener(
-                    move |menu, _, window, cx| {
-                        AppStore::global(cx).update(cx, |store, cx| {
-                            store.set_default_signature(account, kind, signature, cx);
-                        });
-                        menu.close(window, cx);
-                    },
-                ))
+                menu_entry(
+                    selector,
+                    chosen.then_some(IconName::Check),
+                    name,
+                    theme.text_muted,
+                    &theme,
+                )
+                .on_click(cx.listener(move |menu, _, window, cx| {
+                    AppStore::global(cx).update(cx, |store, cx| {
+                        store.set_default_signature(account, kind, signature, cx);
+                    });
+                    menu.close(window, cx);
+                }))
             });
             v_flex().p_1().children(entries).into_any_element()
         },

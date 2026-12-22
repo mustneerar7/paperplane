@@ -21,6 +21,7 @@ use gpui::{
 };
 use paperplane_core::{AccountId, Address, Contact, CoreResult};
 
+use super::dropdown::{MENU_GAP, menu_panel};
 use super::text_input::{Backspace, Delete, Down, TextInput, TextInputEvent, Up};
 use super::tooltip::Tooltip;
 use crate::actions::Paste;
@@ -426,9 +427,10 @@ impl RecipientInput {
         let surface = theme.surface;
         v_flex()
             .debug_selector(|| selector)
-            .px_2()
+            .px_2p5()
             .py_1()
             .rounded(px(6.))
+            .text_size(px(13.))
             .when(self.highlighted == Some(index), |this| this.bg(surface))
             .when_some(address.name.clone(), |this, name| {
                 this.child(div().truncate().child(name))
@@ -458,20 +460,15 @@ impl RecipientInput {
 
     fn suggestion_list(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let selector = format!("{}-suggestions", self.id);
-        v_flex()
+        menu_panel(theme)
             .absolute()
             .top(relative(1.))
+            .mt(MENU_GAP)
             .left_0()
             .w(px(320.))
             .p_1()
             .debug_selector(|| selector)
-            .occlude()
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_suggestions(cx)))
-            .rounded(px(10.))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.background)
-            .shadow_lg()
             .children((0..self.suggestions.len()).map(|index| self.suggestion(index, theme, cx)))
     }
 }

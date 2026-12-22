@@ -1079,7 +1079,7 @@ mod tests {
         let menu = cx.debug_bounds("label-menu").unwrap();
         assert_eq!(
             menu.top() - button.bottom(),
-            px(2.),
+            px(4.),
             "just below the button"
         );
         assert_eq!(menu.right(), button.right());

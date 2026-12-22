@@ -12,7 +12,7 @@ use paperplane_core::{Label, LabelColor, LabelId};
 use crate::actions::RenameLabel;
 use crate::store::AppStore;
 use crate::theme::Theme;
-use crate::views::components::{Dropdown, IconName, icon, marked_entry};
+use crate::views::components::{Dropdown, IconName, icon, menu_entry};
 use crate::views::layout::h_flex;
 
 const BUTTON: Pixels = px(20.);
@@ -58,7 +58,7 @@ pub(crate) fn label_menu_button(
 pub(crate) fn label_options(label: Label, cx: &mut Context<Dropdown>) -> Div {
     let theme = *Theme::get(cx);
     let id = label.id;
-    let rename = marked_entry(
+    let rename = menu_entry(
         "rename-label",
         Some(IconName::NotePencil),
         "Rename label",
@@ -70,7 +70,7 @@ pub(crate) fn label_options(label: Label, cx: &mut Context<Dropdown>) -> Div {
         window.dispatch_action(Box::new(RenameLabel(id)), cx);
     }));
     let colors = colors(id, label.color.as_deref(), cx);
-    let delete = marked_entry(
+    let delete = menu_entry(
         "delete-label",
         Some(IconName::Trash),
         "Delete label",

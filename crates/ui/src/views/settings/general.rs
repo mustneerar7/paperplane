@@ -10,7 +10,7 @@ use super::{option, section};
 use crate::actions::{TogglePreviews, ToggleTheme};
 use crate::store::AppStore;
 use crate::theme::Theme;
-use crate::views::components::{Dropdown, IconName, choice, marked_entry, switch};
+use crate::views::components::{Dropdown, IconName, choice, menu_entry, switch};
 use crate::views::layout::v_flex;
 
 fn appearance_name(appearance: Appearance) -> &'static str {
@@ -39,7 +39,7 @@ pub(super) fn appearance_menu(window: &mut Window, cx: &mut Context<Dropdown>) -
                 let name = appearance_name(appearance);
                 let selector = format!("appearance-{}", name.to_lowercase());
                 let tick = (theme.appearance() == appearance).then_some(IconName::Check);
-                marked_entry(selector, tick, name, theme.text_muted, &theme).on_click(cx.listener(
+                menu_entry(selector, tick, name, theme.text_muted, &theme).on_click(cx.listener(
                     move |menu, _, window, cx| {
                         if Theme::get(cx).appearance() != appearance {
                             window.dispatch_action(Box::new(ToggleTheme), cx);

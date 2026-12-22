@@ -10,7 +10,7 @@ use paperplane_core::{Account, AccountStatus};
 use crate::actions::ManageAccounts;
 use crate::store::{AppStore, Loadable, LoginState};
 use crate::theme::Theme;
-use crate::views::components::{Dropdown, IconName, avatar, icon};
+use crate::views::components::{Dropdown, IconName, avatar, icon, menu_mark, menu_row};
 use crate::views::layout::{h_flex, v_flex};
 use crate::views::sign_in::sign_in;
 
@@ -91,7 +91,7 @@ fn accounts(cx: &mut Context<Dropdown>) -> AnyElement {
             .iter()
             .all(|a| a.status != AccountStatus::NeedsReauth);
     let new_account = (accounts.is_empty() || adding_another)
-        .then(|| sign_in("sign-in", None, cx).p_1p5().items_start());
+        .then(|| sign_in("sign-in", None, cx).px_2p5().py_1p5().items_start());
     // The card already shows the account whose mail is open, so only the others are listed.
     let current = store.selected_account().map(|a| a.id);
     let entries: Vec<_> = accounts
@@ -105,8 +105,7 @@ fn accounts(cx: &mut Context<Dropdown>) -> AnyElement {
     v_flex()
         // Wide enough for an address, and a longer one is cut short.
         .max_w(MAX_WIDTH)
-        .p_1p5()
-        .gap_0p5()
+        .p_1()
         .children(entries)
         .children(new_account)
         .children(manage)
@@ -116,22 +115,17 @@ fn accounts(cx: &mut Context<Dropdown>) -> AnyElement {
 /// The way to the Accounts page of Settings.
 fn manage_accounts(cx: &mut Context<Dropdown>) -> AnyElement {
     let theme = *Theme::get(cx);
-    h_flex()
-        .id("manage-accounts")
-        .debug_selector(|| "manage-accounts".to_owned())
+    let (id, color) = ("manage-accounts", theme.text_muted);
+    menu_row(id, color, &theme)
         .gap_2p5()
-        .px_1p5()
-        .py_1()
-        .rounded(px(8.))
-        .text_size(px(13.))
-        .text_color(theme.text_muted)
-        .hover(move |style| style.bg(theme.surface))
         // As wide as a picture, so the text lines up with the names.
-        .child(h_flex().flex_none().w(px(28.)).justify_center().child(icon(
-            IconName::GearSix,
-            px(16.),
-            theme.text_muted,
-        )))
+        .child(
+            h_flex()
+                .flex_none()
+                .w(px(28.))
+                .justify_center()
+                .child(menu_mark(id, Some(IconName::GearSix), color, &theme)),
+        )
         .child("Manage accounts")
         .on_click(cx.listener(|menu, _, window, cx| {
             menu.close(window, cx);
@@ -149,8 +143,9 @@ fn account_entry(account: &Account, cx: &mut Context<Dropdown>) -> AnyElement {
         .id(SharedString::from(selector.clone()))
         .debug_selector(|| selector)
         .gap_2p5()
-        .p_1p5()
-        .rounded(px(8.))
+        .px_2p5()
+        .py_1p5()
+        .rounded(px(6.))
         .hover(move |style| style.bg(theme.surface))
         .child(avatar(account, px(28.)))
         .child(name_and_email(account_lines(account), &theme))
@@ -173,7 +168,8 @@ fn sign_in_again(account: &Account, cx: &mut Context<Dropdown>) -> Option<AnyEle
     let theme = *Theme::get(cx);
     let selector = format!("sign-in-again-{}", account.id.get());
     let notice = v_flex()
-        .p_1p5()
+        .px_2p5()
+        .py_1p5()
         .gap_2()
         .child(
             div()

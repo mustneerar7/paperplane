@@ -17,13 +17,13 @@ use paperplane_core::{Label, LabelColor, LabelId};
 use crate::store::AppStore;
 use crate::theme::Theme;
 use crate::views::components::{
-    Button, ButtonSize, ButtonVariant, IconName, TextInput, TextInputEvent, icon,
+    Button, ButtonSize, ButtonVariant, IconName, MENU_GAP, TextInput, TextInputEvent, icon,
+    menu_panel,
 };
 use crate::views::layout::{h_flex, v_flex};
 
 const SWATCH: Pixels = px(18.);
 const STRIP_SWATCH: Pixels = px(16.);
-const STRIP_GAP: Pixels = px(4.);
 /// How long the strip waits once the pointer leaves the color or the strip, so it can cross the
 /// gap between them.
 const GRACE: Duration = Duration::from_millis(150);
@@ -210,17 +210,13 @@ impl NewLabelForm {
                         this.focus(window, cx);
                     }))
             });
-        let strip = h_flex()
+        let strip = menu_panel(theme)
+            .flex_row()
+            .items_center()
             .id("label-colors")
             .debug_selector(|| "label-colors".to_owned())
             .gap_1p5()
             .p_1p5()
-            .rounded(px(8.))
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.background)
-            .shadow_lg()
-            .occlude()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| this.hover(true, *hovered, cx)))
             .children(swatches);
         let target = Bounds::new(point(px(0.), px(0.)), size(SWATCH, SWATCH));
@@ -234,7 +230,7 @@ impl NewLabelForm {
                     .anchor(Anchor::TopRight)
                     .position_mode(AnchoredPositionMode::Local)
                     .attach(target, Anchor::BottomRight)
-                    .offset(point(px(0.), STRIP_GAP))
+                    .offset(point(px(0.), MENU_GAP))
                     .child(strip),
             ))
             .into_any_element()

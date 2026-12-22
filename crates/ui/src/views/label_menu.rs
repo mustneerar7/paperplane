@@ -6,27 +6,26 @@
 
 use std::time::Duration;
 
-use gpui::prelude::FluentBuilder;
 use gpui::{
     Anchor, AnchoredPositionMode, AnyElement, App, AppContext, Bounds, Context, Entity,
-    InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Task, Window, anchored, deferred, div, point,
-    px, size,
+    InteractiveElement, IntoElement, ParentElement, Pixels, StatefulInteractiveElement, Styled,
+    Subscription, Task, Window, anchored, deferred, div, point, px, size,
 };
 use paperplane_core::{Label, LabelId, ThreadId, ThreadSummary};
 
 use crate::store::AppStore;
 use crate::theme::Theme;
-use crate::views::components::{Button, ButtonVariant, IconName, icon};
+use crate::views::components::{
+    Button, ButtonVariant, IconName, MENU_GAP, MENU_MARK, menu_divider, menu_entry, menu_mark,
+    menu_panel, menu_row,
+};
 use crate::views::label_look;
-use crate::views::layout::{h_flex, v_flex};
 use crate::views::new_label::{NewLabelEvent, NewLabelForm};
 
 /// How long the menu waits once the pointer leaves the button or the menu, so it can cross the
 /// gap between them.
 const GRACE: Duration = Duration::from_millis(150);
 const MENU_WIDTH: Pixels = px(220.);
-const MENU_GAP: Pixels = px(2.);
 
 /// Which thread's menu is open, kept by the list so it outlives each row.
 #[derive(Default)]
@@ -163,24 +162,17 @@ fn label_list(
     });
     let form = menu.read(cx).form.as_ref().map(|(form, _)| form.clone());
     let new = match form {
-        Some(form) => div().p_2().child(form).into_any_element(),
+        Some(form) => div().px_2p5().py_1p5().child(form).into_any_element(),
         None => new_entry(thread, menu, &theme).into_any_element(),
     };
     let (hovered, left) = (menu.clone(), menu.clone());
-    let list = v_flex()
+    let list = menu_panel(&theme)
         .id("label-menu")
         .debug_selector(|| "label-menu".to_owned())
         .w(MENU_WIDTH)
         .max_h(px(320.))
         .overflow_y_scroll()
         .p_1()
-        .rounded(px(10.))
-        .border_1()
-        .border_color(theme.border)
-        .bg(theme.background)
-        .shadow_lg()
-        // The menu lies over the rows below.
-        .occlude()
         .on_hover(move |is_hovered, _, cx| {
             hovered.update(cx, |menu, cx| menu.hover(thread, true, *is_hovered, cx));
         })
@@ -197,7 +189,7 @@ fn label_list(
             });
         })
         .children(entries)
-        .child(div().my_1().h(px(1.)).bg(theme.divider))
+        .child(menu_divider(&theme))
         .child(new);
     let target = Bounds::new(point(px(0.), px(0.)), size(button, button));
     // Pinned to the button's top left, so the target is measured from there and not from
@@ -219,45 +211,28 @@ fn label_list(
 
 fn new_entry(thread: ThreadId, menu: &Entity<LabelMenu>, theme: &Theme) -> impl IntoElement {
     let menu = menu.clone();
-    let hover = theme.surface;
-    h_flex()
-        .id("new-label-entry")
-        .debug_selector(|| "new-label-entry".to_owned())
-        .h(px(28.))
-        .px_2()
-        .gap_2()
-        .rounded(px(6.))
-        .text_size(px(13.))
-        .text_color(theme.text)
-        .hover(move |style| style.bg(hover))
-        .child(icon(IconName::Plus, px(14.), theme.text_muted))
-        .child("New label…")
-        .on_click(move |_, window, cx| {
-            cx.stop_propagation();
-            menu.update(cx, |menu, cx| menu.start_new(thread, window, cx));
-        })
+    menu_entry(
+        "new-label-entry",
+        Some(IconName::Plus),
+        "New label…",
+        theme.text_muted,
+        theme,
+    )
+    .on_click(move |_, window, cx| {
+        cx.stop_propagation();
+        menu.update(cx, |menu, cx| menu.start_new(thread, window, cx));
+    })
 }
 
 fn entry(thread: ThreadId, label: &Label, on: bool, theme: &Theme) -> impl IntoElement + use<> {
     let id = label.id;
     let look = label_look(label);
-    let selector = format!("label-entry-{}", label.remote_id);
-    let hover = theme.surface;
-    h_flex()
-        .id(SharedString::from(selector.clone()))
-        .debug_selector(|| selector)
-        .h(px(28.))
-        .px_2()
-        .gap_2()
-        .rounded(px(6.))
-        .text_size(px(13.))
-        .text_color(theme.text)
-        .hover(move |style| style.bg(hover))
-        .child(look.icon.render(px(14.), theme.text_muted))
+    let row = format!("label-entry-{}", label.remote_id);
+    let color = theme.text_muted;
+    menu_row(row.clone(), color, theme)
+        .child(look.icon.render(MENU_MARK, color))
         .child(div().flex_1().min_w_0().truncate().child(look.name))
-        .child(div().flex_none().size(px(14.)).when(on, |this| {
-            this.child(icon(IconName::Check, px(14.), theme.text))
-        }))
+        .child(menu_mark(row, on.then_some(IconName::Check), color, theme))
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             AppStore::global(cx).update(cx, |store, cx| store.label_thread(thread, id, !on, cx));
