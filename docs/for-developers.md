@@ -113,9 +113,9 @@ Windows.
    About draws headings, lists, links and bold text, but no images.
 2. Give the pull request the `release` label, and merge it.
 
-The Release workflow then builds and checks both apps while it runs the same lints and tests as CI
-(`checks.yml`). If all of that passes, it signs the feed, tests it and the DMG with the updater's
-own code, and publishes. A merge without the label publishes nothing.
+The Release workflow then runs the same lints and tests as CI (`checks.yml`). If they pass, it builds
+and checks both apps, signs the feed, tests it and the DMG with the updater's own code, and
+publishes. A failure at any stage ends the release. A merge without the label publishes nothing.
 
 - If you forgot the label or the notes, add them to the merged pull request, then choose
   **Re-run all jobs** on the merge's Release run.

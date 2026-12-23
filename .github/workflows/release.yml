@@ -5,6 +5,8 @@ name: Release
 #
 # A run by hand from the Actions tab is a rehearsal: it does everything except publish, and
 # keeps the apps as artifacts.
+#
+# Plan → Format → Lint and test on both systems → Build both apps → Sign → Verify → Publish
 on:
   workflow_dispatch:
   push:
@@ -20,6 +22,7 @@ env:
 # else can change what goes into a release.
 jobs:
   plan:
+    name: Plan
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -68,16 +71,15 @@ jobs:
           name: notes
           path: notes.md
 
-  # Beside the builds and not before them, which would add its time to every release. Nothing is
-  # signed or published until it passes.
   checks:
+    name: Checks
     needs: plan
     if: github.event_name == 'workflow_dispatch' || needs.plan.outputs.release == 'true'
     uses: ./.github/workflows/checks.yml
 
-  macos-aarch64:
-    needs: plan
-    if: github.event_name == 'workflow_dispatch' || needs.plan.outputs.release == 'true'
+  build-mac:
+    name: Build Mac app
+    needs: [plan, checks]
     runs-on: macos-latest
     timeout-minutes: 45
     outputs:
@@ -130,9 +132,9 @@ jobs:
           path: dist/latest.json
           if-no-files-found: error
 
-  windows-x86_64:
-    needs: plan
-    if: github.event_name == 'workflow_dispatch' || needs.plan.outputs.release == 'true'
+  build-windows:
+    name: Build Windows installer
+    needs: [plan, checks]
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -172,7 +174,8 @@ jobs:
   # The only job that sees the signing key. It runs nothing from this repository and no action
   # other than GitHub's own, so that no code of ours or of a dependency can read the key.
   sign:
-    needs: [checks, macos-aarch64, windows-x86_64]
+    name: Sign
+    needs: [build-mac, build-windows]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
@@ -193,7 +196,7 @@ jobs:
         env:
           KEY: ${{ secrets.PAPERPLANE_SIGNING_KEY }}
           PASSWORD: ${{ secrets.PAPERPLANE_SIGNING_PASSWORD }}
-          VERSION: ${{ needs.macos-aarch64.outputs.version }}
+          VERSION: ${{ needs.build-mac.outputs.version }}
         run: |
           if [ -z "$KEY" ] || [ -z "$PASSWORD" ]; then
             echo "::error::Set the secrets PAPERPLANE_SIGNING_KEY and PAPERPLANE_SIGNING_PASSWORD."
@@ -215,6 +218,7 @@ jobs:
           if-no-files-found: error
 
   verify:
+    name: Verify
     needs: sign
     runs-on: macos-latest
     timeout-minutes: 20
@@ -244,8 +248,9 @@ jobs:
 
   # Runs none of the project's code, as it may write to the repository.
   publish:
+    name: Publish
     if: needs.plan.outputs.release == 'true'
-    needs: [plan, macos-aarch64, verify]
+    needs: [plan, build-mac, verify]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency: publish
@@ -256,7 +261,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      VERSION: ${{ needs.macos-aarch64.outputs.version }}
+      VERSION: ${{ needs.build-mac.outputs.version }}
     steps:
       - name: Check that the version is new
         run: |

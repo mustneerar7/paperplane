@@ -15,9 +15,12 @@ concurrency:
 
 jobs:
   checks:
+    name: Checks
     uses: ./.github/workflows/checks.yml
 
-  windows-app:
+  build-windows:
+    name: Build Windows installer
+    needs: checks
     runs-on: windows-latest
     timeout-minutes: 60
     env:
