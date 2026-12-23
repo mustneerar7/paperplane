@@ -277,6 +277,8 @@ mod tests {
             ),
             42
         );
+        // Windows does not delete a file that is open.
+        drop(copy);
         // A second backup replaces the first instead of failing.
         back_up(&mut conn, &path).unwrap();
     }
