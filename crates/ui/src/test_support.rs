@@ -3,7 +3,10 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{
+    Entity, Modifiers, OperatingSystem, PlatformInfo, PlatformTarget, TestAppContext,
+    VisualTestContext,
+};
 use paperplane_core::test_support::{
     FakeAuthProvider, FakeMailProvider, InMemoryAccounts, InMemoryCompose, InMemoryMail,
     InMemorySecretStore, InMemorySettings, InMemorySyncState,
@@ -178,6 +181,12 @@ pub(crate) async fn wait_for_url(cx: &mut TestAppContext, url: &str) {
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+/// Makes the app take `os` for the system it runs on. Call it before `start`.
+pub(crate) fn run_on(os: OperatingSystem, cx: &mut TestAppContext) {
+    let target = PlatformTarget::Native;
+    cx.set_platform_info(PlatformInfo { os, target });
 }
 
 /// Runs `paperplane_ui::init` around `core` and returns the store.

@@ -1,6 +1,5 @@
-use gpui::{AnyElement, Div, ParentElement, SharedString, Styled};
+use gpui::{AnyElement, App, Div, ParentElement, SharedString, Styled, Window};
 
-use crate::theme::Theme;
 use crate::views::components::app_bar;
 use crate::views::layout::v_flex;
 
@@ -9,10 +8,11 @@ pub(crate) fn page_layout(
     title: impl Into<SharedString>,
     trailing: Option<AnyElement>,
     body: Div,
-    theme: &Theme,
+    window: &Window,
+    cx: &App,
 ) -> Div {
     v_flex()
         .size_full()
-        .child(app_bar(title, trailing, theme))
+        .child(app_bar(title, trailing, window, cx))
         .child(body.flex_1().min_h_0())
 }

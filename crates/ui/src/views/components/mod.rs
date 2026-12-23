@@ -14,6 +14,7 @@ mod rich_editor;
 mod switch;
 mod text_input;
 mod tooltip;
+mod window_controls;
 
 pub(crate) use animated_icon::AnimatedIcon;
 pub(crate) use app_bar::app_bar;
@@ -40,3 +41,4 @@ pub(crate) use rich_editor::{RichEditor, RichEditorEvent, format_bar};
 pub(crate) use switch::switch;
 pub(crate) use text_input::{TextInput, TextInputEvent};
 pub(crate) use tooltip::Tooltip;
+pub(crate) use window_controls::window_controls;

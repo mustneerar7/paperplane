@@ -54,12 +54,16 @@ pub(crate) enum IconName {
     UserCircle,
     Warning,
     WarningOctagon,
+    WindowClose,
+    WindowMaximize,
+    WindowMinimize,
+    WindowRestore,
     X,
 }
 
 impl IconName {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 48] = [
+    pub(crate) const ALL: [Self; 52] = [
         Self::Archive,
         Self::ArrowBendDoubleUpLeft,
         Self::ArrowBendUpLeft,
@@ -107,6 +111,10 @@ impl IconName {
         Self::UserCircle,
         Self::Warning,
         Self::WarningOctagon,
+        Self::WindowClose,
+        Self::WindowMaximize,
+        Self::WindowMinimize,
+        Self::WindowRestore,
         Self::X,
     ];
 
@@ -159,6 +167,10 @@ impl IconName {
             Self::UserCircle => "icons/user-circle.svg",
             Self::Warning => "icons/warning.svg",
             Self::WarningOctagon => "icons/warning-octagon.svg",
+            Self::WindowClose => "icons/window-close.svg",
+            Self::WindowMaximize => "icons/window-maximize.svg",
+            Self::WindowMinimize => "icons/window-minimize.svg",
+            Self::WindowRestore => "icons/window-restore.svg",
             Self::X => "icons/x.svg",
         }
     }

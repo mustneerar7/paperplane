@@ -1,12 +1,12 @@
 use gpui::{
-    Context, Div, InteractiveElement, MouseButton, Pixels, SharedString, TitlebarOptions, Window,
-    point, px,
+    App, Context, Div, InteractiveElement, MouseButton, OperatingSystem, Pixels, SharedString,
+    TitlebarOptions, Window, WindowControlArea, point, px,
 };
 
 use crate::store::AppStore;
 
-/// The strip along the top of the main window that holds the close buttons.
 pub(crate) const TITLE_BAR_HEIGHT: Pixels = px(52.);
+pub(crate) const CONTROL_WIDTH: Pixels = px(46.);
 
 pub(crate) fn titlebar(title: impl Into<SharedString>) -> TitlebarOptions {
     TitlebarOptions {
@@ -16,9 +16,23 @@ pub(crate) fn titlebar(title: impl Into<SharedString>) -> TitlebarOptions {
     }
 }
 
-/// Makes the element work as a title bar: dragging it moves the window. For windows opened
-/// with `app_owns_titlebar_drag`, since AppKit's own title bar is shorter than ours.
-pub(crate) fn moves_window(bar: Div) -> Div {
+pub(crate) fn is_windows(cx: &App) -> bool {
+    cx.platform_info().os == OperatingSystem::Windows
+}
+
+pub(crate) fn controls_width(window: &Window, cx: &App) -> Pixels {
+    if is_windows(cx) && !window.is_fullscreen() {
+        CONTROL_WIDTH * 3.
+    } else {
+        px(0.)
+    }
+}
+
+pub(crate) fn moves_window(bar: Div, cx: &App) -> Div {
+    if is_windows(cx) {
+        // Windows moves and snaps it itself, and maximizes it on a double click.
+        return bar.window_control_area(WindowControlArea::Drag);
+    }
     bar.on_mouse_down(MouseButton::Left, |event, window, _| {
         if event.click_count == 2 {
             window.titlebar_double_click();
@@ -28,8 +42,6 @@ pub(crate) fn moves_window(bar: Div) -> Div {
     })
 }
 
-/// Tells the store when this window becomes active or stops being so. Every window's root
-/// view calls it once.
 pub(crate) fn report_focus<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
     let store = AppStore::global(cx).downgrade();
     cx.observe_window_activation(window, move |_, window, cx| {

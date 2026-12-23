@@ -24,7 +24,9 @@ use crate::dates;
 use crate::html;
 use crate::store::{AppStore, Loadable, StoreEvent};
 use crate::theme::{BODY_FONT, Theme};
-use crate::views::components::{Button, ButtonVariant, CollapsingTitle, IconName, error_bar};
+use crate::views::components::{
+    Button, ButtonVariant, CollapsingTitle, IconName, error_bar, window_controls,
+};
 use crate::views::compose::ComposeView;
 use crate::views::layout::{h_flex, v_flex};
 use crate::window::{report_focus, titlebar};
@@ -432,6 +434,7 @@ impl Render for ThreadView {
             .child(div().flex_1().min_h_0().w_full().child(content))
             .children(error)
             .child(self.title.clone())
+            .children(window_controls(window, cx))
     }
 }
 
@@ -440,14 +443,14 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use gpui::{
-        Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase, VisualTestContext,
-        WindowHandle, point,
+        Modifiers, OperatingSystem, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
+        VisualTestContext, WindowHandle, point,
     };
     use paperplane_core::{CoreError, MailChanges, Timestamp};
 
     use super::*;
     use crate::test_support::{
-        click, core_with_mail, finish_animations, inbox_message, start, wait_for_threads,
+        click, core_with_mail, finish_animations, inbox_message, run_on, start, wait_for_threads,
     };
     use crate::views::RootView;
     use crate::window::TITLE_BAR_HEIGHT;
@@ -747,5 +750,24 @@ mod tests {
         let small = cx.debug_bounds("title").unwrap();
         assert!(small.size.height < px(25.));
         assert!(small.bottom() < TITLE_BAR_HEIGHT);
+    }
+
+    #[gpui::test]
+    async fn on_windows_a_small_title_ends_before_the_buttons(cx: &mut TestAppContext) {
+        run_on(OperatingSystem::Windows, cx);
+        let subject = "A long subject that goes on ".repeat(12);
+        let (mut cx, _view) = open_message(cx, subject.trim(), &"A line\n".repeat(100)).await;
+        let cx = &mut cx;
+        cx.simulate_resize(size(px(480.), px(360.)));
+        cx.run_until_parked();
+        let large = cx.debug_bounds("title").unwrap();
+
+        // Windows moves the window itself, so a press must not reach GPUI's own way to do it.
+        cx.simulate_click(large.center(), Modifiers::none());
+        swipe(cx, 500., TouchPhase::Moved);
+        assert_eq!(bar_height(cx), TITLE_BAR_HEIGHT);
+        let small = cx.debug_bounds("title").unwrap();
+        assert_eq!(small.left(), large.left());
+        assert!(small.right() <= cx.debug_bounds("window-minimize").unwrap().left());
     }
 }

@@ -146,7 +146,7 @@ impl Render for MailPage {
             .child(div().occlude().child(theme_toggle(&theme)))
             .child(self.options.clone())
             .into_any_element();
-        page_layout(name, Some(trailing), v_flex().child(content), &theme)
+        page_layout(name, Some(trailing), v_flex().child(content), window, cx)
     }
 }
 

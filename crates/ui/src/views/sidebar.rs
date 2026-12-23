@@ -134,7 +134,7 @@ pub(crate) fn sidebar(
         .pb_3()
         .border_r_1()
         .border_color(theme.divider)
-        .child(moves_window(div()).flex_none().h(TITLE_BAR_HEIGHT))
+        .child(moves_window(div(), cx).flex_none().h(TITLE_BAR_HEIGHT))
         .child(h_flex().flex_none().pb_4().child(compose_button()))
         .child(
             v_flex()

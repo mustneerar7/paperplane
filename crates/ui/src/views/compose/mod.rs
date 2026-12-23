@@ -32,12 +32,12 @@ use crate::theme::{BODY_FONT, Theme};
 use crate::views::components::{
     Button, ButtonSize, ButtonVariant, Dropdown, IconName, RecipientInput, RecipientInputEvent,
     RichEditor, RichEditorEvent, TextInput, TextInputEvent, choice, error_bar, format_bar,
-    menu_divider, menu_entry,
+    menu_divider, menu_entry, window_controls,
 };
 use crate::views::layout::{SLIDE, h_flex, v_flex};
 use crate::views::send_off;
 use crate::views::settings::shown_name;
-use crate::window::{TITLE_BAR_HEIGHT, moves_window, report_focus, titlebar};
+use crate::window::{TITLE_BAR_HEIGHT, controls_width, moves_window, report_focus, titlebar};
 
 const UNTITLED: &str = "New Message";
 const NO_SIGNATURE: &str = "No signature";
@@ -599,7 +599,7 @@ impl ComposeView {
         }
     }
 
-    fn title_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let send = Button::new("send")
             .label(self.send_label(cx))
             .variant(ButtonVariant::Primary)
@@ -613,10 +613,11 @@ impl ComposeView {
                     send_off::rehearse(to.map(|to| to.email), window, cx);
                 }))
         });
-        moves_window(h_flex())
+        moves_window(h_flex(), cx)
             .flex_none()
             .h(TITLE_BAR_HEIGHT)
-            .px_4()
+            .pl_4()
+            .pr(px(16.) + controls_width(window, cx))
             .justify_end()
             // Keeps a click on a button from moving the window.
             .child(h_flex().occlude().gap_2().children(rehearse).child(send))
@@ -924,13 +925,14 @@ impl Render for ComposeView {
             .font_family(BODY_FONT)
             .text_sm()
             .text_color(theme.text)
-            .child(self.title_bar(cx))
+            .child(self.title_bar(window, cx))
             .children(error)
             .children(too_large)
             .children(not_carried)
             .children(notice)
             .child(content)
             .when(!busy, |this| this.child(self.drop_target(cx)))
+            .children(window_controls(window, cx))
     }
 }
 

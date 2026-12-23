@@ -11,7 +11,7 @@ use crate::actions::{NewLabel, RenameLabel, ShowDrafts, ShowImportant, ShowInbox
 use crate::store::{AppStore, Loadable, StoreEvent};
 use crate::theme::{BODY_FONT, Theme};
 use crate::views::account_menu::account_menu;
-use crate::views::components::Dropdown;
+use crate::views::components::{Dropdown, window_controls};
 use crate::views::layout::{h_flex, v_flex};
 use crate::views::new_label::{NewLabelEvent, NewLabelForm};
 use crate::views::pages::{MailPage, welcome_page};
@@ -180,6 +180,7 @@ impl Render for RootView {
                 sidebar(self.account_menu.clone(), form, window, cx)
             }))
             .child(content)
+            .children(window_controls(window, cx))
     }
 }
 
