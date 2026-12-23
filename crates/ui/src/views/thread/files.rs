@@ -14,7 +14,9 @@ use gpui::{
     PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Task, Window, actions,
     div, point, px,
 };
-use paperplane_core::{AccountId, CoreError, CoreResult, MessageAttachment, MessageId};
+use paperplane_core::{
+    AccountId, CoreError, CoreResult, MessageAttachment, MessageId, name_on_disk,
+};
 
 use super::ThreadView;
 use crate::bridge;
@@ -172,7 +174,7 @@ impl ThreadView {
             return;
         }
         let downloads = std::env::home_dir().unwrap_or_default().join("Downloads");
-        let picked = cx.prompt_for_new_path(&downloads, Some(&file.file.name));
+        let picked = cx.prompt_for_new_path(&downloads, Some(&name_on_disk(&file.file.name)));
         self.save_where(id, picked, move |path| Some(Job::Save(position, path)), cx);
     }
 

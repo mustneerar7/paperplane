@@ -78,12 +78,13 @@ impl OpenedFiles {
         file: &MessageAttachment,
     ) -> CoreResult<PathBuf> {
         let folder = child(&self.folder_of(account), message)?.join(file.position.to_string());
-        child(&folder, &file.file.name)
+        child(&folder, &name_on_disk(&file.file.name))
     }
 }
 
 /// Saves a file into the folder under this name, or with a number added if that is taken.
 pub(crate) fn save_new(folder: &Path, name: &str, content: &[u8]) -> CoreResult<PathBuf> {
+    let name = &*name_on_disk(name);
     child(folder, name)?;
     let unfinished = Unfinished::write(folder, content)?;
     let path = claim(folder, name)?;
@@ -128,6 +129,36 @@ fn child(folder: &Path, name: &str) -> CoreResult<PathBuf> {
     match (parts.next(), parts.next()) {
         (Some(Component::Normal(only)), None) if only == name => Ok(folder.join(name)),
         _ => Err(not_saved(io::Error::other("the name is not a file name"))),
+    }
+}
+
+/// The name to save a received file under. On Windows it can differ from the one it was sent with.
+pub fn name_on_disk(name: &str) -> String {
+    if cfg!(windows) {
+        windows_name(name)
+    } else {
+        name.to_owned()
+    }
+}
+
+/// Replaces what Windows refuses in a name, or takes for something else: after a `:` comes a
+/// hidden part of a file, and `CON` or `nul.txt` is a device.
+fn windows_name(name: &str) -> String {
+    // A slash stays, so that `child` still refuses a path.
+    let refused = |c: char| c.is_control() || "<>:\"|?*".contains(c);
+    let name = name.replace(refused, "_");
+    let name = name.trim_end_matches(['.', ' ']);
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let stem = stem.to_ascii_uppercase();
+    let is_port = |port: &str| {
+        let number = stem.strip_prefix(port).unwrap_or_default();
+        number.chars().count() == 1 && number.contains(|c| "0123456789¹²³".contains(c))
+    };
+    let is_device = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"].contains(&&*stem);
+    if is_device || is_port("COM") || is_port("LPT") {
+        format!("_{name}")
+    } else {
+        name.to_owned()
     }
 }
 
@@ -208,6 +239,32 @@ mod tests {
         }
         assert_eq!(names(dir.path()), ["inside"]);
         assert!(names(&folder).is_empty());
+    }
+
+    #[test]
+    fn names_that_windows_refuses_are_changed() {
+        for (name, saved) in [
+            ("Résumé 日本.pdf", "Résumé 日本.pdf"),
+            ("a \"b\" <c>|d?*.pdf", "a _b_ _c__d__.pdf"),
+            ("C:_evil.exe", "C__evil.exe"),
+            ("a.pdf. .", "a.pdf"),
+            ("con", "_con"),
+            ("Nul.tar.gz", "_Nul.tar.gz"),
+            ("aux .txt", "_aux .txt"),
+            ("COM1.txt", "_COM1.txt"),
+            ("lpt².txt", "_lpt².txt"),
+            ("COM10.txt", "COM10.txt"),
+            ("contract.pdf", "contract.pdf"),
+            // Still not file names, so they are refused.
+            ("..", ""),
+            ("../a", "../a"),
+        ] {
+            assert_eq!(windows_name(name), saved, "{name:?}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = save_new(dir.path(), "a \"b\".pdf", b"x").unwrap();
+        assert_eq!(names(dir.path()), [name_on_disk("a \"b\".pdf")]);
+        assert_eq!(fs::read(path).unwrap(), b"x");
     }
 
     #[test]

@@ -44,6 +44,7 @@ pub use provider::{
     AccessGrant, AccessTokens, AuthProvider, LoginOutcome, LoginSession, MailProvider,
     MessageFilter, ProviderFuture,
 };
+pub use received::name_on_disk;
 pub use runtime::{CoreRuntime, CoreTask};
 pub use services::{
     AccountService, ComposeService, CounterService, LoginHandle, MailService, PreferencesService,
