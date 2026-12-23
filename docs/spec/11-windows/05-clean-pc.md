@@ -19,9 +19,14 @@
 - Leave `RUSTFLAGS` unset in CI, since that variable replaces the setting instead of adding to it.
 
 ### 2. Check
+- Add a `windows` job to `ci.yml` that builds, checks and tests the app, and keeps the `.exe`.
+- Keep the `.exe` before running the tests, so there is one to try even when a test fails.
 - After the release build in CI, list what the program needs with `dumpbin /dependents`.
 - Fail when the list has `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` or `MSVCP140.dll`.
 - Libraries that come with Windows, such as `KERNEL32.dll` and `d3d11.dll`, are fine.
 
-### 3. Cost
+### 3. Tests
+- Turn off line ending changes in `.gitattributes`, since tests compare files byte by byte.
+
+### 4. Cost
 - The program grows a little, and a fix in Microsoft's runtime needs a new release from us.

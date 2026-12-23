@@ -119,7 +119,7 @@ mod tests {
     fn an_empty_paperplane_home_falls_back_to_the_platform_folders() {
         let paths = AppPaths::resolve_from(Some("".into())).unwrap();
         assert!(paths.data_dir().is_absolute());
-        assert!(paths.data_dir().ends_with("dev.paperplane.Paperplane"));
+        assert_eq!(paths.data_dir(), AppPaths::platform().unwrap().data_dir());
     }
 
     #[test]

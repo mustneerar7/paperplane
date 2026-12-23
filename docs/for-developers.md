@@ -4,7 +4,7 @@ It is a Cargo workspace of layered crates (core, db, gmail, secrets, ui, app), w
 ## Requirements
 
 - Rust 1.100 (pinned in `rust-toolchain.toml`).
-- Xcode Command Line Tools (macOS).
+- Xcode Command Line Tools (macOS), or the Visual Studio C++ build tools with a Windows SDK.
 
 ## Commands
 
@@ -45,6 +45,12 @@ about 1 minute 45 seconds (334 crates) on an Apple M1 with 8 cores. Later builds
 - `RUST_LOG=debug cargo run -p paperplane` shows more; the default is `info` for Paperplane
   and `warn` for everything else.
 - When launched from a terminal, the window may open behind it: click Paperplane in the Dock.
+
+## Trying the Windows app
+
+Each pull request builds `paperplane.exe`: open its CI run and download `paperplane-windows`. It
+has no Google client, so put a `google-client.toml` in `%APPDATA%\paperplane\Paperplane\config`
+to sign in.
 
 ## Building a DMG
 
