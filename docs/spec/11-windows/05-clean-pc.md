@@ -19,12 +19,12 @@
 - Leave `RUSTFLAGS` unset in CI, since that variable replaces the setting instead of adding to it.
 
 ### 2. Check
-- Add two jobs to `ci.yml`: `windows` runs the lints and tests, and `windows-app` builds and checks the `.exe`.
-- Keep the `.exe` before checking it, so there is one to try even when the check fails.
+- Run the lints and tests on Windows in `checks.yml`, and build and check the installer in the `windows-app` job of `ci.yml`.
+- Keep the installer before checking it, so there is one to try even when the check fails.
 - After the release build in CI, list what the program needs with `dumpbin /dependents`.
 - Fail when the list has `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` or `MSVCP140.dll`.
 - Libraries that come with Windows, such as `KERNEL32.dll` and `d3d11.dll`, are fine.
-- `scripts/check-windows.ps1` does this, and the Release workflow runs it on the `.exe` it publishes.
+- `scripts/check-windows.ps1` does this, and the Release workflow runs it on the installer it publishes.
 
 ### 3. Tests
 - Turn off line ending changes in `.gitattributes`, since tests compare files byte by byte.

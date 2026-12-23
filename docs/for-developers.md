@@ -48,15 +48,28 @@ about 1 minute 45 seconds (334 crates) on an Apple M1 with 8 cores. Later builds
 
 ## Trying the Windows app
 
-Each release has `Paperplane-<version>-x86_64.exe`, which runs without installing anything. It is
-not signed, so Windows may warn at the first start: choose **More info**, then **Run anyway**.
+Each release has `Paperplane-<version>-x86_64-setup.exe`. It installs for the current user, without
+admin rights, and running a newer one updates the app. It is not signed, so Windows may warn when it
+is opened: choose **More info**, then **Run anyway**.
 
-Each pull request builds `paperplane.exe` too: open its CI run and download `paperplane-windows`.
-That one has no Google client, so put a `google-client.toml` in
-`%APPDATA%\paperplane\Paperplane\config` to sign in.
+Each pull request builds an installer too: open its CI run and download the file at the bottom. That
+app has no Google client, so put a `google-client.toml` in
+`%LOCALAPPDATA%\paperplane\Paperplane\config` to sign in.
 
-On Windows, `scripts\check-windows.ps1 <exe>` checks that a build starts on a PC without
-developer tools, as CI does.
+Uninstalling keeps the mail in `%LOCALAPPDATA%\paperplane`, and the sign-in in the Credential
+Manager.
+
+## Building the Windows installer
+
+On Windows, with PowerShell 7.4 or later:
+
+```powershell
+scripts\build-windows.ps1 -WithoutGoogle   # writes dist\Paperplane-<version>-x86_64-setup.exe
+```
+
+Without `-WithoutGoogle` it builds in the Google client from the environment, like a release.
+`scripts\check-windows.ps1 <installer>` installs, starts and uninstalls the app, so it only runs on
+a PC that does not have Paperplane.
 
 ## Building a DMG
 
@@ -82,7 +95,7 @@ scripts/build-dmg.sh     # writes dist/Paperplane-<version>-<arch>.dmg
 
 ## Releasing
 
-GitHub does the whole release: a DMG for Macs with Apple silicon, and an `.exe` for 64-bit
+GitHub does the whole release: a DMG for Macs with Apple silicon, and an installer for 64-bit
 Windows.
 
 1. End the pull request's description with the notes for users:
@@ -100,14 +113,14 @@ Windows.
    About draws headings, lists, links and bold text, but no images.
 2. Give the pull request the `release` label, and merge it.
 
-The Release workflow then builds both apps and checks that they work, signs the feed, tests it
-and the DMG with the updater's own code, and publishes. If one of the apps fails, nothing is
-published. A merge without the label publishes nothing.
+The Release workflow then builds and checks both apps while it runs the same lints and tests as CI
+(`checks.yml`). If all of that passes, it signs the feed, tests it and the DMG with the updater's
+own code, and publishes. A merge without the label publishes nothing.
 
 - If you forgot the label or the notes, add them to the merged pull request, then choose
   **Re-run all jobs** on the merge's Release run.
 - To try a release without publishing it, run the workflow by hand from the Actions tab. It
-  does everything else, and keeps the DMG and the `.exe` as artifacts.
+  does everything else, and keeps the DMG and the installer as artifacts.
 
 The feed is `latest.json`, which installed Mac apps read to find an update. An app trusts it only
 with a signature from a key that was built into it. The Windows app has no updater yet.
@@ -161,7 +174,7 @@ protect the account with a passkey.
 
 ### When the repository goes public
 
-- Protect `main`: only pull requests, with the `check` job passing, and no force pushes.
+- Protect `main`: only pull requests, with CI passing, and no force pushes.
 - Protect `v*` tags, so that a published one cannot be moved or deleted.
 - Move the two signing secrets to an environment that only `main` can use.
 

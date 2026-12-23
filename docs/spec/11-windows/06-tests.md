@@ -39,8 +39,10 @@
 - An old port file, with nobody listening, ends the second copy within its 4 seconds.
 
 ### 6. The finished program
-- `scripts/check-windows.ps1` starts the `.exe` in CI and in every release, in a throwaway folder.
-- It opens its window, a second start ends with code 0, and closing the window ends it with code 0.
+- `scripts/check-windows.ps1` runs the installer in CI and in every release.
+- The app opens its window without a console, a second start ends with code 0, and closing the window ends it with code 0.
+- The installer refuses to replace the app while it is open, and replaces it when it is closed.
+- Uninstalling removes the app and keeps the mail.
 - The log has no error.
 
 ### 7. By hand on Windows
@@ -51,4 +53,4 @@
 - Try the shortcuts for text with a German keyboard, where AltGr types `{`, `}` and `@`.
 - Start the app twice, also with the first one minimized, and see that one to the front.
 - End the app in the Task Manager, and start it again.
-- Copy the `.exe` to a fresh Windows, such as Windows Sandbox, and start it there.
+- Install the app on a fresh Windows, such as Windows Sandbox, and start it from the Start menu.

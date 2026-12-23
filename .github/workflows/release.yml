@@ -16,8 +16,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
-# Actions are pinned to a commit and nothing comes from a cache, so that no one else can change
-# what goes into a release.
+# Actions are pinned to a commit, and the jobs that build the apps use no cache, so that no one
+# else can change what goes into a release.
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -67,6 +67,13 @@ jobs:
         with:
           name: notes
           path: notes.md
+
+  # Beside the builds and not before them, which would add its time to every release. Nothing is
+  # signed or published until it passes.
+  checks:
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' || needs.plan.outputs.release == 'true'
+    uses: ./.github/workflows/checks.yml
 
   macos-aarch64:
     needs: plan
@@ -144,28 +151,17 @@ jobs:
 
       # It gets no update settings. The feed has no file for Windows, so an updater would always
       # say that the app is up to date.
-      - name: Build the app
+      - name: Build the installer
         env:
           PAPERPLANE_GOOGLE_CLIENT_ID: ${{ secrets.PAPERPLANE_GOOGLE_CLIENT_ID }}
           PAPERPLANE_GOOGLE_CLIENT_SECRET: ${{ secrets.PAPERPLANE_GOOGLE_CLIENT_SECRET }}
         run: |
-          if ($env:PAPERPLANE_GOOGLE_CLIENT_ID -notlike '?*.apps.googleusercontent.com' -or
-              -not $env:PAPERPLANE_GOOGLE_CLIENT_SECRET) {
-            Write-Output '::error::Set the secrets PAPERPLANE_GOOGLE_CLIENT_ID and PAPERPLANE_GOOGLE_CLIENT_SECRET.'
-            exit 1
-          }
           # A rehearsal has no notes.
           if (Test-Path notes.md) { $env:PAPERPLANE_RELEASE_NOTES = Get-Content -Raw notes.md }
-          cargo build --release --locked -p paperplane
+          scripts/build-windows.ps1
 
-      - name: Check that the app starts on a clean PC
-        run: scripts/check-windows.ps1 target/release/paperplane.exe
-
-      - name: Name it after its version
-        shell: bash
-        run: |
-          mkdir -p dist
-          cp target/release/paperplane.exe "dist/Paperplane-$(scripts/version.sh)-x86_64.exe"
+      - name: Check the installer and the app
+        run: scripts/check-windows.ps1 (Get-Item dist/*.exe)
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -176,7 +172,7 @@ jobs:
   # The only job that sees the signing key. It runs nothing from this repository and no action
   # other than GitHub's own, so that no code of ours or of a dependency can read the key.
   sign:
-    needs: macos-aarch64
+    needs: [checks, macos-aarch64, windows-x86_64]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
@@ -249,7 +245,7 @@ jobs:
   # Runs none of the project's code, as it may write to the repository.
   publish:
     if: needs.plan.outputs.release == 'true'
-    needs: [plan, macos-aarch64, windows-x86_64, verify]
+    needs: [plan, macos-aarch64, verify]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     concurrency: publish
@@ -301,10 +297,10 @@ jobs:
 
           ## Try it on Windows
 
-          1. Download \`Paperplane-$VERSION-x86_64.exe\` below and open it. There is nothing to install.
-          2. The app is not signed, so Windows may warn about it. Choose **More info**, then **Run anyway**.
+          1. Download \`Paperplane-$VERSION-x86_64-setup.exe\` below and open it. It needs no admin rights.
+          2. The installer is not signed, so Windows may warn about it. Choose **More info**, then **Run anyway**.
 
-          This is an early version for 64-bit Windows 10 or later. It does not look for updates.
+          This is an early version for 64-bit Windows 10 or later. It does not look for updates: to get a new version, run its installer over the old one.
           EOF
           gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --latest \
             --title "Paperplane $VERSION" --notes-file notes.md

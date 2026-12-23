@@ -22,21 +22,19 @@
 
 ## Scope limits for M6
 - 64-bit Intel and AMD PCs only, on Windows 10 or later.
-- No installer, signing or updates, which stay in [module 10](../10-updater/09-windows-installer.md).
+- No signing or updates, which stay in [module 10](../10-updater/09-windows-installer.md).
 - No menu bar, since almost everything in it has a button or a shortcut elsewhere.
 
 ## Left for later, but before anyone else gets a build
 - Mark saved files as coming from the internet, so that Windows checks them when they are opened.
 - Use the system's proxy and certificates, which office networks and some antivirus programs need.
-- Move the data from Roaming to Local AppData, before the first install makes that hard.
-- Clean `< > " | ? *` and names such as `CON` out of the names of received files.
 - Let clicks through the send-off's window, as the Mac does.
-- Hide the console window, add the icon, replace Menlo, and say "Explorer" instead of "Finder".
+- Replace Menlo, and say "Explorer" instead of "Finder".
 
 ## What already exists
 - `cargo clippy` passes for `x86_64-pc-windows-msvc` on all crates and tests, checked from a Mac with a stand-in for the C compiler.
 - GPUI has a Windows backend, and `keyring` stores secrets in the Credential Manager.
-- Linking, starting the app and running the tests on Windows have never been tried.
+- CI builds, tests and starts the app on Windows, but nobody has used it by hand yet.
 
 ## What must happen first
 - A CI job on `windows-latest` that builds, tests and keeps the `.exe`, as nothing here can be proven without it.
