@@ -45,7 +45,11 @@ impl Ticks {
 }
 
 /// Call it after the keys are bound, since a menu item takes its shortcut when it is made.
+/// Does nothing where GPUI shows no menu bar.
 pub(crate) fn init(cx: &mut App) {
+    if !cx.platform_info().is_mac() {
+        return;
+    }
     let store = AppStore::global(cx);
     let ticks = Ticks::read(store.read(cx), cx);
     let updates = *store.read(cx).update_state() != UpdateState::Off;
@@ -240,6 +244,14 @@ mod tests {
                 "Window"
             ]
         );
+    }
+
+    #[gpui::test]
+    async fn windows_gets_no_menu_bar(cx: &mut TestAppContext) {
+        run_on(OperatingSystem::Windows, cx);
+        start(cx, memory_core());
+        cx.update(init);
+        assert!(cx.update(|cx| cx.get_menus()).is_none_or(|m| m.is_empty()));
     }
 
     #[gpui::test]

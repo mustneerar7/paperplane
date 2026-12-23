@@ -3,7 +3,7 @@
 //! A shortcut is `shared` by every system, or belongs to the `mac` or to every `other` one.
 //! In a shared one `secondary-` stands for Cmd on the Mac and for Ctrl elsewhere.
 
-use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, OperatingSystem, SharedString};
+use gpui::{Action, App, KeyBinding, KeyBindingContextPredicate, SharedString};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum System {
@@ -56,7 +56,7 @@ pub(crate) fn other(
 
 /// Binds those that this system has. Panics if one is misspelt.
 pub(crate) fn bind(shortcuts: impl IntoIterator<Item = Shortcut>, cx: &mut App) {
-    let system = if is_mac(cx) {
+    let system = if cx.platform_info().is_mac() {
         System::Mac
     } else {
         System::Other
@@ -86,10 +86,6 @@ fn load(shortcut: Shortcut, cx: &App) -> KeyBinding {
     KeyBinding::load(keys, action, context, false, None, cx).expect("a valid shortcut")
 }
 
-fn is_mac(cx: &App) -> bool {
-    cx.platform_info().os == OperatingSystem::Mac
-}
-
 /// The first shortcut bound to the action, as `⇧⌘X` on the Mac and `Ctrl+Shift+X` elsewhere.
 pub(crate) fn label(action: &dyn Action, cx: &App) -> Option<String> {
     let keymap = cx.key_bindings();
@@ -108,7 +104,7 @@ pub(crate) fn label(action: &dyn Action, cx: &App) -> Option<String> {
         (held.shift, "⇧", "Shift+"),
         (held.platform, "⌘", "Win+"),
     ];
-    let mac = is_mac(cx);
+    let mac = cx.platform_info().is_mac();
     let mut label: String = modifiers
         .into_iter()
         .filter(|(held, ..)| *held)
@@ -128,7 +124,7 @@ pub(crate) fn with_label(text: &str, action: &dyn Action, cx: &App) -> SharedStr
 
 #[cfg(test)]
 mod tests {
-    use gpui::TestAppContext;
+    use gpui::{OperatingSystem, TestAppContext};
 
     use super::*;
     use crate::actions::{OpenSettings, Refresh, SignIn};

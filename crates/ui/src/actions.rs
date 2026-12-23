@@ -108,9 +108,12 @@ pub(crate) fn init(cx: &mut App) {
     cx.on_action(|_: &CloseWindow, cx| in_active_window(cx, Window::remove_window));
     cx.on_action(|_: &Minimize, cx| in_active_window(cx, |window| window.minimize_window()));
     cx.on_action(|_: &Zoom, cx| in_active_window(cx, |window| window.zoom_window()));
-    cx.on_action(|_: &Hide, cx| cx.hide());
-    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
-    cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    // On Windows, GPUI panics when it is asked to hide or show other apps.
+    if cx.platform_info().is_mac() {
+        cx.on_action(|_: &Hide, cx| cx.hide());
+        cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+        cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+    }
 }
 
 fn in_active_window(cx: &mut App, f: impl FnOnce(&mut Window) + 'static) {
@@ -119,4 +122,37 @@ fn in_active_window(cx: &mut App, f: impl FnOnce(&mut Window) + 'static) {
             let _ = window.update(cx, |_, window, _| f(window));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::{OperatingSystem, TestAppContext};
+
+    use super::*;
+    use crate::test_support::{memory_core, run_on, start};
+
+    fn answers(action: &dyn Action, cx: &mut TestAppContext) -> bool {
+        cx.update(|cx| cx.is_action_available(action))
+    }
+
+    #[gpui::test]
+    fn only_the_mac_can_hide_apps(cx: &mut TestAppContext) {
+        run_on(OperatingSystem::Mac, cx);
+        start(cx, memory_core());
+        for action in [&Hide as &dyn Action, &HideOthers, &ShowAll] {
+            assert!(answers(action, cx), "{}", action.name());
+        }
+    }
+
+    #[gpui::test]
+    fn windows_leaves_out_what_only_a_mac_has(cx: &mut TestAppContext) {
+        run_on(OperatingSystem::Windows, cx);
+        start(cx, memory_core());
+        for action in [&Hide as &dyn Action, &HideOthers, &ShowAll] {
+            assert!(!answers(action, cx), "{}", action.name());
+        }
+        for action in [&Minimize as &dyn Action, &Zoom, &Quit] {
+            assert!(answers(action, cx), "{}", action.name());
+        }
+    }
 }
