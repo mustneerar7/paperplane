@@ -40,6 +40,8 @@ about 1 minute 45 seconds (334 crates) on an Apple M1 with 8 cores. Later builds
 - Logs go to the terminal and to `logs/paperplane.log` in that folder.
 - `PAPERPLANE_HOME=/tmp/pp cargo run -p paperplane` keeps everything under `/tmp/pp` instead,
   for a throwaway run that starts from scratch.
+- Only one copy runs per data folder. If Paperplane is already open, `cargo run` brings that one
+  to the front and ends, so quit it first or set `PAPERPLANE_HOME`.
 - `RUST_LOG=debug cargo run -p paperplane` shows more; the default is `info` for Paperplane
   and `warn` for everything else.
 - When launched from a terminal, the window may open behind it: click Paperplane in the Dock.

@@ -36,7 +36,7 @@
 - A second lock on the same folder fails, and works again once the first is dropped.
 - Two different folders can be locked at the same time.
 - The right word sends one signal, and a wrong, long or missing one sends none.
-- An old port file, with nobody listening, ends the second copy within its 2 seconds.
+- An old port file, with nobody listening, ends the second copy within its 4 seconds.
 
 ### 6. By hand on Windows
 - Drag, snap and double-click the bar in all four windows, and hover over maximize for Snap Layouts.

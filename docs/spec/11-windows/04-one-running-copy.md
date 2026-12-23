@@ -27,7 +27,10 @@
 - The copy with the lock listens on `127.0.0.1` with a port that the system picks, as the sign-in does.
 - It writes the port and a random word to `paperplane.port`, because Windows lets nobody read a locked file.
 - A second copy reads both, connects, sends the word, and ends with success.
-- It tries for up to 2 seconds, since the first copy may not have written the file yet.
+- The first copy answers, since another program may have been given the port of a copy that crashed.
+- The second copy tries for up to 4 seconds, since the first may still be starting or quitting.
+- It also tries the lock again each time, and starts normally once a copy that was quitting is gone.
+- A copy that is quitting no longer answers.
 - If nobody answers, it logs that and ends, and never opens the database.
 - The first copy reads at most 64 bytes within 1 second, and ignores a connection without the word.
 - The signal carries nothing else, so another program can at most bring our window to the front.

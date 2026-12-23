@@ -21,6 +21,7 @@ paperplane-ui.workspace = true
 paperplane-updater.workspace = true
 anyhow.workspace = true
 directories.workspace = true
+futures.workspace = true
 reqwest.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -30,7 +31,6 @@ tracing-subscriber.workspace = true
 minisign-verify.workspace = true
 
 [dev-dependencies]
-futures.workspace = true
 tempfile.workspace = true
 
 [lints]
