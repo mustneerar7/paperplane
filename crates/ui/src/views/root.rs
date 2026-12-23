@@ -300,12 +300,15 @@ mod tests {
         cx.simulate_input("Trips");
         assert!(!shown(cx, "new-label-error"), "typing clears it");
         cx.simulate_keystrokes("enter");
-        cx.condition(&store, |store, _| {
-            store.labels().iter().any(|l| l.name == "Trips")
-        })
-        .await;
-        assert!(!shown(cx, "new-label"));
-        assert!(shown(cx, "label-Label_Trips"));
+        // The label and the answer to the form come separately, in any order.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while shown(cx, "new-label") || !shown(cx, "label-Label_Trips") {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the label was never made"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     #[gpui::test]
