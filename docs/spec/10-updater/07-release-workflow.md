@@ -21,15 +21,15 @@
 - A run by hand is a rehearsal, which does everything except publish.
 
 ### 2. Build
-- Run one job per target: `macos-aarch64` makes the DMG, and `windows-x86_64` the installer.
+- First run the lints and tests of `checks.yml`, which CI runs too, and build nothing if they fail.
+- Then run one job per target: `build-mac` makes the DMG, and `build-windows` the installer.
 - The Windows app is not in the feed and has no updater until the rest of [step 09](09-windows-installer.md) is done.
-- Beside them, run the lints and tests of `checks.yml`, which CI runs too.
 - Give each job the Google client and the release notes, and the Mac's also the updater's variables.
 - `scripts/release-feed.sh` checks that the app has the right version, and has the feed and the keys built in.
 - It then writes `latest.json` from the file's name, size and hash, and the notes.
 
 ### 3. Signing
-- Start only when the checks and both builds have passed.
+- Start only when both builds have passed.
 - Sign the feed with `minisign` in a job of its own, the only one that gets the key and its password.
 - That job checks out no code and has no permissions, so neither our code nor a dependency can read the key.
 - Download `minisign` itself with a pinned hash.

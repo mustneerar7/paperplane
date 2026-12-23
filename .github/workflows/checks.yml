@@ -16,6 +16,7 @@ env:
 
 jobs:
   format:
+    name: Format
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -39,6 +40,7 @@ jobs:
           fi
 
   macos:
+    name: Lint and test (Mac)
     needs: format
     runs-on: macos-latest
     timeout-minutes: 45
@@ -85,6 +87,7 @@ jobs:
             cargo test --locked --workspace --offline --no-fail-fast
 
   windows:
+    name: Lint and test (Windows)
     needs: format
     runs-on: windows-latest
     timeout-minutes: 60
