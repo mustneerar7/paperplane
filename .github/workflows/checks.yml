@@ -77,6 +77,7 @@ jobs:
 
       # Tests may reach localhost only, so none can talk to Google or anything else online.
       - name: Test, offline
+        timeout-minutes: 10
         run: |
           sandbox-exec -p '(version 1)(allow default)(deny network-outbound)
             (allow network-outbound (remote ip "localhost:*"))
@@ -122,4 +123,5 @@ jobs:
           key: ${{ steps.cache.outputs.cache-primary-key }}
 
       - name: Test
+        timeout-minutes: 10
         run: cargo test --locked --workspace --config "profile.dev.package.'*'.opt-level=0" --no-fail-fast
