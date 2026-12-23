@@ -37,7 +37,7 @@ pub(crate) fn welcome_page(cx: &App) -> impl IntoElement + use<> {
         .items_center()
         .justify_center()
         .child(
-            moves_window(div())
+            moves_window(div(), cx)
                 .absolute()
                 .top_0()
                 .left_0()

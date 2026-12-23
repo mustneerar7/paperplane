@@ -55,10 +55,11 @@ impl AppPaths {
     fn platform() -> Result<Self> {
         let dirs = ProjectDirs::from(QUALIFIER, ORGANIZATION, APPLICATION)
             .context("could not find the home folder to keep Paperplane's data in")?;
-        let data_dir = dirs.data_dir().to_path_buf();
+        // Windows copies the folder for roaming data to a server, which a mailbox is too big for.
+        let data_dir = dirs.data_local_dir().to_path_buf();
         Ok(Self {
             logs_dir: data_dir.join("logs"),
-            config_dir: dirs.config_dir().to_path_buf(),
+            config_dir: dirs.config_local_dir().to_path_buf(),
             cache_dir: dirs.cache_dir().to_path_buf(),
             data_dir,
         })
@@ -119,7 +120,7 @@ mod tests {
     fn an_empty_paperplane_home_falls_back_to_the_platform_folders() {
         let paths = AppPaths::resolve_from(Some("".into())).unwrap();
         assert!(paths.data_dir().is_absolute());
-        assert!(paths.data_dir().ends_with("dev.paperplane.Paperplane"));
+        assert_eq!(paths.data_dir(), AppPaths::platform().unwrap().data_dir());
     }
 
     #[test]

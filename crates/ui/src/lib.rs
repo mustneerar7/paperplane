@@ -9,6 +9,7 @@ mod bridge;
 mod dates;
 mod file_size;
 mod html;
+mod keys;
 mod menus;
 mod store;
 #[cfg(test)]
@@ -18,6 +19,7 @@ mod updates;
 mod views;
 mod window;
 
+use futures::channel::mpsc::UnboundedReceiver;
 use gpui::{
     App, AppContext, Application, Bounds, TaskExt as _, WindowBounds, WindowOptions, px, size,
 };
@@ -48,8 +50,9 @@ fn saved_appearance(core: &Core) -> Option<Appearance> {
     }
 }
 
-/// Starts GPUI, opens the main window and blocks until the user quits.
-pub fn run(core: Core) {
+/// Starts GPUI, opens the main window and blocks until the user quits. Comes to the front for
+/// each message from `shows`.
+pub fn run(core: Core, shows: UnboundedReceiver<()>) {
     // With accessibility on, GPUI 0.3 crashes the app in AppKit when a window closes itself, as
     // the compose window does after sending. See docs/spec/decisions.md.
     Application::new_inaccessible(gpui_platform::current_platform(false))
@@ -72,6 +75,8 @@ pub fn run(core: Core) {
             // last `Core` clone once GPUI drops the windows, and the runtime's drop then gives
             // in-flight writes up to its timeout to finish.
             cx.on_app_quit(updates::on_quit).detach();
+
+            window::show_on_request(shows, cx);
 
             let min_size = size(px(973.), px(600.));
             let options = WindowOptions {

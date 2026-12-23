@@ -11,7 +11,7 @@ use crate::actions::{NewLabel, RenameLabel, ShowDrafts, ShowImportant, ShowInbox
 use crate::store::{AppStore, Loadable, StoreEvent};
 use crate::theme::{BODY_FONT, Theme};
 use crate::views::account_menu::account_menu;
-use crate::views::components::Dropdown;
+use crate::views::components::{Dropdown, window_controls};
 use crate::views::layout::{h_flex, v_flex};
 use crate::views::new_label::{NewLabelEvent, NewLabelForm};
 use crate::views::pages::{MailPage, welcome_page};
@@ -180,6 +180,7 @@ impl Render for RootView {
                 sidebar(self.account_menu.clone(), form, window, cx)
             }))
             .child(content)
+            .children(window_controls(window, cx))
     }
 }
 
@@ -228,10 +229,10 @@ mod tests {
         click(cx, "accounts");
         cx.simulate_keystrokes("escape");
         for (keys, label) in [
-            ("cmd-4", "Drafts"),
-            ("cmd-3", "Important"),
-            ("cmd-2", "Sent"),
-            ("cmd-1", "Inbox"),
+            ("secondary-4", "Drafts"),
+            ("secondary-3", "Important"),
+            ("secondary-2", "Sent"),
+            ("secondary-1", "Inbox"),
         ] {
             cx.simulate_keystrokes(keys);
             assert_eq!(title(cx, &store).as_deref(), Some(label));
@@ -295,16 +296,19 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
 
-        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_keystrokes("secondary-a");
         cx.simulate_input("Trips");
         assert!(!shown(cx, "new-label-error"), "typing clears it");
         cx.simulate_keystrokes("enter");
-        cx.condition(&store, |store, _| {
-            store.labels().iter().any(|l| l.name == "Trips")
-        })
-        .await;
-        assert!(!shown(cx, "new-label"));
-        assert!(shown(cx, "label-Label_Trips"));
+        // The label and the answer to the form come separately, in any order.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while shown(cx, "new-label") || !shown(cx, "label-Label_Trips") {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the label was never made"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     #[gpui::test]
@@ -318,7 +322,7 @@ mod tests {
         cx.update(|window, _| window.activate_window());
         assert!(foreground(cx));
         // The new window takes over from this one.
-        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_keystrokes("secondary-n");
         assert!(foreground(cx));
         cx.update(|window, _| window.activate_window());
         assert!(foreground(cx));
@@ -379,7 +383,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(windows(cx), 2);
 
-        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_keystrokes("secondary-n");
         cx.run_until_parked();
         assert_eq!(windows(cx), 3);
     }
@@ -388,7 +392,7 @@ mod tests {
     async fn a_store_error_shows_at_the_bottom(cx: &mut TestAppContext) {
         start(cx, core_with(FailingSettings::writes()));
         let (root, cx) = cx.add_window_view(RootView::new);
-        cx.simulate_keystrokes("cmd-shift-l");
+        cx.simulate_keystrokes("secondary-shift-l");
         cx.condition(&root, |root, _| root.last_message.is_some())
             .await;
     }

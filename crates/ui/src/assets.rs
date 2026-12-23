@@ -56,6 +56,10 @@ const FILES: &[(&str, &[u8])] = embed![
     "icons/user-circle.svg",
     "icons/warning-octagon.svg",
     "icons/warning.svg",
+    "icons/window-close.svg",
+    "icons/window-maximize.svg",
+    "icons/window-minimize.svg",
+    "icons/window-restore.svg",
     "icons/x.svg",
 ];
 

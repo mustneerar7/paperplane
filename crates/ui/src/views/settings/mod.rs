@@ -17,7 +17,7 @@ pub(crate) use signatures::shown_name;
 
 use crate::store::AppStore;
 use crate::theme::{BODY_FONT, Theme};
-use crate::views::components::{Dropdown, IconName, icon};
+use crate::views::components::{Dropdown, IconName, icon, window_controls};
 use crate::views::layout::{h_flex, v_flex};
 use crate::window::{moves_window, report_focus, titlebar};
 use signatures::SignaturesPage;
@@ -139,7 +139,7 @@ impl SettingsView {
 
     fn header(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let tabs = Page::ALL.map(|page| self.tab(page, theme, cx));
-        moves_window(v_flex())
+        moves_window(v_flex(), cx)
             .flex_none()
             .w_full()
             .py_1p5()
@@ -235,7 +235,7 @@ fn option(
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = *Theme::get(cx);
         v_flex()
             .size_full()
@@ -245,6 +245,7 @@ impl Render for SettingsView {
             .text_color(theme.text)
             .child(self.header(&theme, cx))
             .child(div().flex_1().min_h_0().px_5().child(self.page(&theme, cx)))
+            .children(window_controls(window, cx))
     }
 }
 
@@ -294,7 +295,7 @@ pub(super) mod tests {
     async fn settings_opens_only_one_window(cx: &mut TestAppContext) {
         let (_core, _provider, _view, mut cx) = open_settings(cx, &["ada@example.com"]).await;
         let windows = cx.update(|_, cx| cx.windows().len());
-        cx.simulate_keystrokes("cmd-,");
+        cx.simulate_keystrokes("secondary-,");
         cx.run_until_parked();
         assert_eq!(cx.update(|_, cx| cx.windows().len()), windows);
     }

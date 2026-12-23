@@ -574,11 +574,11 @@ mod tests {
         let cx = &mut cx;
         click(cx, "add-signature-1");
         wait_for_selection(&view, cx, "Signature").await;
-        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_keystrokes("secondary-a");
         cx.simulate_input("Work");
         click(cx, "signature-body");
         cx.simulate_input("Ada Lovelace");
-        cx.simulate_keystrokes("enter cmd-b");
+        cx.simulate_keystrokes("enter secondary-b");
         cx.simulate_input("Analyst");
         let saved = wait_until(&core, cx, |s| {
             s.len() == 1 && s[0].body.plain_text() == "Ada Lovelace\nAnalyst"

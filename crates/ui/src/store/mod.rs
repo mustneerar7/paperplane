@@ -243,6 +243,12 @@ impl AppStore {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(crate) fn load_accounts_forever(&mut self, cx: &mut Context<Self>) {
+        self.accounts = Loadable::Loading;
+        cx.notify();
+    }
+
     pub(crate) fn accounts_state(&self) -> &Loadable<Vec<Account>> {
         &self.accounts
     }

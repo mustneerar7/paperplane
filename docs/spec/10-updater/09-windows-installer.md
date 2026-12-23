@@ -10,6 +10,11 @@
 - An update shows no window and no admin prompt.
 - The app opens again by itself after "Restart to update".
 
+## What exists
+- `packaging/windows/installer.nsi` does part 2 below and `/S`, and `scripts/build-windows.ps1` builds it.
+- If the app is open, it asks the user to close it, and with `/S` it gives up.
+- Missing are `/PID`, `/RELAUNCH`, everything in the app itself, and signing.
+
 ## Algorithm
 
 ### 1. Before this step

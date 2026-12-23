@@ -73,6 +73,9 @@ fastrand = "2"
 # Updates.
 # Only verifies, so the app holds no code that could sign a release.
 minisign-verify = "0.3"
+
+# The icon and version of the Windows app. GPUI uses it too.
+embed-resource = "3.0"
 semver = { version = "1", features = ["serde"] }
 sha2 = "0.11"
 

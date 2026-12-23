@@ -3,11 +3,14 @@
 //!
 //! Also checks the settings that turn the updater on. Only a release build has them, so that
 //! other builds of the public sources never replace themselves with a release.
+//!
+//! On Windows it also puts the icon, name and version into the program.
 
 // Build scripts talk to Cargo through stdout.
 #![allow(clippy::print_stdout)]
 
 use std::env;
+use std::path::Path;
 use std::process::Command;
 
 use minisign_verify::PublicKey;
@@ -47,6 +50,50 @@ fn check_update_settings() {
     }
 }
 
+/// GPUI gives its windows the icon with the number 1.
+fn add_windows_resources(version: &str) {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let var = |name: &str| env::var(name).expect("Cargo sets it");
+    let manifest_dir = var("CARGO_MANIFEST_DIR");
+    let icon = Path::new(&manifest_dir).join("../../packaging/windows/AppIcon.ico");
+    println!("cargo:rerun-if-changed={}", icon.display());
+    let icon = icon.display().to_string().replace('\\', "/");
+    let numbers = version.replace('.', ",");
+    let text = format!(
+        r#"1 ICON "{icon}"
+1 VERSIONINFO
+FILEVERSION {numbers},0
+PRODUCTVERSION {numbers},0
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "Paperplane"
+      VALUE "FileDescription", "Paperplane"
+      VALUE "FileVersion", "{version}"
+      VALUE "InternalName", "paperplane"
+      VALUE "OriginalFilename", "Paperplane.exe"
+      VALUE "ProductName", "Paperplane"
+      VALUE "ProductVersion", "{version}"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
+"#
+    );
+    let file = Path::new(&var("OUT_DIR")).join("paperplane.rc");
+    std::fs::write(&file, text).expect("OUT_DIR can be written to");
+    embed_resource::compile(&file, embed_resource::NONE)
+        .manifest_required()
+        .expect("the Windows SDK compiles resources");
+}
+
 fn main() {
     // Git appends to this file at every commit, checkout and pull.
     if let Some(log) = git(&[
@@ -69,5 +116,6 @@ fn main() {
         ),
         None => var("CARGO_PKG_VERSION"),
     };
+    add_windows_resources(&version);
     println!("cargo:rustc-env=PAPERPLANE_VERSION={version}");
 }

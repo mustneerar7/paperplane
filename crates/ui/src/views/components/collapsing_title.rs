@@ -7,7 +7,7 @@ use gpui::{
 
 use super::heading::{HEADING_SIZE, heading};
 use crate::theme::{HEADING_FONT, Theme};
-use crate::window::{TITLE_BAR_HEIGHT, moves_window};
+use crate::window::{TITLE_BAR_HEIGHT, controls_width, is_windows, moves_window};
 
 const SMALL_SIZE: Pixels = px(13.);
 const LINE_HEIGHT: f32 = 1.6;
@@ -167,11 +167,12 @@ impl Render for CollapsingTitle {
         );
         // Moves aside sooner than up, so it never runs into the close buttons.
         let aside = 1. - (1. - progress).powi(2);
-        let left = if window.is_fullscreen() {
+        let left = if window.is_fullscreen() || is_windows(cx) {
             MARGIN
         } else {
             between(MARGIN, BESIDE_BUTTONS, aside)
         };
+        let right = MARGIN + controls_width(window, cx) * aside;
 
         let line = |text: SharedString| {
             heading(text)
@@ -179,7 +180,7 @@ impl Render for CollapsingTitle {
                 .line_height(line_height)
                 .truncate()
         };
-        let title = div().absolute().top(top).left(left).right(MARGIN);
+        let title = div().absolute().top(top).left(left).right(right);
         let title = match self.second_line(window) {
             // The whole title fades in over its first line while the second fades out.
             Some(ix) if progress < 1. => {
@@ -197,7 +198,7 @@ impl Render for CollapsingTitle {
             }
             _ => title.child(line(self.text.clone())),
         };
-        moves_window(div())
+        moves_window(div(), cx)
             .debug_selector(|| "title-bar".to_owned())
             .block_mouse_except_scroll()
             .absolute()

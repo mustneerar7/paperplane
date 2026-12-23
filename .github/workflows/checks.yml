@@ -1,0 +1,126 @@
+name: Checks
+
+# What has to pass before a merge and before a release. CI and the Release workflow both run it.
+#
+# Its caches never reach a release: the jobs that build one do not restore any. Each job saves its
+# cache before the tests run, so the run after a failed one does not start from nothing.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  format:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      # Core must stay free of UI and SQL; fail if gpui or diesel enter its tree.
+      - name: Guard core boundary
+        run: |
+          tree=$(cargo tree --locked -p paperplane-core --prefix none)
+          if echo "$tree" | grep -E '^(gpui|diesel)'; then
+            echo "paperplane-core must not depend on gpui or diesel" >&2
+            exit 1
+          fi
+
+  macos:
+    needs: format
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-tests-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: macos-tests-
+
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Build tests
+        run: cargo test --locked --workspace --no-run
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      # Tests may reach localhost only, so none can talk to Google or anything else online.
+      - name: Test, offline
+        timeout-minutes: 10
+        run: |
+          sandbox-exec -p '(version 1)(allow default)(deny network-outbound)
+            (allow network-outbound (remote ip "localhost:*"))
+            (allow network-outbound (remote unix-socket))' \
+            cargo test --locked --workspace --offline --no-fail-fast
+
+  windows:
+    needs: format
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-tests-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: windows-tests-
+
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Build tests
+        run: cargo test --locked --workspace --no-run
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Test
+        timeout-minutes: 10
+        run: cargo test --locked --workspace --no-fail-fast

@@ -16,8 +16,8 @@ use futures::future::Shared;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnyElement, App, Context, Div, ExternalPaths, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyBinding, ParentElement, PathPromptOptions, PlatformInput, ScrollHandle,
-    SharedString, StatefulInteractiveElement, Styled, Task, Window, actions, div, px,
+    IntoElement, ParentElement, PathPromptOptions, PlatformInput, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Task, Window, actions, div, px,
 };
 use paperplane_core::{
     AccountId, CarriedFiles, CoreError, CoreResult, DraftAttachment, DraftAttachmentId, DraftId,
@@ -27,6 +27,7 @@ use paperplane_core::{
 use super::{ComposeView, slide_open};
 use crate::actions::AttachFiles;
 use crate::file_size::format_size;
+use crate::keys::{self, shared};
 use crate::store::AppStore;
 use crate::theme::Theme;
 use crate::views::components::{
@@ -247,12 +248,15 @@ impl Chip {
 impl ComposeView {
     pub(super) fn bind_file_keys(cx: &mut App) {
         let context = Some(CONTEXT);
-        cx.bind_keys([
-            KeyBinding::new("right", NextFile, context),
-            KeyBinding::new("left", PreviousFile, context),
-            KeyBinding::new("backspace", RemoveFile, context),
-            KeyBinding::new("delete", RemoveFile, context),
-        ]);
+        keys::bind(
+            [
+                shared("right", NextFile, context),
+                shared("left", PreviousFile, context),
+                shared("backspace", RemoveFile, context),
+                shared("delete", RemoveFile, context),
+            ],
+            cx,
+        );
     }
 
     pub(super) fn pick_files(&mut self, _: &AttachFiles, _: &mut Window, cx: &mut Context<Self>) {
@@ -521,7 +525,7 @@ impl ComposeView {
         Button::new("attach")
             .icon(IconName::Paperclip)
             .variant(ButtonVariant::OnSurface)
-            .tooltip("Attach files ⇧⌘A")
+            .tooltip(keys::with_label("Attach files", &AttachFiles, cx))
             .disabled(self.account.is_none())
             .on_click(cx.listener(|this, _, window, cx| this.pick_files(&AttachFiles, window, cx)))
     }

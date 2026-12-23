@@ -7,6 +7,7 @@ use gpui::{
 };
 
 use crate::actions::OpenSettings;
+use crate::keys;
 use crate::store::AppStore;
 use crate::theme::Theme;
 use crate::views::components::{
@@ -55,7 +56,10 @@ fn options(cx: &mut Context<Dropdown>) -> AnyElement {
         "Settings",
         theme.text_muted,
     )
-    .child(div().text_xs().text_color(theme.text_muted).child("⌘,"))
+    .children(
+        keys::label(&OpenSettings, cx)
+            .map(|keys| div().text_xs().text_color(theme.text_muted).child(keys)),
+    )
     .on_click(cx.listener(|menu, _, window, cx| {
         menu.close(window, cx);
         window.dispatch_action(Box::new(OpenSettings), cx);
@@ -200,7 +204,7 @@ mod tests {
             "the form takes its place"
         );
         assert!(cx.debug_bounds("new-label-color").is_some());
-        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_keystrokes("secondary-a");
         cx.simulate_input("Bills");
         cx.simulate_keystrokes("enter");
         let call = wait_for_call(cx, &provider, |c| matches!(c, MailCall::UpdateLabel(..)));

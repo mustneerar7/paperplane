@@ -333,13 +333,15 @@ async fn files_survive_the_whole_trip() {
         .mount(&s.server)
         .await;
     let folder = tempfile::tempdir().unwrap();
+    // Windows has no files with a quote in their name.
+    let quoted = if cfg!(windows) {
+        "R\u{e9}sum\u{e9} 'final'.pdf"
+    } else {
+        "R\u{e9}sum\u{e9} \"final\".pdf"
+    };
     let picture: Vec<u8> = (0..=255).cycle().take(1_200_000).collect();
     let files: [(&str, &str, &[u8]); 4] = [
-        (
-            "R\u{e9}sum\u{e9} \"final\".pdf",
-            "application/pdf",
-            b"%PDF-1.7\r\n\0\xff\n",
-        ),
+        (quoted, "application/pdf", b"%PDF-1.7\r\n\0\xff\n"),
         ("\u{65e5}\u{672c}.png", "image/png", &picture),
         ("notes.txt", "text/plain", b"one \r\ntwo\n--b\n.\nFrom me\n"),
         ("empty.txt", "text/plain", b""),

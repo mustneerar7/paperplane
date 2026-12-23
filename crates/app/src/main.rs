@@ -1,6 +1,9 @@
 //! Paperplane binary: wires core, db, gmail, secrets and ui together.
 #![cfg_attr(test, allow(clippy::unwrap_used))]
+// Or Windows opens a console beside the app. `cargo run` keeps it, to show the log.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod instance;
 mod logging;
 mod paths;
 
@@ -9,6 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result};
+use futures::channel::mpsc;
 use paperplane_core::{Core, CoreBuilder, CoreRuntime};
 use paperplane_db::Database;
 use paperplane_gmail::{GmailApi, GoogleAuth, GoogleClientConfig};
@@ -51,6 +55,17 @@ fn run(started: Instant) -> Result<()> {
         "starting Paperplane"
     );
 
+    // Before anything opens the database or empties a folder that another copy may be using.
+    let (sender, shows) = mpsc::unbounded();
+    let show = move || sender.unbounded_send(()).is_ok();
+    let Some(_instance) = instance::claim(paths.data_dir(), show)? else {
+        tracing::info!(
+            "Paperplane is already open, so its window comes to the front instead. To start \
+             another copy, quit that one or set PAPERPLANE_HOME to another folder."
+        );
+        return Ok(());
+    };
+
     let http = http_client()?;
     let gmail = gmail_auth(&paths, http.clone());
     let core = build_core(&paths, gmail, GmailApi::new(http))?;
@@ -59,7 +74,7 @@ fn run(started: Instant) -> Result<()> {
         "core ready, opening the window"
     );
 
-    paperplane_ui::run(core);
+    paperplane_ui::run(core, shows);
 
     // macOS never gets here: AppKit exits inside `run`, once the UI's quit hook has stopped
     // core (which logs "core stopped"). Other platforms return normally.

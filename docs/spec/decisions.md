@@ -93,5 +93,17 @@
 - Not yet checked: whether a self-signed release keeps its Keychain access on a Mac without the certificate.
 - Not yet checked: whether App Management on macOS 13 and later lets the app replace its own bundle.
 
+## Windows (checked 2026-12-23)
+- These come from reading GPUI 0.3's source and from a type check on a Mac, and not from running on Windows.
+- `cargo clippy` for `x86_64-pc-windows-msvc` passes on all crates and tests, with a stand-in for the C compiler.
+- GPUI's release build compiles its shaders with `fxc.exe`, which only runs on Windows, so release builds need a Windows machine.
+- GPUI draws no window buttons on Windows, and `start_window_move` and `titlebar_double_click` do nothing there.
+- `window_control_area` marks an area as a window button or as a bar to drag, and GPUI passes that to Windows.
+- `KeyBinding::new` rejects `secondary-` and panics, while `KeyBinding::load` accepts it.
+- Windows reports Ctrl+Shift+8 as Ctrl and `*`, and only `KeyBinding::load` changes the shortcut to match.
+- `hide_other_apps` and `unhide_other_apps` are `unimplemented!()` on Windows.
+- `File::try_lock` is in std since Rust 1.89, so one running copy needs no crate and no unsafe code.
+- Not yet checked: that `activate_window` brings the app to the front when another program has the focus.
+
 ## Crate names
 - Package names carry a prefix (`paperplane-core`), because a crate called `core` would shadow std's `core`.

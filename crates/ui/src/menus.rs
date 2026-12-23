@@ -45,7 +45,11 @@ impl Ticks {
 }
 
 /// Call it after the keys are bound, since a menu item takes its shortcut when it is made.
+/// Does nothing where GPUI shows no menu bar.
 pub(crate) fn init(cx: &mut App) {
+    if !cx.platform_info().is_mac() {
+        return;
+    }
     let store = AppStore::global(cx);
     let ticks = Ticks::read(store.read(cx), cx);
     let updates = *store.read(cx).update_state() != UpdateState::Off;
@@ -163,12 +167,14 @@ fn menus(ticks: Ticks, updates: bool) -> Vec<Menu> {
 mod tests {
     use std::sync::Arc;
 
-    use gpui::{Action, AnyWindowHandle, AppContext as _, OwnedMenuItem, TestAppContext};
+    use gpui::{
+        Action, AnyWindowHandle, AppContext as _, OperatingSystem, OwnedMenuItem, TestAppContext,
+    };
     use paperplane_core::UpdateSupport;
     use paperplane_core::test_support::{FakeUpdater, InMemorySettings};
 
     use super::*;
-    use crate::test_support::{builder_with, memory_core, start};
+    use crate::test_support::{builder_with, memory_core, run_on, start};
     use crate::views::{ComposeView, RootView, SettingsView};
 
     struct Item {
@@ -178,6 +184,7 @@ mod tests {
     }
 
     fn start_with_menus(cx: &mut TestAppContext) {
+        run_on(OperatingSystem::Mac, cx);
         start(cx, memory_core());
         cx.update(init);
     }
@@ -237,6 +244,14 @@ mod tests {
                 "Window"
             ]
         );
+    }
+
+    #[gpui::test]
+    async fn windows_gets_no_menu_bar(cx: &mut TestAppContext) {
+        run_on(OperatingSystem::Windows, cx);
+        start(cx, memory_core());
+        cx.update(init);
+        assert!(cx.update(|cx| cx.get_menus()).is_none_or(|m| m.is_empty()));
     }
 
     #[gpui::test]
@@ -329,7 +344,7 @@ mod tests {
         cx.update_window(settings, |_, window, _| window.activate_window())
             .unwrap();
         cx.run_until_parked();
-        cx.simulate_keystrokes(settings, "cmd-w");
+        cx.simulate_keystrokes(settings, "secondary-w");
         cx.run_until_parked();
         assert!(cx.update(|cx| cx.windows().is_empty()));
     }

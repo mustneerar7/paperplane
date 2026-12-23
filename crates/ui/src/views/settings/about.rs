@@ -251,6 +251,7 @@ pub(in crate::views) fn restart_button(cx: &App) -> Button {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     use gpui::{Entity, TestAppContext, VisualTestContext};
     use paperplane_core::test_support::{FakeUpdater, InMemorySettings};
@@ -342,11 +343,23 @@ mod tests {
         let updater = Arc::new(FakeUpdater::new(UpdateSupport::Installs));
         let (store, mut cx) = check(cx, &updater);
         let cx = &mut cx;
-        wait_for(cx, &store, |s| matches!(s, UpdateState::Idle { .. })).await;
+        // It is also idle before the check, which moves the switch while it runs.
+        wait_for(cx, &store, |s| {
+            matches!(
+                s,
+                UpdateState::Idle {
+                    checked_at: Some(_)
+                }
+            )
+        })
+        .await;
         assert_eq!(shown(cx), ["check-for-updates", "automatic-updates"]);
         click(cx, "automatic-updates");
         let core = store.read_with(cx, |store, _| store.core());
-        while core.updates().automatic().await.unwrap() {}
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while core.updates().automatic().await.unwrap() {
+            assert!(Instant::now() < deadline, "the choice was never saved");
+        }
 
         updater.expect_check(Ok(Some(FakeUpdater::release("0.1.90"))));
         click(cx, "check-for-updates");
