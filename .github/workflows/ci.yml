@@ -79,32 +79,15 @@ jobs:
       - name: Build the app
         run: cargo build --locked --release -p paperplane
 
-      # This computer has Microsoft's C runtime, so the app would start here even if it needs it.
-      - name: Check that the app starts on a clean PC
-        run: |
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $dumpbin = & $vswhere -latest -products * `
-            -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -Last 1
-          $libraries = @(& $dumpbin /nologo /dependents target\release\paperplane.exe |
-            Select-String -Pattern '^\s+(\S+\.dll)\s*$' |
-            ForEach-Object { $_.Matches[0].Groups[1].Value })
-          $libraries
-          if ($libraries -notcontains 'KERNEL32.dll') {
-            Write-Output '::error::Could not read which libraries the app needs.'
-            exit 1
-          }
-          $missing = @($libraries -match '^(vcruntime|msvcp)')
-          if ($missing) {
-            Write-Output "::error::A clean PC does not have $missing."
-            exit 1
-          }
-
-      # Before the tests, so there is an app to try even when one of them fails.
+      # Before the checks, so there is an app to try even when one of them fails.
       - uses: actions/upload-artifact@v4
         with:
           name: paperplane-windows
           path: target/release/paperplane.exe
           if-no-files-found: error
+
+      - name: Check that the app starts on a clean PC
+        run: scripts/check-windows.ps1 target/release/paperplane.exe
 
       - name: Test
         run: cargo test --locked --workspace

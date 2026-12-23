@@ -20,10 +20,11 @@
 
 ### 2. Check
 - Add a `windows` job to `ci.yml` that builds, checks and tests the app, and keeps the `.exe`.
-- Keep the `.exe` before running the tests, so there is one to try even when a test fails.
+- Keep the `.exe` before the checks and tests, so there is one to try even when one fails.
 - After the release build in CI, list what the program needs with `dumpbin /dependents`.
 - Fail when the list has `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` or `MSVCP140.dll`.
 - Libraries that come with Windows, such as `KERNEL32.dll` and `d3d11.dll`, are fine.
+- `scripts/check-windows.ps1` does this, and the Release workflow runs it on the `.exe` it publishes.
 
 ### 3. Tests
 - Turn off line ending changes in `.gitattributes`, since tests compare files byte by byte.

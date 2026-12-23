@@ -48,9 +48,15 @@ about 1 minute 45 seconds (334 crates) on an Apple M1 with 8 cores. Later builds
 
 ## Trying the Windows app
 
-Each pull request builds `paperplane.exe`: open its CI run and download `paperplane-windows`. It
-has no Google client, so put a `google-client.toml` in `%APPDATA%\paperplane\Paperplane\config`
-to sign in.
+Each release has `Paperplane-<version>-x86_64.exe`, which runs without installing anything. It is
+not signed, so Windows may warn at the first start: choose **More info**, then **Run anyway**.
+
+Each pull request builds `paperplane.exe` too: open its CI run and download `paperplane-windows`.
+That one has no Google client, so put a `google-client.toml` in
+`%APPDATA%\paperplane\Paperplane\config` to sign in.
+
+On Windows, `scripts\check-windows.ps1 <exe>` checks that a build starts on a PC without
+developer tools, as CI does.
 
 ## Building a DMG
 
@@ -76,7 +82,8 @@ scripts/build-dmg.sh     # writes dist/Paperplane-<version>-<arch>.dmg
 
 ## Releasing
 
-GitHub does the whole release. It is for Macs with Apple silicon.
+GitHub does the whole release: a DMG for Macs with Apple silicon, and an `.exe` for 64-bit
+Windows.
 
 1. End the pull request's description with the notes for users:
 
@@ -93,16 +100,17 @@ GitHub does the whole release. It is for Macs with Apple silicon.
    About draws headings, lists, links and bold text, but no images.
 2. Give the pull request the `release` label, and merge it.
 
-The Release workflow then builds the DMG, checks it, signs the feed, tests both with the
-updater's own code, and publishes. A merge without the label publishes nothing.
+The Release workflow then builds both apps and checks that they work, signs the feed, tests it
+and the DMG with the updater's own code, and publishes. If one of the apps fails, nothing is
+published. A merge without the label publishes nothing.
 
 - If you forgot the label or the notes, add them to the merged pull request, then choose
   **Re-run all jobs** on the merge's Release run.
 - To try a release without publishing it, run the workflow by hand from the Actions tab. It
-  does everything else, and keeps the DMG as an artifact.
+  does everything else, and keeps the DMG and the `.exe` as artifacts.
 
-The feed is `latest.json`, which installed apps read to find an update. An app trusts it only
-with a signature from a key that was built into it.
+The feed is `latest.json`, which installed Mac apps read to find an update. An app trusts it only
+with a signature from a key that was built into it. The Windows app has no updater yet.
 
 To take a bad release back, make the last good one the latest again with
 `gh release edit <tag> --latest`. Apps never go back to an older version, so anyone who already

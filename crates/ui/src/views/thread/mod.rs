@@ -694,6 +694,7 @@ mod tests {
 
     #[gpui::test]
     async fn the_title_shrinks_into_the_title_bar_and_stays_there(cx: &mut TestAppContext) {
+        run_on(OperatingSystem::Mac, cx);
         let (mut cx, _view) = open_message(cx, "Hello", &"A line\n".repeat(100)).await;
         let cx = &mut cx;
         let (large, title) = (bar_height(cx), cx.debug_bounds("title").unwrap());

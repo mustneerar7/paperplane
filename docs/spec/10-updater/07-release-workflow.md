@@ -21,8 +21,9 @@
 - A run by hand is a rehearsal, which does everything except publish.
 
 ### 2. Build
-- Run one job per target. For now there is only `macos-aarch64`, whose file is the DMG.
-- Give each job the Google client, the updater's variables and the release notes.
+- Run one job per target: `macos-aarch64` makes the DMG, and `windows-x86_64` the `.exe`.
+- The `.exe` is not in the feed and has no updater until [step 09](09-windows-installer.md).
+- Give each job the Google client and the release notes, and the Mac's also the updater's variables.
 - `scripts/release-feed.sh` checks that the app has the right version, and has the feed and the keys built in.
 - It then writes `latest.json` from the file's name, size and hash, and the notes.
 

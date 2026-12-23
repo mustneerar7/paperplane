@@ -38,7 +38,12 @@
 - The right word sends one signal, and a wrong, long or missing one sends none.
 - An old port file, with nobody listening, ends the second copy within its 4 seconds.
 
-### 6. By hand on Windows
+### 6. The finished program
+- `scripts/check-windows.ps1` starts the `.exe` in CI and in every release, in a throwaway folder.
+- It opens its window, a second start ends with code 0, and closing the window ends it with code 0.
+- The log has no error.
+
+### 7. By hand on Windows
 - Drag, snap and double-click the bar in all four windows, and hover over maximize for Snap Layouts.
 - Repeat at 150 % scaling, and between two screens with different scaling.
 - Click each button at the very edge of a maximized window's corner.
