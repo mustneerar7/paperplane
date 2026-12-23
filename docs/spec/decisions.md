@@ -100,6 +100,7 @@
 - GPUI draws no window buttons on Windows, and `start_window_move` and `titlebar_double_click` do nothing there.
 - `window_control_area` marks an area as a window button or as a bar to drag, and GPUI passes that to Windows.
 - `KeyBinding::new` rejects `secondary-` and panics, while `KeyBinding::load` accepts it.
+- Windows reports Ctrl+Shift+8 as Ctrl and `*`, and only `KeyBinding::load` changes the shortcut to match.
 - `hide_other_apps` and `unhide_other_apps` are `unimplemented!()` on Windows.
 - `File::try_lock` is in std since Rust 1.89, so one running copy needs no crate and no unsafe code.
 - Not yet checked: that `activate_window` brings the app to the front when another program has the focus.

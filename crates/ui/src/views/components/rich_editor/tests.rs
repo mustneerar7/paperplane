@@ -4,12 +4,13 @@
 
 use gpui::{
     AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement, Modifiers,
-    ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, point,
-    px,
+    OperatingSystem, ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext,
+    Window, div, point, px,
 };
 use paperplane_core::{BlockKind, Marks, RichDoc};
 
 use super::RichEditor;
+use crate::test_support::run_on;
 use crate::theme::Theme;
 
 struct Host {
@@ -87,16 +88,16 @@ fn typed_prefixes_and_enter_build_blocks(cx: &mut TestAppContext) {
 fn format_shortcuts_apply_and_undo(cx: &mut TestAppContext) {
     let (editor, cx) = focused_editor(cx);
     cx.simulate_input("hello");
-    cx.simulate_keystrokes("cmd-a cmd-b cmd-i");
+    cx.simulate_keystrokes("secondary-a secondary-b secondary-i");
     assert!(has_mark(&editor, 0..5, Marks::BOLD.with(Marks::ITALIC), cx));
-    cx.simulate_keystrokes("cmd-z");
+    cx.simulate_keystrokes("secondary-z");
     assert!(has_mark(&editor, 0..5, Marks::BOLD, cx));
     assert!(!has_mark(&editor, 0..5, Marks::ITALIC, cx));
-    cx.simulate_keystrokes("cmd-shift-z cmd-\\");
+    cx.simulate_keystrokes("secondary-shift-z secondary-\\");
     assert!(!has_mark(&editor, 0..5, Marks::BOLD, cx));
-    cx.simulate_keystrokes("cmd-alt-2");
+    cx.simulate_keystrokes("secondary-alt-2");
     assert_eq!(kinds(&editor, cx), [BlockKind::Heading2]);
-    cx.simulate_keystrokes("cmd-alt-0");
+    cx.simulate_keystrokes("secondary-alt-0");
     assert_eq!(kinds(&editor, cx), [BlockKind::Paragraph]);
 }
 
@@ -104,9 +105,9 @@ fn format_shortcuts_apply_and_undo(cx: &mut TestAppContext) {
 fn a_mark_with_no_selection_styles_what_comes_next(cx: &mut TestAppContext) {
     let (editor, cx) = focused_editor(cx);
     cx.simulate_input("a ");
-    cx.simulate_keystrokes("cmd-u");
+    cx.simulate_keystrokes("secondary-u");
     cx.simulate_input("b");
-    cx.simulate_keystrokes("cmd-u");
+    cx.simulate_keystrokes("secondary-u");
     cx.simulate_input(" c");
     assert!(has_mark(&editor, 2..3, Marks::UNDERLINE, cx));
     assert!(!has_mark(&editor, 3..5, Marks::UNDERLINE, cx));
@@ -116,7 +117,7 @@ fn a_mark_with_no_selection_styles_what_comes_next(cx: &mut TestAppContext) {
 fn list_keys_toggle_lists_and_change_depth(cx: &mut TestAppContext) {
     let (editor, cx) = focused_editor(cx);
     cx.simulate_input("one");
-    cx.simulate_keystrokes("cmd-shift-7 tab tab");
+    cx.simulate_keystrokes("secondary-shift-7 tab tab");
     assert_eq!(
         kinds(&editor, cx),
         [BlockKind::ListItem {
@@ -124,7 +125,7 @@ fn list_keys_toggle_lists_and_change_depth(cx: &mut TestAppContext) {
             depth: 2
         }]
     );
-    cx.simulate_keystrokes("shift-tab cmd-shift-8");
+    cx.simulate_keystrokes("shift-tab secondary-shift-8");
     assert_eq!(
         kinds(&editor, cx),
         [BlockKind::ListItem {
@@ -132,27 +133,29 @@ fn list_keys_toggle_lists_and_change_depth(cx: &mut TestAppContext) {
             depth: 1
         }]
     );
-    cx.simulate_keystrokes("cmd-shift-9");
+    cx.simulate_keystrokes("secondary-shift-9");
     assert_eq!(kinds(&editor, cx), [BlockKind::Quote]);
 }
 
 #[gpui::test]
 fn pasting_an_address_over_a_selection_links_it(cx: &mut TestAppContext) {
+    run_on(OperatingSystem::Mac, cx);
     let (editor, cx) = focused_editor(cx);
     cx.simulate_input("read the docs");
     cx.simulate_keystrokes("alt-shift-left");
     cx.write_to_clipboard(ClipboardItem::new_string("https://example.com".into()));
-    cx.simulate_keystrokes("cmd-v");
+    cx.simulate_keystrokes("secondary-v");
     assert_eq!(text(&editor, cx), "read the docs");
     let link = editor.read_with(cx, |editor, _| editor.body.doc().link_at(10));
     assert_eq!(link, Some((9..13, "https://example.com".to_owned())));
-    cx.simulate_keystrokes("cmd-k");
+    cx.simulate_keystrokes("secondary-k");
     let link = editor.read_with(cx, |editor, _| editor.body.doc().link_at(10));
     assert_eq!(link, None);
 }
 
 #[gpui::test]
 fn up_and_down_move_between_lines_and_wrapped_rows(cx: &mut TestAppContext) {
+    run_on(OperatingSystem::Mac, cx);
     let (editor, cx) = focused_editor(cx);
     cx.simulate_input("one");
     cx.simulate_keystrokes("enter");
@@ -192,6 +195,7 @@ fn up_and_down_move_between_lines_and_wrapped_rows(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn the_caret_stays_in_view_as_lines_are_added(cx: &mut TestAppContext) {
+    run_on(OperatingSystem::Mac, cx);
     let (editor, cx) = focused_editor(cx);
     for line in 0..12 {
         cx.simulate_input(&format!("line {line}"));
@@ -240,4 +244,35 @@ fn the_caret_moves_and_clicks_around_a_signature(cx: &mut TestAppContext) {
     assert_eq!(caret(&editor, cx), 3);
     cx.simulate_click(origin + point(px(1.), px(100.)), Modifiers::none());
     assert_eq!(caret(&editor, cx), 2);
+}
+
+#[gpui::test]
+fn on_windows_ctrl_reaches_the_ends_of_the_message(cx: &mut TestAppContext) {
+    run_on(OperatingSystem::Windows, cx);
+    let (editor, cx) = focused_editor(cx);
+    cx.simulate_input("one two");
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input("three four");
+    cx.simulate_keystrokes("ctrl-home");
+    assert_eq!(caret(&editor, cx), 0);
+    cx.simulate_keystrokes("ctrl-end");
+    assert_eq!(caret(&editor, cx), 18);
+    cx.simulate_keystrokes("ctrl-left");
+    assert_eq!(caret(&editor, cx), 14);
+    cx.simulate_keystrokes("ctrl-shift-home backspace");
+    assert_eq!(text(&editor, cx), "four");
+    cx.simulate_keystrokes("ctrl-z ctrl-end ctrl-backspace");
+    assert_eq!(text(&editor, cx), "one two\nthree ");
+}
+
+#[gpui::test]
+fn on_windows_ctrl_a_selects_all_and_ctrl_k_links(cx: &mut TestAppContext) {
+    run_on(OperatingSystem::Windows, cx);
+    let (editor, cx) = focused_editor(cx);
+    cx.simulate_input("docs");
+    cx.write_to_clipboard(ClipboardItem::new_string("https://example.com".into()));
+    cx.simulate_keystrokes("ctrl-a ctrl-k");
+    assert_eq!(text(&editor, cx), "docs");
+    let link = editor.read_with(cx, |editor, _| editor.body.doc().link_at(1));
+    assert_eq!(link, Some((0..4, "https://example.com".to_owned())));
 }

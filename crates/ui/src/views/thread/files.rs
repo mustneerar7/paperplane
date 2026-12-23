@@ -10,14 +10,15 @@ use futures::channel::oneshot;
 use futures::{FutureExt as _, TryFutureExt as _};
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    App, ClickEvent, Context, Div, FocusHandle, InteractiveElement, IntoElement, KeyBinding,
-    ParentElement, PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Task,
-    Window, actions, div, point, px,
+    App, ClickEvent, Context, Div, FocusHandle, InteractiveElement, IntoElement, ParentElement,
+    PathPromptOptions, SharedString, StatefulInteractiveElement, Styled, Task, Window, actions,
+    div, point, px,
 };
 use paperplane_core::{AccountId, CoreError, CoreResult, MessageAttachment, MessageId};
 
 use super::ThreadView;
 use crate::bridge;
+use crate::keys::{self, shared};
 use crate::store::Loadable;
 use crate::theme::Theme;
 use crate::views::components::{
@@ -92,13 +93,16 @@ impl Files {
 impl ThreadView {
     pub(super) fn bind_file_keys(cx: &mut App) {
         let context = Some(CONTEXT);
-        cx.bind_keys([
-            KeyBinding::new("right", NextFile, context),
-            KeyBinding::new("left", PreviousFile, context),
-            KeyBinding::new("enter", OpenFile, context),
-            KeyBinding::new("space", OpenFile, context),
-            KeyBinding::new("cmd-s", SaveFile, context),
-        ]);
+        keys::bind(
+            [
+                shared("right", NextFile, context),
+                shared("left", PreviousFile, context),
+                shared("enter", OpenFile, context),
+                shared("space", OpenFile, context),
+                shared("secondary-s", SaveFile, context),
+            ],
+            cx,
+        );
     }
 
     /// Shows the message's files. A message stored before Paperplane looked for files has no
@@ -435,7 +439,7 @@ fn chip(
             .icon(IconName::DownloadSimple)
             .variant(ButtonVariant::OnSurface)
             .size(ButtonSize::Small)
-            .tooltip("Save as… ⌘S")
+            .tooltip(keys::with_label("Save as…", &SaveFile, cx))
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.stop_propagation();
                 this.save_file(id, position, cx);
@@ -832,7 +836,7 @@ mod tests {
         assert!(t.shown().await[0].0.ends_with("report.pdf"));
         t.cx.simulate_keystrokes("right right right left space");
         assert!(t.shown().await[0].0.ends_with("setup.command"));
-        t.cx.simulate_keystrokes("left left cmd-s");
+        t.cx.simulate_keystrokes("left left secondary-s");
         let path = t.path("by key.pdf");
         t.cx.simulate_new_path_selection(|_| Some(path.clone()));
         t.cx.run_until_parked();

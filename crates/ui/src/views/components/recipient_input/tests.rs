@@ -127,13 +127,13 @@ fn pasting_a_list_makes_a_chip_for_each_address(cx: &mut TestAppContext) {
     cx.write_to_clipboard(ClipboardItem::new_string(
         "Ana <ana@example.com>, bo@example.com\ncy@example.com\n".into(),
     ));
-    cx.simulate_keystrokes("cmd-v");
+    cx.simulate_keystrokes("secondary-v");
     assert_eq!(
         chips(&field, cx),
         ["Ana <ana@example.com>", "bo@example.com", "cy@example.com"]
     );
     cx.write_to_clipboard(ClipboardItem::new_string("dee".into()));
-    cx.simulate_keystrokes("cmd-v");
+    cx.simulate_keystrokes("secondary-v");
     assert_eq!(text(&field, cx), "dee");
     assert_eq!(chips(&field, cx).len(), 3);
 }

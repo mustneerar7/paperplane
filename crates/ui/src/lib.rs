@@ -9,6 +9,7 @@ mod bridge;
 mod dates;
 mod file_size;
 mod html;
+mod keys;
 mod menus;
 mod store;
 #[cfg(test)]

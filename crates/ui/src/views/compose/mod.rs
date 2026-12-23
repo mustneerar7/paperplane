@@ -13,9 +13,9 @@ mod files;
 use gpui::prelude::FluentBuilder;
 use gpui::{
     AnimationExt, AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, KeyBinding, ParentElement, Render, SharedString,
-    SpringAnimation, StatefulInteractiveElement, Styled, Subscription, Task, TaskExt as _,
-    WeakEntity, Window, WindowBounds, WindowHandle, WindowOptions, actions, div, px, size,
+    InteractiveElement, IntoElement, ParentElement, Render, SharedString, SpringAnimation,
+    StatefulInteractiveElement, Styled, Subscription, Task, TaskExt as _, WeakEntity, Window,
+    WindowBounds, WindowHandle, WindowOptions, actions, div, px, size,
 };
 use paperplane_core::{
     AccountId, Address, Answer, Block, CoreError, CoreResult, Draft, DraftId, MAX_ATTACHMENTS_SIZE,
@@ -27,6 +27,7 @@ use self::delivery::{Activity, Finish, Saving};
 use self::files::Files;
 use crate::actions::{AttachFiles, OpenSettings};
 use crate::file_size::format_size;
+use crate::keys::{self, shared};
 use crate::store::AppStore;
 use crate::theme::{BODY_FONT, Theme};
 use crate::views::components::{
@@ -128,14 +129,17 @@ impl Placed {
 impl ComposeView {
     pub(crate) fn init(cx: &mut App) {
         let context = Some(CONTEXT);
-        cx.bind_keys([
-            KeyBinding::new("cmd-shift-c", ShowCc, context),
-            KeyBinding::new("cmd-shift-b", ShowBcc, context),
-            KeyBinding::new("cmd-shift-a", AttachFiles, context),
-            KeyBinding::new("cmd-enter", SendMessage, context),
-            KeyBinding::new("tab", NextField, context),
-            KeyBinding::new("shift-tab", PreviousField, context),
-        ]);
+        keys::bind(
+            [
+                shared("secondary-shift-c", ShowCc, context),
+                shared("secondary-shift-b", ShowBcc, context),
+                shared("secondary-shift-a", AttachFiles, context),
+                shared("secondary-enter", SendMessage, context),
+                shared("tab", NextField, context),
+                shared("shift-tab", PreviousField, context),
+            ],
+            cx,
+        );
         Self::bind_file_keys(cx);
     }
 

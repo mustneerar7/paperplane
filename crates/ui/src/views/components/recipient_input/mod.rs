@@ -15,7 +15,7 @@
 use gpui::prelude::FluentBuilder;
 use gpui::{
     App, AppContext, ClickEvent, Context, Entity, EventEmitter, Focusable, InteractiveElement,
-    IntoElement, KeyBinding, MouseButton, ParentElement, Render, ScrollHandle, SharedString,
+    IntoElement, MouseButton, ParentElement, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, Window, actions, deferred, div, px,
     relative,
 };
@@ -25,6 +25,7 @@ use super::dropdown::{MENU_GAP, menu_panel};
 use super::text_input::{Backspace, Delete, Down, TextInput, TextInputEvent, Up};
 use super::tooltip::Tooltip;
 use crate::actions::Paste;
+use crate::keys::{self, shared};
 use crate::store::AppStore;
 use crate::theme::Theme;
 use crate::views::layout::{h_flex, v_flex};
@@ -66,10 +67,13 @@ impl EventEmitter<RecipientInputEvent> for RecipientInput {}
 impl RecipientInput {
     pub(crate) fn init(cx: &mut App) {
         let context = Some(CONTEXT);
-        cx.bind_keys([
-            KeyBinding::new("tab", Accept, context),
-            KeyBinding::new("escape", CloseSuggestions, context),
-        ]);
+        keys::bind(
+            [
+                shared("tab", Accept, context),
+                shared("escape", CloseSuggestions, context),
+            ],
+            cx,
+        );
     }
 
     pub(crate) fn new(

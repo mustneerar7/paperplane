@@ -7,11 +7,12 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement,
+    AppContext as _, ClipboardItem, Context, Entity, Focusable as _, IntoElement, OperatingSystem,
     ParentElement as _, Render, Styled as _, TestAppContext, VisualTestContext, Window, div, px,
 };
 
 use super::{BLINK_INTERVAL, TextInput, TextInputEvent};
+use crate::test_support::run_on;
 use crate::theme::Theme;
 
 struct Host {
@@ -71,27 +72,29 @@ fn record_events(
 
 #[gpui::test]
 fn undo_takes_back_a_run_of_typing_and_redo_brings_it_again(cx: &mut TestAppContext) {
+    run_on(OperatingSystem::Mac, cx);
     let (input, _, cx) = focused_input(cx);
     cx.simulate_input("hello");
     cx.executor().advance_clock(Duration::from_secs(2));
     cx.simulate_input(" world");
     cx.simulate_keystrokes("alt-backspace");
     assert_eq!(text(&input, cx), "hello ");
-    cx.simulate_keystrokes("cmd-z");
+    cx.simulate_keystrokes("secondary-z");
     assert_eq!(text(&input, cx), "hello world");
-    cx.simulate_keystrokes("cmd-z");
+    cx.simulate_keystrokes("secondary-z");
     assert_eq!(text(&input, cx), "hello");
-    cx.simulate_keystrokes("cmd-z cmd-z");
+    cx.simulate_keystrokes("secondary-z secondary-z");
     assert_eq!(text(&input, cx), "");
-    cx.simulate_keystrokes("cmd-shift-z");
+    cx.simulate_keystrokes("secondary-shift-z");
     assert_eq!(text(&input, cx), "hello");
     cx.simulate_input("!");
-    cx.simulate_keystrokes("cmd-shift-z");
+    cx.simulate_keystrokes("secondary-shift-z");
     assert_eq!(text(&input, cx), "hello!", "typing ends what can be redone");
 }
 
 #[gpui::test]
 fn typed_text_lands_at_the_caret(cx: &mut TestAppContext) {
+    run_on(OperatingSystem::Mac, cx);
     let (input, _, cx) = focused_input(cx);
     cx.simulate_input("hello world");
     cx.simulate_keystrokes("alt-left left");
@@ -101,6 +104,7 @@ fn typed_text_lands_at_the_caret(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn word_and_line_deletes_follow_macos(cx: &mut TestAppContext) {
+    run_on(OperatingSystem::Mac, cx);
     let (input, _, cx) = focused_input(cx);
     cx.simulate_input("ana@studio.test bo");
     cx.simulate_keystrokes("alt-backspace");
@@ -127,6 +131,7 @@ fn backspace_removes_a_whole_emoji(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn shift_keys_select_and_typing_replaces_the_selection(cx: &mut TestAppContext) {
+    run_on(OperatingSystem::Mac, cx);
     let (input, _, cx) = focused_input(cx);
     cx.simulate_input("hello brave world");
     cx.simulate_keystrokes("alt-shift-left");
@@ -135,7 +140,7 @@ fn shift_keys_select_and_typing_replaces_the_selection(cx: &mut TestAppContext) 
     assert_eq!(selected(&input, cx), "brave world");
     cx.simulate_input("there");
     assert_eq!(text(&input, cx), "hello there");
-    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_keystrokes("secondary-a");
     assert_eq!(selected(&input, cx), "hello there");
     cx.simulate_keystrokes("left shift-right shift-right");
     assert_eq!(selected(&input, cx), "he");
@@ -143,15 +148,16 @@ fn shift_keys_select_and_typing_replaces_the_selection(cx: &mut TestAppContext) 
 
 #[gpui::test]
 fn copy_cut_and_paste_use_the_clipboard(cx: &mut TestAppContext) {
+    run_on(OperatingSystem::Mac, cx);
     let (input, _, cx) = focused_input(cx);
     cx.simulate_input("ana bo");
-    cx.simulate_keystrokes("alt-shift-left cmd-x");
+    cx.simulate_keystrokes("alt-shift-left secondary-x");
     assert_eq!(text(&input, cx), "ana ");
-    cx.simulate_keystrokes("cmd-v cmd-v");
+    cx.simulate_keystrokes("secondary-v secondary-v");
     assert_eq!(text(&input, cx), "ana bobo");
 
     cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("one\r\ntwo\n".into())));
-    cx.simulate_keystrokes("cmd-a cmd-v");
+    cx.simulate_keystrokes("secondary-a secondary-v");
     assert_eq!(text(&input, cx), "one two");
 }
 
@@ -175,6 +181,7 @@ fn the_owner_hears_edits_enter_and_leaving(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_long_line_scrolls_to_keep_the_caret_in_view(cx: &mut TestAppContext) {
+    run_on(OperatingSystem::Mac, cx);
     let (input, _, cx) = focused_input(cx);
     cx.simulate_input(&"word ".repeat(40));
     cx.run_until_parked();
@@ -207,4 +214,27 @@ fn the_caret_blinks_only_while_focused(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.focus(&other.focus_handle(cx), cx));
     cx.run_until_parked();
     assert!(input.read_with(cx, |input, _| input.blink.is_none()));
+}
+
+#[gpui::test]
+fn on_windows_ctrl_moves_selects_and_deletes_words(cx: &mut TestAppContext) {
+    run_on(OperatingSystem::Windows, cx);
+    let (input, _, cx) = focused_input(cx);
+    cx.simulate_input("hello brave world");
+    cx.simulate_keystrokes("ctrl-backspace");
+    assert_eq!(text(&input, cx), "hello brave ");
+    cx.simulate_keystrokes("ctrl-z");
+    assert_eq!(text(&input, cx), "hello brave world");
+    cx.simulate_keystrokes("ctrl-y");
+    assert_eq!(text(&input, cx), "hello brave ");
+    cx.simulate_keystrokes("ctrl-left ctrl-shift-left");
+    assert_eq!(selected(&input, cx), "hello ");
+    cx.simulate_keystrokes("ctrl-a");
+    assert_eq!(selected(&input, cx), "hello brave ");
+    cx.simulate_keystrokes("ctrl-home ctrl-shift-end");
+    assert_eq!(selected(&input, cx), "hello brave ");
+    cx.simulate_keystrokes("ctrl-c end ctrl-v");
+    assert_eq!(text(&input, cx), "hello brave hello brave ");
+    cx.simulate_keystrokes("home ctrl-delete");
+    assert!(!text(&input, cx).starts_with("hello"));
 }

@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use gpui::{
     App, AppContext, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, KeyBinding, ParentElement, Render, ScrollHandle, SharedString,
+    InteractiveElement, IntoElement, ParentElement, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, TaskExt as _, Window, WindowBounds,
     WindowOptions, actions, div, px, size,
 };
@@ -22,6 +22,7 @@ use self::files::Files;
 use crate::bridge;
 use crate::dates;
 use crate::html;
+use crate::keys::{self, shared};
 use crate::store::{AppStore, Loadable, StoreEvent};
 use crate::theme::{BODY_FONT, Theme};
 use crate::views::components::{
@@ -72,14 +73,17 @@ enum Answering {
 impl ThreadView {
     pub(crate) fn init(cx: &mut App) {
         let context = Some(CONTEXT);
-        cx.bind_keys([
-            // Wins over checking for mail, which has no context.
-            KeyBinding::new("cmd-r", Reply, context),
-            KeyBinding::new("cmd-shift-r", ReplyAll, context),
-            KeyBinding::new("cmd-shift-f", Forward, context),
-            KeyBinding::new("tab", NextFiles, context),
-            KeyBinding::new("shift-tab", PreviousFiles, context),
-        ]);
+        keys::bind(
+            [
+                // Wins over checking for mail, which has no context.
+                shared("secondary-r", Reply, context),
+                shared("secondary-shift-r", ReplyAll, context),
+                shared("secondary-shift-f", Forward, context),
+                shared("tab", NextFiles, context),
+                shared("shift-tab", PreviousFiles, context),
+            ],
+            cx,
+        );
         Self::bind_file_keys(cx);
     }
 
@@ -613,11 +617,11 @@ mod tests {
         let (mut cx, view) = open_message(cx, "Hello", "Dear Ada").await;
         let cx = &mut cx;
         cx.update(|window, _| window.activate_window());
-        cx.simulate_keystrokes("cmd-r");
+        cx.simulate_keystrokes("secondary-r");
         assert_eq!(answers(cx, 1).await, ["Re: Hello"]);
-        cx.simulate_keystrokes("cmd-shift-r");
+        cx.simulate_keystrokes("secondary-shift-r");
         answers(cx, 2).await;
-        cx.simulate_keystrokes("cmd-shift-f");
+        cx.simulate_keystrokes("secondary-shift-f");
         assert!(answers(cx, 3).await.contains(&"Fwd: Hello".to_owned()));
         for (button, count) in [("reply-1", 4), ("reply-all-1", 5), ("forward-1", 6)] {
             cx.condition(&view, |view, _| matches!(view.answering, Answering::Idle))

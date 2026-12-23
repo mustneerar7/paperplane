@@ -295,7 +295,7 @@ pub(super) mod tests {
     async fn settings_opens_only_one_window(cx: &mut TestAppContext) {
         let (_core, _provider, _view, mut cx) = open_settings(cx, &["ada@example.com"]).await;
         let windows = cx.update(|_, cx| cx.windows().len());
-        cx.simulate_keystrokes("cmd-,");
+        cx.simulate_keystrokes("secondary-,");
         cx.run_until_parked();
         assert_eq!(cx.update(|_, cx| cx.windows().len()), windows);
     }

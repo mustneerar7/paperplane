@@ -163,12 +163,14 @@ fn menus(ticks: Ticks, updates: bool) -> Vec<Menu> {
 mod tests {
     use std::sync::Arc;
 
-    use gpui::{Action, AnyWindowHandle, AppContext as _, OwnedMenuItem, TestAppContext};
+    use gpui::{
+        Action, AnyWindowHandle, AppContext as _, OperatingSystem, OwnedMenuItem, TestAppContext,
+    };
     use paperplane_core::UpdateSupport;
     use paperplane_core::test_support::{FakeUpdater, InMemorySettings};
 
     use super::*;
-    use crate::test_support::{builder_with, memory_core, start};
+    use crate::test_support::{builder_with, memory_core, run_on, start};
     use crate::views::{ComposeView, RootView, SettingsView};
 
     struct Item {
@@ -178,6 +180,7 @@ mod tests {
     }
 
     fn start_with_menus(cx: &mut TestAppContext) {
+        run_on(OperatingSystem::Mac, cx);
         start(cx, memory_core());
         cx.update(init);
     }
@@ -329,7 +332,7 @@ mod tests {
         cx.update_window(settings, |_, window, _| window.activate_window())
             .unwrap();
         cx.run_until_parked();
-        cx.simulate_keystrokes(settings, "cmd-w");
+        cx.simulate_keystrokes(settings, "secondary-w");
         cx.run_until_parked();
         assert!(cx.update(|cx| cx.windows().is_empty()));
     }

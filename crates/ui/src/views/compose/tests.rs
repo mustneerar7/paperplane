@@ -5,7 +5,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use futures::executor::block_on;
-use gpui::{ExternalPaths, FileDropEvent, TestAppContext, VisualContext, VisualTestContext};
+use gpui::{
+    ExternalPaths, FileDropEvent, OperatingSystem, TestAppContext, VisualContext, VisualTestContext,
+};
 use paperplane_core::test_support::{FakeMailProvider, FakeUpdater, MailCall};
 use paperplane_core::{
     Attachment, CarriedFiles, Core, MessageAttachment, MessageBody, NewMessage, ReplyHeaders,
@@ -15,8 +17,8 @@ use paperplane_core::{
 use super::*;
 use crate::store::Loadable;
 use crate::test_support::{
-    builder_with_mail, click, core_with_mail, finish_animations, inbox_message, memory_core, start,
-    wait_for_threads,
+    builder_with_mail, click, core_with_mail, finish_animations, inbox_message, memory_core,
+    run_on, start, wait_for_threads,
 };
 use crate::views::components::Format;
 use crate::views::{RootView, SettingsView};
@@ -62,7 +64,7 @@ async fn typing_starts_in_the_to_field(cx: &mut TestAppContext) {
 async fn shortcuts_and_buttons_open_cc_and_bcc(cx: &mut TestAppContext) {
     let (view, cx) = open(cx);
     assert!(cx.debug_bounds("show-cc").is_some());
-    cx.simulate_keystrokes("cmd-shift-c");
+    cx.simulate_keystrokes("secondary-shift-c");
     finish_animations(cx);
     cx.simulate_input("bo@example.com;");
     click(cx, "show-bcc");
@@ -79,7 +81,7 @@ async fn shortcuts_and_buttons_open_cc_and_bcc(cx: &mut TestAppContext) {
 async fn an_address_stays_only_in_the_first_field_that_has_it(cx: &mut TestAppContext) {
     let (view, cx) = open(cx);
     cx.simulate_input("ana@example.com, bo@example.com, ANA@example.com,");
-    cx.simulate_keystrokes("cmd-shift-c");
+    cx.simulate_keystrokes("secondary-shift-c");
     cx.simulate_input("Bo@example.com, cy@example.com,");
     finish_animations(cx);
     click(cx, "show-bcc");
@@ -183,7 +185,7 @@ async fn the_menu_switches_the_signature_and_undo_brings_it_back(cx: &mut TestAp
     assert_eq!(shown(&view, cx), None);
 
     // The menu gave the focus back to the body.
-    cx.simulate_keystrokes("cmd-z");
+    cx.simulate_keystrokes("secondary-z");
     assert_eq!(body_text(&view, cx), "Hello\nA.");
     assert_eq!(shown(&view, cx).as_deref(), Some("Short"));
 }
@@ -200,11 +202,13 @@ async fn expect_signature_stays(cx: &mut TestAppContext, edit: &str, expected: &
 
 #[gpui::test]
 async fn an_edited_signature_stays_when_the_sender_changes(cx: &mut TestAppContext) {
+    run_on(OperatingSystem::Mac, cx);
     expect_signature_stays(cx, "cmd-down backspace", "Hello\nAda Lovelace\nAnalys").await;
 }
 
 #[gpui::test]
 async fn a_signature_deleted_by_hand_does_not_come_back(cx: &mut TestAppContext) {
+    run_on(OperatingSystem::Mac, cx);
     expect_signature_stays(cx, "cmd-shift-down backspace", "Hello").await;
 }
 
@@ -225,7 +229,7 @@ async fn the_window_title_follows_the_subject(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.simulate_input("Launch notes");
     assert_eq!(cx.window_title().as_deref(), Some("Launch notes"));
-    cx.simulate_keystrokes("cmd-a backspace");
+    cx.simulate_keystrokes("secondary-a backspace");
     assert_eq!(cx.window_title().as_deref(), Some(UNTITLED));
 }
 
@@ -303,7 +307,7 @@ async fn a_reply_is_filled_in_and_typing_starts_above_the_signature(cx: &mut Tes
     let text = body_text(&view, cx);
     assert!(text.starts_with("Yes\nA.\n\nOn "), "{text}");
     assert!(text.ends_with(", Bob wrote:\nNoon?"), "{text}");
-    cx.simulate_keystrokes("cmd-z");
+    cx.simulate_keystrokes("secondary-z");
     assert!(body_text(&view, cx).starts_with("\nA.\n"));
 
     // A signature picked after having none goes above the quote too.
@@ -314,7 +318,7 @@ async fn a_reply_is_filled_in_and_typing_starts_above_the_signature(cx: &mut Tes
     assert!(body_text(&view, cx).starts_with("\nAda Lovelace\n\nOn "));
 
     provider.take_calls();
-    cx.simulate_keystrokes("cmd-enter");
+    cx.simulate_keystrokes("secondary-enter");
     wait_until_closed(cx).await;
     let calls = provider.take_calls();
     let Some(MailCall::Send(raw, thread)) = calls.iter().find(|c| matches!(c, MailCall::Send(..)))
@@ -430,10 +434,21 @@ fn drafts(core: &Core) -> usize {
 
 #[gpui::test]
 async fn cmd_enter_sends_once_and_closes_the_window(cx: &mut TestAppContext) {
+    run_on(OperatingSystem::Mac, cx);
+    expect_sent_once("cmd-enter", cx).await;
+}
+
+#[gpui::test]
+async fn on_windows_ctrl_enter_sends(cx: &mut TestAppContext) {
+    run_on(OperatingSystem::Windows, cx);
+    expect_sent_once("ctrl-enter", cx).await;
+}
+
+async fn expect_sent_once(keys: &str, cx: &mut TestAppContext) {
     // The address has no comma after it, so it is not a chip yet.
     let (view, provider, core, cx) = open_filled(cx, "bo@example.com", "Lunch").await;
     write(&view, "Noon?", cx);
-    cx.simulate_keystrokes("cmd-enter");
+    cx.simulate_keystrokes(keys);
     wait_until_closed(cx).await;
     let sent = sent(&provider);
     assert_eq!(sent.len(), 1);
@@ -482,7 +497,7 @@ async fn the_window_is_locked_while_sending(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     cx.simulate_input("x");
-    cx.simulate_keystrokes("cmd-shift-c");
+    cx.simulate_keystrokes("secondary-shift-c");
     click(cx, "body");
     cx.simulate_input("x");
     assert_eq!(body_text(&view, cx), "Noon?");
@@ -544,7 +559,7 @@ async fn send_needs_valid_recipients(cx: &mut TestAppContext) {
     cx.simulate_input("bo");
     assert!(!can_send(cx));
     click(cx, "send");
-    cx.simulate_keystrokes("cmd-enter");
+    cx.simulate_keystrokes("secondary-enter");
     let to = view.read_with(cx, |view, _| view.to.clone());
     assert_eq!(emails(&to, cx), ["bo"], "what is wrong shows as a chip");
     assert!(!view.read_with(cx, |view, _| view.is_busy()));
@@ -566,7 +581,7 @@ async fn a_missing_subject_is_asked_about_first(cx: &mut TestAppContext) {
     let subject = view.read_with(cx, |view, cx| view.subject.read(cx).text().to_owned());
     assert_eq!(subject, "Lunch", "the subject has the focus");
 
-    cx.simulate_keystrokes("cmd-a backspace cmd-enter");
+    cx.simulate_keystrokes("secondary-a backspace secondary-enter");
     assert!(sent(&provider).is_empty());
     cx.simulate_prompt_answer("Send");
     wait_until_closed(cx).await;
@@ -629,7 +644,7 @@ async fn an_untouched_window_closes_at_once(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_secs(3));
     cx.run_until_parked();
     assert!(view.read_with(cx, |view, _| view.saving.is_none() && view.draft.is_none()));
-    cx.simulate_keystrokes("cmd-w");
+    cx.simulate_keystrokes("secondary-w");
     assert!(!cx.cx.has_pending_prompt());
     wait_until_closed(cx).await;
 }
@@ -654,7 +669,7 @@ async fn closing_a_written_message_asks_what_to_do_with_it(cx: &mut TestAppConte
     cx.simulate_input("!");
     assert_eq!(body_text(&view, cx), "Noon?!");
 
-    cx.simulate_keystrokes("cmd-w");
+    cx.simulate_keystrokes("secondary-w");
     cx.simulate_prompt_answer("Save Draft");
     wait_until_closed(cx).await;
     assert_eq!(draft_texts(&core), ["Noon?!"]);
@@ -666,7 +681,7 @@ async fn discarding_deletes_what_was_saved(cx: &mut TestAppContext) {
     write(&view, "Noon?", cx);
     pause_writing(&view, cx);
     assert_eq!(drafts(&core), 1);
-    cx.simulate_keystrokes("cmd-w");
+    cx.simulate_keystrokes("secondary-w");
     cx.simulate_prompt_answer("Discard");
     wait_until_closed(cx).await;
     assert_eq!(drafts(&core), 0);
@@ -678,7 +693,7 @@ async fn an_emptied_message_leaves_no_draft(cx: &mut TestAppContext) {
     write(&view, "Noon?", cx);
     pause_writing(&view, cx);
     assert_eq!(drafts(&core), 1);
-    cx.simulate_keystrokes("cmd-a backspace cmd-w");
+    cx.simulate_keystrokes("secondary-a backspace secondary-w");
     assert!(!cx.cx.has_pending_prompt());
     wait_until_closed(cx).await;
     assert_eq!(drafts(&core), 0);
@@ -737,7 +752,7 @@ async fn a_reopened_draft_is_saved_in_its_place(cx: &mut TestAppContext) {
     // Choosing a signature is not writing, but it is kept.
     click(cx, "signature");
     click(cx, "signature-1");
-    cx.simulate_keystrokes("cmd-w");
+    cx.simulate_keystrokes("secondary-w");
     cx.simulate_prompt_answer("Save Draft");
     wait_until_closed(cx).await;
     drop(view);
@@ -793,7 +808,7 @@ async fn tab_goes_round_the_fields_that_are_shown(cx: &mut TestAppContext) {
         cx.simulate_keystrokes("tab");
     }
     assert_eq!(seen, ["to", "subject", "body", "to"]);
-    cx.simulate_keystrokes("cmd-shift-c tab");
+    cx.simulate_keystrokes("secondary-shift-c tab");
     assert_eq!(focused(cx), Some("subject"));
     cx.simulate_keystrokes("shift-tab shift-tab shift-tab");
     assert_eq!(focused(cx), Some("body"));
@@ -802,7 +817,7 @@ async fn tab_goes_round_the_fields_that_are_shown(cx: &mut TestAppContext) {
     cx.simulate_input("- one");
     cx.simulate_keystrokes("tab");
     assert_eq!(focused(cx), Some("body"));
-    cx.simulate_keystrokes("shift-tab cmd-shift-8 tab");
+    cx.simulate_keystrokes("shift-tab secondary-shift-8 tab");
     cx.simulate_input("bo@example.com");
     cx.simulate_keystrokes("tab");
     assert_eq!(focused(cx), Some("to"));
@@ -931,7 +946,7 @@ async fn files_are_picked_with_a_shortcut_and_removed_with_the_mouse_or_keys(
     let folder = Folder::new("pick");
     let (view, _provider, core, cx) = open_filled(cx, "bo@example.com,", "Lunch").await;
     let can_send = |cx: &mut VisualTestContext| view.read_with(cx, |view, cx| view.can_send(cx));
-    cx.simulate_keystrokes("cmd-shift-a");
+    cx.simulate_keystrokes("secondary-shift-a");
     assert!(!can_send(cx), "the message may still get a file");
     cx.cx.simulate_path_prompt_response(|options| {
         assert!(options.files && options.multiple && !options.directories);

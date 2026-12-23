@@ -977,7 +977,7 @@ mod tests {
         cx.run_until_parked();
         assert!(cx.debug_bounds("draft-1").is_none(), "only in Drafts");
 
-        cx.simulate_keystrokes("cmd-4");
+        cx.simulate_keystrokes("secondary-4");
         wait_for_threads(cx, &store, 0).await;
         // One saved later shows up by itself.
         block_on(core.compose().save_draft(None, draft)).unwrap();

@@ -229,10 +229,10 @@ mod tests {
         click(cx, "accounts");
         cx.simulate_keystrokes("escape");
         for (keys, label) in [
-            ("cmd-4", "Drafts"),
-            ("cmd-3", "Important"),
-            ("cmd-2", "Sent"),
-            ("cmd-1", "Inbox"),
+            ("secondary-4", "Drafts"),
+            ("secondary-3", "Important"),
+            ("secondary-2", "Sent"),
+            ("secondary-1", "Inbox"),
         ] {
             cx.simulate_keystrokes(keys);
             assert_eq!(title(cx, &store).as_deref(), Some(label));
@@ -296,7 +296,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
 
-        cx.simulate_keystrokes("cmd-a");
+        cx.simulate_keystrokes("secondary-a");
         cx.simulate_input("Trips");
         assert!(!shown(cx, "new-label-error"), "typing clears it");
         cx.simulate_keystrokes("enter");
@@ -319,7 +319,7 @@ mod tests {
         cx.update(|window, _| window.activate_window());
         assert!(foreground(cx));
         // The new window takes over from this one.
-        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_keystrokes("secondary-n");
         assert!(foreground(cx));
         cx.update(|window, _| window.activate_window());
         assert!(foreground(cx));
@@ -380,7 +380,7 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(windows(cx), 2);
 
-        cx.simulate_keystrokes("cmd-n");
+        cx.simulate_keystrokes("secondary-n");
         cx.run_until_parked();
         assert_eq!(windows(cx), 3);
     }
@@ -389,7 +389,7 @@ mod tests {
     async fn a_store_error_shows_at_the_bottom(cx: &mut TestAppContext) {
         start(cx, core_with(FailingSettings::writes()));
         let (root, cx) = cx.add_window_view(RootView::new);
-        cx.simulate_keystrokes("cmd-shift-l");
+        cx.simulate_keystrokes("secondary-shift-l");
         cx.condition(&root, |root, _| root.last_message.is_some())
             .await;
     }
