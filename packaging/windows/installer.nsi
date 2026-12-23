@@ -41,19 +41,35 @@ VIAddVersionKey "LegalCopyright" ""
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+; An antivirus program holds a new file for a moment, so whatever touches one is tried for 5 seconds.
+!macro DeleteFile FILE
+  ${For} $1 1 20
+    Delete "${FILE}"
+    ${Unless} ${FileExists} "${FILE}"
+      ${Break}
+    ${EndUnless}
+    Sleep 250
+  ${Next}
+!macroend
+
 ; Windows keeps the file of a running program from being written to or deleted.
 !macro WaitUntilClosed
   ${If} ${FileExists} "$INSTDIR\Paperplane.exe"
     retry:
-    ClearErrors
-    FileOpen $0 "$INSTDIR\Paperplane.exe" a
-    ${If} ${Errors}
-      MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION \
-        "Paperplane is open. Close it, then choose Retry." /SD IDCANCEL IDRETRY retry
-      SetErrorLevel 2
-      Quit
-    ${EndIf}
-    FileClose $0
+    ${For} $1 1 20
+      ClearErrors
+      FileOpen $0 "$INSTDIR\Paperplane.exe" a
+      ${Unless} ${Errors}
+        FileClose $0
+        Goto closed
+      ${EndUnless}
+      Sleep 250
+    ${Next}
+    MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION \
+      "Paperplane is open. Close it, then choose Retry." /SD IDCANCEL IDRETRY retry
+    SetErrorLevel 2
+    Quit
+    closed:
   ${EndIf}
 !macroend
 
@@ -81,12 +97,20 @@ Section
     SetErrorLevel 2
     Abort "Paperplane could not be copied."
   ${EndIf}
-  Delete "$INSTDIR\Paperplane.exe"
-  Rename "$INSTDIR\Paperplane.new" "$INSTDIR\Paperplane.exe"
-  ${If} ${Errors}
+  !insertmacro DeleteFile "$INSTDIR\Paperplane.exe"
+  ${For} $1 1 20
+    ClearErrors
+    Rename "$INSTDIR\Paperplane.new" "$INSTDIR\Paperplane.exe"
+    ${Unless} ${Errors}
+      ${Break}
+    ${EndUnless}
+    Sleep 250
+  ${Next}
+  ${Unless} ${FileExists} "$INSTDIR\Paperplane.exe"
+  ${OrIf} ${FileExists} "$INSTDIR\Paperplane.new"
     SetErrorLevel 2
     Abort "The old version could not be replaced."
-  ${EndIf}
+  ${EndUnless}
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$SMPROGRAMS\Paperplane.lnk" "$INSTDIR\Paperplane.exe"
@@ -105,9 +129,15 @@ Section
 SectionEnd
 
 Section "Uninstall"
+  ; A folder cannot be deleted while it is the current one.
+  SetOutPath "$TEMP"
   Delete "$SMPROGRAMS\Paperplane.lnk"
-  Delete "$INSTDIR\Paperplane.exe"
-  Delete "$INSTDIR\Uninstall.exe"
+  !insertmacro DeleteFile "$INSTDIR\Paperplane.exe"
+  ${If} ${FileExists} "$INSTDIR\Paperplane.exe"
+    SetErrorLevel 2
+    Abort "Paperplane could not be deleted."
+  ${EndIf}
+  !insertmacro DeleteFile "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "${UNINSTALL_KEY}"
 SectionEnd

@@ -97,7 +97,11 @@ if ($code -ne 0) { Fail "Installing over the old version ended with code $code."
 # The uninstaller goes on in a copy of itself, so waiting for the process is not enough.
 Start-Process (Join-Path $folder 'Uninstall.exe') '/S' -Wait
 $removed = Wait-Until 30 { -not ((Test-Path $folder) -or (Test-Path $shortcut) -or (Test-Path $entry)) }
-if (-not $removed) { Fail 'The uninstaller left something behind.' }
+if (-not $removed) {
+    $left = @($folder, $shortcut, $entry | Where-Object { Test-Path $_ }) +
+        @(Get-ChildItem $folder -ErrorAction Ignore | ForEach-Object Name)
+    Fail "The uninstaller left $($left -join ', ')."
+}
 if (-not (Test-Path (Join-Path $data 'Paperplane' 'data' 'paperplane.db'))) {
     Fail 'The uninstaller deleted the mail.'
 }
