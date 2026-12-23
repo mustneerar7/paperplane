@@ -19,8 +19,8 @@
 - Leave `RUSTFLAGS` unset in CI, since that variable replaces the setting instead of adding to it.
 
 ### 2. Check
-- Add a `windows` job to `ci.yml` that builds, checks and tests the app, and keeps the `.exe`.
-- Keep the `.exe` before the checks and tests, so there is one to try even when one fails.
+- Add two jobs to `ci.yml`: `windows` runs the lints and tests, and `windows-app` builds and checks the `.exe`.
+- Keep the `.exe` before checking it, so there is one to try even when the check fails.
 - After the release build in CI, list what the program needs with `dumpbin /dependents`.
 - Fail when the list has `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` or `MSVCP140.dll`.
 - Libraries that come with Windows, such as `KERNEL32.dll` and `d3d11.dll`, are fine.
