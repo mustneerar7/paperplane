@@ -1,5 +1,7 @@
 //! Paperplane binary: wires core, db, gmail, secrets and ui together.
 #![cfg_attr(test, allow(clippy::unwrap_used))]
+// Or Windows opens a console beside the app. `cargo run` keeps it, to show the log.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod instance;
 mod logging;
