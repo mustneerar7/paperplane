@@ -26,7 +26,7 @@ Paperplane is free software under the [GNU General Public License](LICENSE), ver
 version. You may use, study, change and share it. If you distribute it, changed or not, you must
 offer the source code under the same license. It comes without any warranty.
 
-Forks need their own name and icon, and must credit Paperplane: see [Name and credit](TRADEMARKS.md).
+Forks need their own name and icon, and must credit Paperplane: see [Name and credit](NAME-AND-CREDIT.md).
 
 The fonts [Inter](crates/ui/assets/fonts/inter/OFL.txt) and
 [Raleway](crates/ui/assets/fonts/raleway/OFL.txt), and the
