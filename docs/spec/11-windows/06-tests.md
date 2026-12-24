@@ -39,7 +39,7 @@
 - An old port file, with nobody listening, ends the second copy within its 4 seconds.
 
 ### 6. The finished program
-- `scripts/check-windows.ps1` runs the installer in CI and in every release.
+- `scripts/check-windows.ps1` runs the installer in every release.
 - The app opens its window without a console, a second start ends with code 0, and closing the window ends it with code 0.
 - The installer refuses to replace the app while it is open, and replaces it when it is closed.
 - Uninstalling removes the app and keeps the mail.

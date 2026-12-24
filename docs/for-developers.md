@@ -52,9 +52,8 @@ Each release has `Paperplane-<version>-x86_64-setup.exe`. It installs for the cu
 admin rights, and running a newer one updates the app. It is not signed, so Windows may warn when it
 is opened: choose **More info**, then **Run anyway**.
 
-Each pull request builds an installer too: open its CI run and download the file at the bottom. That
-app has no Google client, so put a `google-client.toml` in
-`%LOCALAPPDATA%\paperplane\Paperplane\config` to sign in.
+Pull requests do not build it. To try one before a release, run the Release workflow by hand, which
+publishes nothing, and download the installer at the bottom of the run.
 
 Uninstalling keeps the mail in `%LOCALAPPDATA%\paperplane`, and the sign-in in the Credential
 Manager.
@@ -67,6 +66,7 @@ On Windows, with PowerShell 7.4 or later:
 scripts\build-windows.ps1 -WithoutGoogle   # writes dist\Paperplane-<version>-x86_64-setup.exe
 ```
 
+That app needs a `google-client.toml` in `%LOCALAPPDATA%\paperplane\Paperplane\config` to sign in.
 Without `-WithoutGoogle` it builds in the Google client from the environment, like a release.
 `scripts\check-windows.ps1 <installer>` installs, starts and uninstalls the app, so it only runs on
 a PC that does not have Paperplane.
@@ -113,9 +113,11 @@ Windows.
    About draws headings, lists, links and bold text, but no images.
 2. Give the pull request the `release` label, and merge it.
 
-The Release workflow then runs the same lints and tests as CI (`checks.yml`). If they pass, it builds
-and checks both apps, signs the feed, tests it and the DMG with the updater's own code, and
+CI tests the pull request, and the Release workflow does not repeat that. It checks that CI passed,
+builds and checks both apps, signs the feed, tests it and the DMG with the updater's own code, and
 publishes. A failure at any stage ends the release. A merge without the label publishes nothing.
+
+Update the branch before you merge if `main` has moved, as CI only tested it with the older `main`.
 
 - If you forgot the label or the notes, add them to the merged pull request, then choose
   **Re-run all jobs** on the merge's Release run.
