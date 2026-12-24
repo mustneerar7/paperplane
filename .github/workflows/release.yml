@@ -6,7 +6,10 @@ name: Release
 # A run by hand from the Actions tab is a rehearsal: it does everything except publish, and
 # keeps the apps as artifacts.
 #
-# Plan → Format → Lint and test on both systems → Build both apps → Sign → Verify → Publish
+# Plan → Build both apps → Sign → Verify → Publish
+#
+# CI has already formatted, linted and tested the code in the pull request, and Plan stops the
+# release if that did not pass.
 on:
   workflow_dispatch:
   push:
@@ -18,8 +21,8 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
-# Actions are pinned to a commit, and the jobs that build the apps use no cache, so that no one
-# else can change what goes into a release.
+# Actions are pinned to a commit, so that no one else can change what goes into a release. The one
+# cache is for the Windows build: only runs on `main` can write what a release reads.
 jobs:
   plan:
     name: Plan
@@ -28,6 +31,7 @@ jobs:
     permissions:
       pull-requests: read
       contents: read
+      actions: read
     outputs:
       release: ${{ steps.plan.outputs.release }}
     steps:
@@ -52,6 +56,13 @@ jobs:
             echo "The pull request has no release label, so there is no release."
             exit 0
           fi
+          head=$(jq -r .head.sha pull.json)
+          ci=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=pull_request&head_sha=$head" \
+            --jq '.workflow_runs | first | .conclusion // .status // "missing"')
+          if [ "$ci" != success ]; then
+            echo "::error::CI of the pull request is \"$ci\". Once it has passed, run this again."
+            exit 1
+          fi
           jq -r '.body // ""' pull.json | tr -d '\r' |
             awk 'found { print } /^#+ Release notes *$/ { found = 1 }' >notes.md
           if ! grep -q '[^[:space:]]' notes.md; then
@@ -71,15 +82,10 @@ jobs:
           name: notes
           path: notes.md
 
-  checks:
-    name: Checks
-    needs: plan
-    if: github.event_name == 'workflow_dispatch' || needs.plan.outputs.release == 'true'
-    uses: ./.github/workflows/checks.yml
-
   build-mac:
     name: Build Mac app
-    needs: [plan, checks]
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' || needs.plan.outputs.release == 'true'
     runs-on: macos-latest
     timeout-minutes: 45
     outputs:
@@ -134,7 +140,8 @@ jobs:
 
   build-windows:
     name: Build Windows installer
-    needs: [plan, checks]
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' || needs.plan.outputs.release == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -150,6 +157,16 @@ jobs:
         if: needs.plan.outputs.release == 'true'
         with:
           name: notes
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-app-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: windows-app-
 
       # It gets no update settings. The feed has no file for Windows, so an updater would always
       # say that the app is up to date.
@@ -170,6 +187,15 @@ jobs:
           path: dist/*.exe
           archive: false
           if-no-files-found: error
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
 
   # The only job that sees the signing key. It runs nothing from this repository and no action
   # other than GitHub's own, so that no code of ours or of a dependency can read the key.

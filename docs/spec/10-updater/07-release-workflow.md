@@ -21,8 +21,8 @@
 - A run by hand is a rehearsal, which does everything except publish.
 
 ### 2. Build
-- First run the lints and tests of `checks.yml`, which CI runs too, and build nothing if they fail.
-- Then run one job per target: `build-mac` makes the DMG, and `build-windows` the installer.
+- Build nothing unless the pull request's CI passed, and do not repeat its lints and tests.
+- Run one job per target: `build-mac` makes the DMG, and `build-windows` the installer.
 - The Windows app is not in the feed and has no updater until the rest of [step 09](09-windows-installer.md) is done.
 - Give each job the Google client and the release notes, and the Mac's also the updater's variables.
 - `scripts/release-feed.sh` checks that the app has the right version, and has the feed and the keys built in.
@@ -44,7 +44,8 @@
 
 ### 5. Safety in a public repository
 - Never use `pull_request_target`, so code from a fork never runs with secrets.
-- Pin every action to a commit hash, and restore no cache in a job that builds an app.
+- Pin every action to a commit hash.
+- The Windows build may restore a cache, which only runs on `main` can write, as it takes twice as long without one.
 - Protect `main` with a ruleset that asks for a pull request and passing CI.
 - Protect `v*` tags with a ruleset, so a published one cannot move.
 - Move the signing secrets to an environment named `release` that only `main` can use.

@@ -19,7 +19,7 @@
 - Leave `RUSTFLAGS` unset in CI, since that variable replaces the setting instead of adding to it.
 
 ### 2. Check
-- Run the lints and tests on Windows in `checks.yml`, and build and check the installer in the `build-windows` job of `ci.yml`, once they pass.
+- Run the tests on Windows in `ci.yml`, and also build and check the installer there when a pull request could change it.
 - Keep the installer before checking it, so there is one to try even when the check fails.
 - After the release build in CI, list what the program needs with `dumpbin /dependents`.
 - Fail when the list has `VCRUNTIME140.dll`, `VCRUNTIME140_1.dll` or `MSVCP140.dll`.

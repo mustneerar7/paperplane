@@ -33,6 +33,10 @@ cargo build --release --locked -p paperplane
 
 $app = (Resolve-Path target\release\paperplane.exe).Path
 $version = (Get-Item $app).VersionInfo.ProductVersion
+$commits = git rev-list --count HEAD
+if (-not $version.EndsWith(".$commits")) {
+    throw "The app is version $version, but there are $commits commits."
+}
 $null = New-Item -ItemType Directory -Force dist
 $installer = Join-Path (Resolve-Path dist).Path "Paperplane-$version-x86_64-setup.exe"
 & "$nsis\makensis.exe" -V2 -WX "-DVERSION=$version" "-DAPP=$app" "-DOUT=$installer" `

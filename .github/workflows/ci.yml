@@ -1,12 +1,28 @@
 name: CI
 
+# Tests what a merge would put on `main`. The Release workflow does not repeat that: it asks
+# whether this passed.
+#
+# On `main` it only runs when the caches there are out of date, as every pull request starts from
+# them. Each job saves its cache before the tests, so a failed one does not cost the next its start.
 on:
+  pull_request:
   push:
     branches: [main]
-  pull_request:
+    paths:
+      - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain.toml
+      - .cargo/**
+      - .github/workflows/ci.yml
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
 
 # A new push to a pull request ends the run of the one before.
 concurrency:
@@ -14,17 +30,138 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  checks:
-    name: Checks
-    uses: ./.github/workflows/checks.yml
+  format:
+    name: Format
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      installer: ${{ steps.changes.outputs.installer }}
+    steps:
+      # The merge commit and its parents, to see what the pull request changes.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Install pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      # Core must stay free of UI and SQL; fail if gpui or diesel enter its tree.
+      - name: Guard core boundary
+        run: |
+          tree=$(cargo tree --locked -p paperplane-core --prefix none)
+          if echo "$tree" | grep -E '^(gpui|diesel)'; then
+            echo "paperplane-core must not depend on gpui or diesel" >&2
+            exit 1
+          fi
+
+      # Building the installer takes longer than all the tests, and a release does it anyway.
+      - name: See whether the installer could change
+        id: changes
+        if: github.event_name == 'pull_request'
+        run: |
+          git diff --name-only HEAD^1 HEAD >changed
+          cat changed
+          if grep -qE '^(packaging/windows/|scripts/(build|check)-windows\.ps1$|crates/app/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/)' changed; then
+            echo "installer=true" >>"$GITHUB_OUTPUT"
+          fi
+
+  mac:
+    name: Lint and test (Mac)
+    needs: format
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-tests-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: macos-tests-
+
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Build tests
+        run: cargo test --locked --workspace --no-run
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      # Tests may reach localhost only, so none can talk to Google or anything else online.
+      - name: Test, offline
+        timeout-minutes: 10
+        run: |
+          sandbox-exec -p '(version 1)(allow default)(deny network-outbound)
+            (allow network-outbound (remote ip "localhost:*"))
+            (allow network-outbound (remote unix-socket))' \
+            cargo test --locked --workspace --offline --no-fail-fast
+
+  # Not linted: a second compile of everything, for the few lines that only Windows has.
+  windows:
+    name: Test (Windows)
+    needs: format
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-tests-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: windows-tests-
+
+      - name: Build tests
+        run: cargo test --locked --workspace --no-run
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+      - name: Test
+        timeout-minutes: 10
+        run: cargo test --locked --workspace --no-fail-fast
 
   build-windows:
     name: Build Windows installer
-    needs: checks
+    needs: format
+    if: needs.format.outputs.installer == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
-    env:
-      CARGO_TERM_COLOR: always
     steps:
       # The version ends with the number of commits, so it needs all of them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -42,7 +179,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: windows-app-${{ hashFiles('**/Cargo.lock') }}
+          key: windows-app-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: windows-app-
 
       - name: Build the installer
