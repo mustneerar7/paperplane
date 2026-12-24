@@ -8,7 +8,7 @@ version = "0.1.0"
 edition = "2024"
 # Raise together with rust-toolchain.toml whenever GPUI needs a newer compiler.
 rust-version = "1.100"
-license = "MIT OR Apache-2.0"
+license = "GPL-3.0-or-later"
 
 # One version per crate for the whole workspace; members write `name.workspace = true`.
 # Cargo warns about unused workspace dependencies, so each step adds its own as it starts using
