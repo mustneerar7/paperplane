@@ -1,5 +1,7 @@
 name: CI
 
+# Format → Lint → Test on both systems, and build the Windows installer if it could change
+#
 # Tests what a merge would put on `main`. The Release workflow does not repeat that: it asks
 # whether this passed.
 #
@@ -69,9 +71,46 @@ jobs:
             echo "installer=true" >>"$GITHUB_OUTPUT"
           fi
 
-  mac:
-    name: Lint and test (Mac)
+  # Only on the Mac: on Windows it is a second compile of everything, for the few lines that only
+  # Windows has.
+  lint:
+    name: Lint
     needs: format
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-lint-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: macos-lint-
+
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  mac:
+    name: Test (Mac)
+    needs: lint
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -91,9 +130,6 @@ jobs:
             target
           key: macos-tests-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: macos-tests-
-
-      - name: Lint
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Build tests
         run: cargo test --locked --workspace --no-run
@@ -116,10 +152,9 @@ jobs:
             (allow network-outbound (remote unix-socket))' \
             cargo test --locked --workspace --offline --no-fail-fast
 
-  # Not linted: a second compile of everything, for the few lines that only Windows has.
   windows:
     name: Test (Windows)
-    needs: format
+    needs: lint
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -158,7 +193,7 @@ jobs:
 
   build-windows:
     name: Build Windows installer
-    needs: format
+    needs: [format, lint]
     if: needs.format.outputs.installer == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
