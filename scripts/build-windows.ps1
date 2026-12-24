@@ -2,7 +2,7 @@
 # Builds dist\Paperplane-<version>-x86_64-setup.exe, the Windows installer. The Google client comes
 # from the environment. NSIS, which makes the installer, is downloaded into target\ once.
 #
-# -WithoutGoogle builds an app that needs a google-client.toml to sign in, as CI does.
+# -WithoutGoogle builds an app that needs a google-client.toml to sign in.
 param([switch]$WithoutGoogle)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true

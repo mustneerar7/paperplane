@@ -1,9 +1,9 @@
 name: CI
 
-# Format → Lint → Test on both systems, and build the Windows installer if it could change
+# Format → Lint → Test on both systems
 #
 # Tests what a merge would put on `main`. The Release workflow does not repeat that: it asks
-# whether this passed.
+# whether this passed, and builds the apps.
 #
 # On `main` it only runs when the caches there are out of date, as every pull request starts from
 # them. Each job saves its cache before the tests, so a failed one does not cost the next its start.
@@ -36,13 +36,9 @@ jobs:
     name: Format
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    outputs:
-      installer: ${{ steps.changes.outputs.installer }}
     steps:
-      # The merge commit and its parents, to see what the pull request changes.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
           persist-credentials: false
 
       - name: Install pinned toolchain
@@ -58,17 +54,6 @@ jobs:
           if echo "$tree" | grep -E '^(gpui|diesel)'; then
             echo "paperplane-core must not depend on gpui or diesel" >&2
             exit 1
-          fi
-
-      # Building the installer takes longer than all the tests, and a release does it anyway.
-      - name: See whether the installer could change
-        id: changes
-        if: github.event_name == 'pull_request'
-        run: |
-          git diff --name-only HEAD^1 HEAD >changed
-          cat changed
-          if grep -qE '^(packaging/windows/|scripts/(build|check)-windows\.ps1$|crates/app/|\.cargo/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/)' changed; then
-            echo "installer=true" >>"$GITHUB_OUTPUT"
           fi
 
   # Only on the Mac: on Windows it is a second compile of everything, for the few lines that only
@@ -190,51 +175,3 @@ jobs:
       - name: Test
         timeout-minutes: 10
         run: cargo test --locked --workspace --no-fail-fast
-
-  build-windows:
-    name: Build Windows installer
-    needs: [format, lint]
-    if: needs.format.outputs.installer == 'true'
-    runs-on: windows-latest
-    timeout-minutes: 60
-    steps:
-      # The version ends with the number of commits, so it needs all of them.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Install pinned toolchain
-        run: rustup show active-toolchain || rustup toolchain install
-
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: cache
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: windows-app-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: windows-app-
-
-      - name: Build the installer
-        run: scripts/build-windows.ps1 -WithoutGoogle
-
-      # Before the check, so there is an app to try even when it fails.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          path: dist/*.exe
-          archive: false
-          if-no-files-found: error
-
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.cache.outputs.cache-hit != 'true'
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-
-      - name: Check the installer and the app
-        run: scripts/check-windows.ps1 (Get-Item dist/*.exe)
