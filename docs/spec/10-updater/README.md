@@ -57,14 +57,13 @@
 ## Delivery order
 - First steps 01 to 05 and step 07, which give a version that announces updates and links to them.
 - Step 07 comes this early because it publishes the feed, and it needs no Apple account.
-- Then steps 06 and 08, after which macOS installs updates, but only once we have a lasting signature.
-- Steps 09 and 10 wait for a working build on each system, and not for steps 06 and 08.
+- Then steps 08 and 09, after which macOS and Windows install updates, without a certificate.
+- Step 06 follows when enough people use the app to pay for one.
+- Step 10 waits for a working build on Linux.
 - Step 11's tests are written with the step they cover.
-- Users of 0.1.87 and earlier install the first version with an updater by hand.
+- Users of 0.1.133 and earlier install the first version that updates itself by hand.
 
 ## Open questions
-- Is a self-signed certificate enough for macOS to install updates, as step 06 asks?
-- Does macOS's App Management protection let the app replace its own bundle without a prompt?
 - Should Windows install on a normal quit too, when signing out of Windows could cut it short?
 - Which certificate signs the Windows installer, and does it stop the SmartScreen warning?
 - Do we want Intel Macs, which only need one more build and one more entry in the feed?

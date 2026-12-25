@@ -35,13 +35,14 @@
 ### 4. macOS installer
 - Swapping two small fake bundles in a temporary folder leaves the new one in place.
 - When the second rename fails, the old bundle is back.
-- Archives with `..`, an absolute path or a link out of the bundle are refused.
-- An ad hoc signed bundle fails the check, and so does a wrong version.
+- A bundle with a wrong version is refused, and so is one whose program does not start.
+- The new version gets the sign-ins, and a program that hangs is stopped.
 - A translocated path and a read-only folder give `AnnouncesOnly`.
 
 ### 5. Linux and Windows installers
 - Replacing a fake AppImage keeps its name and permissions.
 - The Windows installer's arguments are right with and without a restart.
+- `scripts/check-windows.ps1` updates the running app on GitHub's Windows, and checks that it opens again.
 
 ### 6. UI
 - Using `TestAppContext`, each `UpdateState` shows its own text and buttons in About.

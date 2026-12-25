@@ -16,7 +16,12 @@ mod test_util;
 mod updater;
 
 pub use config::{ConfigError, UpdateConfig};
+pub use install::SignIns;
 pub use updater::ReleaseUpdater;
+
+/// Starts the app only to save the sign-ins on its standard input as its own, one per line. The
+/// version before runs it like this while it updates, so every later version has to know it.
+pub const TAKE_OVER: &str = "--take-over";
 
 use paperplane_core::CoreError;
 

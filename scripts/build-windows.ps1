@@ -42,3 +42,15 @@ $installer = Join-Path (Resolve-Path dist).Path "Paperplane-$version-x86_64-setu
 & "$nsis\makensis.exe" -V2 -WX "-DVERSION=$version" "-DAPP=$app" "-DOUT=$installer" `
     packaging\windows\installer.nsi
 Write-Output "Built $installer"
+
+# The installer's part of the feed. The Release workflow adds it to the one of the Mac app.
+if ($env:PAPERPLANE_UPDATE_FEED) {
+    $releases = "https://github.com/$env:GITHUB_REPOSITORY/releases"
+    @{
+        'windows-x86_64' = @{
+            url = "$releases/download/v$version/$(Split-Path -Leaf $installer)"
+            size = (Get-Item $installer).Length
+            sha256 = (Get-FileHash -Algorithm SHA256 $installer).Hash.ToLower()
+        }
+    } | ConvertTo-Json | Set-Content dist\windows.json
+}

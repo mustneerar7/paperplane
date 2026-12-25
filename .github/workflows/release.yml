@@ -144,6 +144,9 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || needs.plan.outputs.release == 'true'
     runs-on: windows-latest
     timeout-minutes: 60
+    env:
+      PAPERPLANE_UPDATE_FEED: ${{ vars.PAPERPLANE_UPDATE_FEED }}
+      PAPERPLANE_UPDATE_KEYS: ${{ vars.PAPERPLANE_UPDATE_KEYS }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -168,8 +171,6 @@ jobs:
           key: windows-app-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: windows-app-
 
-      # It gets no update settings. The feed has no file for Windows, so an updater would always
-      # say that the app is up to date.
       - name: Build the installer
         env:
           PAPERPLANE_GOOGLE_CLIENT_ID: ${{ secrets.PAPERPLANE_GOOGLE_CLIENT_ID }}
@@ -186,6 +187,12 @@ jobs:
         with:
           path: dist/*.exe
           archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-feed
+          path: dist/windows.json
           if-no-files-found: error
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -208,7 +215,13 @@ jobs:
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: feed
+          pattern: "{feed,windows-feed}"
+          merge-multiple: true
+
+      - name: Put both apps in one feed
+        run: |
+          jq -s '.[0].platforms += .[1] | .[0]' latest.json windows.json >both.json
+          mv both.json latest.json
 
       - name: Install minisign
         run: |
@@ -258,7 +271,7 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: "{*.dmg,signed-feed}"
+          pattern: "{*.dmg,*.exe,signed-feed}"
           path: release
           merge-multiple: true
 
@@ -331,7 +344,7 @@ jobs:
           1. Download \`Paperplane-$VERSION-x86_64-setup.exe\` below and open it. It needs no admin rights.
           2. The installer is not signed, so Windows may warn about it. Choose **More info**, then **Run anyway**.
 
-          This is an early version for 64-bit Windows 10 or later. It does not look for updates: to get a new version, run its installer over the old one.
+          This is an early version for 64-bit Windows 10 or later.
           EOF
           gh release create "v$VERSION" release/* --target "$GITHUB_SHA" --latest \
             --title "Paperplane $VERSION" --notes-file notes.md

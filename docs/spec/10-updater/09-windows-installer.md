@@ -11,9 +11,9 @@
 - The app opens again by itself after "Restart to update".
 
 ## What exists
-- `packaging/windows/installer.nsi` does part 2 below and `/S`, and `scripts/build-windows.ps1` builds it.
-- If the app is open, it asks the user to close it, and with `/S` it gives up.
-- Missing are `/PID`, `/RELAUNCH`, everything in the app itself, and signing.
+- `packaging/windows/installer.nsi` does parts 2 and 3, and `scripts/build-windows.ps1` builds it.
+- `crates/updater/src/install/windows.rs` does parts 4 to 6.
+- Only signing is missing.
 
 ## Algorithm
 
@@ -30,8 +30,9 @@
 
 ### 3. Options
 - `/S` is NSIS's own silent mode.
-- `/PID=<id>` waits up to 30 seconds for that process to end, and then gives up without changing anything.
-- `/RELAUNCH` starts the app at the end.
+- `/UPDATE` waits up to 30 seconds for the app to close, and then gives up without changing anything.
+- It needs no process id, since Windows refuses to write to the file of a running program.
+- `/RELAUNCH` starts the app at the end, and the old version if the update failed.
 - Unpack beside the installed files first, and swap by renaming, so a failure leaves the old version.
 
 ### 4. Staging
@@ -39,8 +40,8 @@
 - When signing is set up, also check its Authenticode signature and publisher.
 
 ### 5. Installing
-- `install` starts the installer with `/S`, this process's id and, for a restart, `/RELAUNCH`.
-- Start it detached, so it outlives the app.
+- `install` starts the installer with `/S`, `/UPDATE` and, for a restart, `/RELAUNCH`.
+- It outlives the app, since Windows does not end a child with its parent.
 - `restart_path()` gives `None`, since the installer opens the app.
 - A second copy of the app keeps the files locked, so the installer gives up and the next check tries again.
 

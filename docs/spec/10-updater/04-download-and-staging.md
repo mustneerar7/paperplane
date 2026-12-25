@@ -29,8 +29,8 @@
 ### 3. Staging
 - Hand the checked file to this system's installer, which unpacks and checks it further.
 - An `Installer` has `support()` and `stage(file, update)`, which answers with a `StagedUpdate`.
-- Until steps 08 to 10, every system uses `ByHand`, which announces only.
-- The later installers are `macos.rs`, `windows.rs` and `linux.rs`, behind `cfg(target_os)`.
+- The installers are `install/macos.rs` and `install/windows.rs`, and `linux.rs` comes with step 10.
+- Where none of them applies, `ByHand` announces only.
 - Run this work with `spawn_blocking`, since it is all disk access.
 
 ### 4. When the app cannot replace itself

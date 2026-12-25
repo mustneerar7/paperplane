@@ -73,6 +73,8 @@ fastrand = "2"
 # Updates.
 # Only verifies, so the app holds no code that could sign a release.
 minisign-verify = "0.3"
+# Whether the app may replace itself where it is.
+rustix = { version = "1", features = ["fs"] }
 
 # The icon and version of the Windows app. GPUI uses it too.
 embed-resource = "3.0"
@@ -92,6 +94,8 @@ unicode-segmentation = "1.14"
 toml = "1"
 # The default `v1` feature keeps the classic `Entry` API on the native macOS Keychain store.
 keyring = "4.2"
+# Lists what the app saved in the Keychain, without a prompt. The version keyring uses.
+security-framework = "3.7"
 
 # AppKit, for what GPUI does not offer of a window: the send-off's has no shadow and lets
 # clicks through. The versions GPUI builds with, so nothing new is compiled.

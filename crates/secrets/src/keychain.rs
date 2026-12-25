@@ -11,7 +11,7 @@ const SERVICE: &str = "dev.paperplane.Paperplane";
 
 #[derive(Debug, Clone)]
 pub struct KeychainSecretStore {
-    service: String,
+    pub(crate) service: String,
 }
 
 impl KeychainSecretStore {
@@ -54,6 +54,15 @@ impl SecretStore for KeychainSecretStore {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn delete(&self, account: AccountId) -> CoreResult<()> {
+        self.delete_from_any_build(account).map_err(|e| {
+            let e = Error::PlatformFailure(Box::new(e));
+            keychain_error("delete", account, &e)
+        })
+    }
+
+    #[cfg(not(target_os = "macos"))]
     fn delete(&self, account: AccountId) -> CoreResult<()> {
         match self
             .entry(account)
@@ -66,7 +75,7 @@ impl SecretStore for KeychainSecretStore {
 }
 
 /// The Keychain account name for an account's refresh token.
-fn user(account: AccountId) -> String {
+pub(crate) fn user(account: AccountId) -> String {
     format!("account:{}:refresh", account.get())
 }
 

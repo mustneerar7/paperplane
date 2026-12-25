@@ -87,11 +87,14 @@
 - cargo-packager-updater 0.2.3 checks minisign signatures, but its last release was in July 2025.
 - minisign-verify 0.3.2 only verifies, so the app contains no code that could sign.
 - The 0.1.87 release is signed ad hoc, and its designated requirement is the hash of that build.
-- We are not buying an Apple Developer ID for now, so macOS announces updates and does not install them.
+- We are not buying certificates until enough people use the app, and updates install without them.
 - GPUI 0.3's `App::restart` waits for the process to end, and then opens the path it was given.
 - GPUI 0.3 polls the quit hooks' futures after it drops the windows, and waits 200 ms for them.
-- Not yet checked: whether a self-signed release keeps its Keychain access on a Mac without the certificate.
-- Not yet checked: whether App Management on macOS 13 and later lets the app replace its own bundle.
+- Tested on macOS 27.3: the login Keychain refuses the next build of a self-signed app, as its partition list holds the build's hash.
+- Tested on macOS 27.3: any build may delete a Keychain item and save it again, without a prompt.
+- Tested on macOS 27.3: an app in `/Applications` replaces itself without a prompt, signed ad hoc or self-signed.
+- Not yet checked: the same for an app that came through a browser and "Open Anyway".
+- Microsoft calls self-signed certificates unsuitable for public distribution, so Windows gets none either.
 
 ## Windows (checked 2026-12-23)
 - These come from reading GPUI 0.3's source and from a type check on a Mac, and not from running on Windows.

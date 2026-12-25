@@ -37,12 +37,11 @@
 - Developer builds keep using the self-signed "Paperplane Development" certificate.
 
 ### 5. Until we have the certificate
-- We are not buying a Developer ID for now, as decided on 2026-12-22, so sections 1 to 4 wait.
-- `PAPERPLANE_APPLE_TEAM` stays empty, and macOS announces updates without installing them.
+- We buy one when enough people use the app, as decided on 2026-12-25, so sections 1 to 4 wait.
+- Updates install without it, because step 08 hands the sign-ins from one version to the next.
+- New users still have to choose "Open Anyway" once, and an update by hand still makes the Keychain ask.
 
-### 6. A self-signed certificate instead
-- An app signed with one certificate of our own keeps its identity across versions, as our developer builds do.
-- That may stop the Keychain prompt after each update, though the "Open Anyway" step stays for new users.
-- Test it on a second Mac without the certificate, by updating by hand between two versions signed with it.
-- If the Keychain stays quiet, sign releases with a certificate made for that, and keep its key in the `release` environment.
-- Step 08 could then check for that certificate in place of an Apple team, if App Management allows the swap.
+### 6. No self-signed certificate
+- We tested one on macOS 27.3, and the Keychain refused the next version all the same.
+- The Keychain stores the hash of the exact build, unless Apple issued the certificate.
+- The app can replace itself with and without one, so it would only be one more key to protect.

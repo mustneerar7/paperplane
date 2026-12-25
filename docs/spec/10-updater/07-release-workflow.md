@@ -23,8 +23,8 @@
 ### 2. Build
 - Build nothing unless the pull request's CI passed, and do not repeat its lints and tests.
 - Run one job per target: `build-mac` makes the DMG, and `build-windows` the installer.
-- The Windows app is not in the feed and has no updater until the rest of [step 09](09-windows-installer.md) is done.
-- Give each job the Google client and the release notes, and the Mac's also the updater's variables.
+- Give each job the Google client, the release notes and the updater's variables.
+- `scripts/build-windows.ps1` writes the installer's part of the feed, and the signing job adds it to the Mac's.
 - `scripts/release-feed.sh` checks that the app has the right version, and has the feed and the keys built in.
 - It then writes `latest.json` from the file's name, size and hash, and the notes.
 
@@ -36,6 +36,7 @@
 
 ### 4. Publishing
 - Run the updater's own checks on the signed feed and the files, from a local server and without any secrets.
+- Replace a small app with the one in the DMG, the way an installed app does it.
 - Refuse a version that is not newer than the latest release.
 - Attest every file with `actions/attest-build-provenance`, once the repository is public.
 - Create the tag and the release with all its files at once, and make it the latest.

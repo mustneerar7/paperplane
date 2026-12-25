@@ -4362,6 +4362,7 @@ version = "0.1.0"
 dependencies = [
  "keyring",
  "paperplane-core",
+ "security-framework",
  "tracing",
 ]
 
@@ -4394,6 +4395,7 @@ dependencies = [
  "minisign-verify",
  "paperplane-core",
  "reqwest",
+ "rustix",
  "semver",
  "serde",
  "serde_json",
