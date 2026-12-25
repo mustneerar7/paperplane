@@ -49,7 +49,7 @@ about 1 minute 45 seconds (334 crates) on an Apple M1 with 8 cores. Later builds
 ## Trying the Windows app
 
 Each release has `Paperplane-<version>-x86_64-setup.exe`. It installs for the current user, without
-admin rights, and running a newer one updates the app. It is not signed, so Windows may warn when it
+admin rights, and the app then updates itself. It is not signed, so Windows may warn when it
 is opened: choose **More info**, then **Run anyway**.
 
 Pull requests do not build it. To try one before a release, run the Release workflow by hand, which
@@ -112,6 +112,8 @@ Windows.
    page, where the workflow adds how to install, and in Settings → About under "What's new".
    About draws headings, lists, links and bold text, but no images.
 2. Give the pull request the `release` label, and merge it.
+
+Installed apps find the release within 6 hours, download it, and offer **Restart to update**.
 
 CI tests the pull request, and the Release workflow does not repeat that. It checks that CI passed,
 builds and checks both apps, signs the feed, tests it and the DMG with the updater's own code, and

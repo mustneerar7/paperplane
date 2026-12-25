@@ -4,6 +4,8 @@
 //! port, and `app` hands it to core.
 #![cfg_attr(test, allow(clippy::unwrap_used))]
 
+#[cfg(target_os = "macos")]
+mod hand_over;
 mod keychain;
 
 pub use keychain::KeychainSecretStore;

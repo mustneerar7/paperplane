@@ -10,7 +10,7 @@ use paperplane_core::{
 use crate::config::UpdateConfig;
 use crate::download::download;
 use crate::feed::{Release, ReleaseFeed};
-use crate::install::{ByHand, Installer};
+use crate::install::{Installer, SignIns, for_this_app};
 
 /// Core's [`Updater`], on the releases of this repository.
 pub struct ReleaseUpdater {
@@ -24,9 +24,15 @@ pub struct ReleaseUpdater {
 impl ReleaseUpdater {
     /// `version` is the one of the running app. Everything in `folder` is deleted: downloads
     /// go there, and one left from the last run was not installed.
-    pub fn new(config: UpdateConfig, version: &str, folder: PathBuf) -> CoreResult<Self> {
+    pub fn new(
+        config: UpdateConfig,
+        version: &str,
+        folder: PathBuf,
+        sign_ins: SignIns,
+    ) -> CoreResult<Self> {
         let feed = ReleaseFeed::new(config, version)?;
-        Ok(Self::with(feed, folder, Arc::new(ByHand)))
+        let installer = for_this_app(&folder, sign_ins);
+        Ok(Self::with(feed, folder, installer))
     }
 
     fn with(feed: ReleaseFeed, folder: PathBuf, installer: Arc<dyn Installer>) -> Self {
@@ -263,7 +269,8 @@ mod tests {
         std::fs::create_dir_all(folder.join("old")).unwrap();
         std::fs::write(folder.join("old/app"), "old").unwrap();
         let config = releases.config();
-        let updater = ReleaseUpdater::new(config, "0.1.87", folder.clone()).unwrap();
+        let sign_ins: SignIns = Arc::new(String::new);
+        let updater = ReleaseUpdater::new(config, "0.1.87", folder.clone(), sign_ins).unwrap();
         assert!(!folder.exists() && dir.path().exists());
         assert_eq!(updater.support(), UpdateSupport::AnnouncesOnly);
     }
@@ -281,18 +288,26 @@ mod tests {
         let server = releases.server.uri();
         let keys = var("PAPERPLANE_RELEASE_KEYS");
         let config = UpdateConfig::new(&format!("{server}{FEED_PATH}"), &keys).unwrap();
-        let mut feed = ReleaseFeed::over_http(config, "0.0.0");
-        TARGET.clone_into(&mut feed.system.target);
-        let mut release = feed.latest().await.unwrap().unwrap();
+        for target in [TARGET, "windows-x86_64"] {
+            let mut feed = ReleaseFeed::over_http(config.clone(), "0.0.0");
+            target.clone_into(&mut feed.system.target);
+            let mut release = feed.latest().await.unwrap().unwrap();
 
-        // The real address has no file before the release is published.
-        let file = release.url.path_segments().unwrap().next_back().unwrap();
-        let route = format!("/{file}");
-        releases.serve_file(&route, &read(file)).await;
-        release.url = format!("{server}{route}").parse().unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let progress: DownloadProgress = Arc::new(|_| {});
-        let file = download(&feed.http, &release, dir.path(), &progress).await;
-        assert!(file.unwrap().path().exists());
+            // The real address has no file before the release is published.
+            let file = release.url.path_segments().unwrap().next_back().unwrap();
+            let route = format!("/{file}");
+            releases.serve_file(&route, &read(file)).await;
+            release.url = format!("{server}{route}").parse().unwrap();
+            let dir = tempfile::tempdir().unwrap();
+            let progress: DownloadProgress = Arc::new(|_| {});
+            let file = download(&feed.http, &release, dir.path(), &progress).await;
+            let file = file.unwrap();
+            // The Release workflow runs the Windows installer itself.
+            #[cfg(target_os = "macos")]
+            if target == TARGET {
+                crate::install::macos::tests::updates_to(file.path(), &release.info);
+            }
+            assert!(file.path().exists());
+        }
     }
 }

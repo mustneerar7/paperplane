@@ -4,7 +4,7 @@
 #     scripts\check-windows.ps1 dist\Paperplane-0.1.120-x86_64-setup.exe
 #
 # It installs the app, checks that it needs nothing else, starts it twice and closes it. Then it
-# installs it again over the first, and uninstalls it.
+# updates it the way the app does, and uninstalls it.
 param([Parameter(Mandatory)][string]$Installer)
 $ErrorActionPreference = 'Stop'
 $Installer = (Resolve-Path $Installer).Path
@@ -83,16 +83,33 @@ try {
 
     if ((Install) -eq 0) { Fail 'The installer did not notice that the app is open.' }
 
+    # The app starts the installer like this just before it quits.
+    # A replaced file keeps its dates, but not its id.
+    $old = fsutil file queryFileID $app
+    $update = Start-Process $Installer '/S', '/UPDATE', '/RELAUNCH' -PassThru
+    $null = $update.Handle
+    Start-Sleep -Seconds 7
+    if ($update.HasExited) { Fail 'The update did not wait for the app to close.' }
+
     $null = $first.CloseMainWindow()
     if (-not $first.WaitForExit(20000)) { Fail 'The app did not end when its window was closed.' }
     if ($first.ExitCode -ne 0) { Fail "The app ended with code $($first.ExitCode) when closed." }
 } finally {
     if (-not $first.HasExited) { $first.Kill() }
 }
-if (Select-String -Quiet -CaseSensitive -Pattern '\bERROR\b' $log) { Fail 'The app logged an error.' }
 
-$code = Install
-if ($code -ne 0) { Fail "Installing over the old version ended with code $code." }
+if (-not $update.WaitForExit(60000)) { Fail 'The update did not end.' }
+if ($update.ExitCode -ne 0) { Fail "The update ended with code $($update.ExitCode)." }
+if ((fsutil file queryFileID $app) -eq $old) { Fail 'The update did not replace the app.' }
+$opened = Wait-Until 60 {
+    $script:new = Get-Process Paperplane -ErrorAction Ignore |
+        Where-Object MainWindowTitle -eq 'Paperplane'
+    $null -ne $script:new
+}
+if (-not $opened) { Fail 'The new version did not open after the update.' }
+$null = $new.CloseMainWindow()
+if (-not $new.WaitForExit(20000)) { $new.Kill(); Fail 'The new version did not close.' }
+if (Select-String -Quiet -CaseSensitive -Pattern '\bERROR\b' $log) { Fail 'The app logged an error.' }
 
 # The uninstaller goes on in a copy of itself, so waiting for the process is not enough.
 Start-Process (Join-Path $folder 'Uninstall.exe') '/S' -Wait
@@ -105,4 +122,4 @@ if (-not $removed) {
 if (-not (Test-Path (Join-Path $data 'Paperplane' 'data' 'paperplane.db'))) {
     Fail 'The uninstaller deleted the mail.'
 }
-Write-Output 'It installs, starts, stays the only copy, closes, and uninstalls without its mail.'
+Write-Output 'It installs, starts, stays the only copy, updates, reopens, and uninstalls without its mail.'

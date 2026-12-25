@@ -28,6 +28,13 @@ const VERSION: &str = env!("PAPERPLANE_VERSION");
 const RELEASE_NOTES: Option<&str> = option_env!("PAPERPLANE_RELEASE_NOTES");
 
 fn main() -> ExitCode {
+    #[cfg(target_os = "macos")]
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == paperplane_updater::TAKE_OVER)
+    {
+        return take_over();
+    }
     let started = Instant::now();
     match run(started) {
         Ok(()) => ExitCode::SUCCESS,
@@ -42,6 +49,19 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The old version reads what this prints when it fails.
+#[cfg(target_os = "macos")]
+fn take_over() -> ExitCode {
+    let taken = std::io::read_to_string(std::io::stdin())
+        .map_err(anyhow::Error::from)
+        .and_then(|sign_ins| Ok(KeychainSecretStore::new().take_over(&sign_ins)?));
+    if let Err(error) = taken {
+        eprintln!("{error:#}");
+        return ExitCode::FAILURE;
+    }
+    ExitCode::SUCCESS
 }
 
 fn run(started: Instant) -> Result<()> {
@@ -123,7 +143,14 @@ fn updater(paths: &AppPaths) -> Option<ReleaseUpdater> {
             return None;
         }
     };
-    ReleaseUpdater::new(config, VERSION, paths.updates())
+    // Only the Keychain ties what it holds to one build of the app.
+    let sign_ins = || {
+        #[cfg(target_os = "macos")]
+        return KeychainSecretStore::new().hand_over();
+        #[cfg(not(target_os = "macos"))]
+        String::new()
+    };
+    ReleaseUpdater::new(config, VERSION, paths.updates(), Arc::new(sign_ins))
         .inspect_err(|error| tracing::warn!(%error, "updates are off"))
         .ok()
 }
