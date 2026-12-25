@@ -1,5 +1,5 @@
 #[cfg(target_os = "macos")]
-pub(crate) mod macos;
+mod macos;
 #[cfg(any(windows, test))]
 mod windows;
 
