@@ -18,7 +18,7 @@ mod rich;
 use gpui::{Hsla, SharedString};
 
 pub(crate) use parse::parse;
-pub(crate) use render::{measure, render};
+pub(crate) use render::{measure, render, render_notes};
 pub(crate) use rich::to_rich_doc;
 
 /// The room for a list item's bullet or number, in pixels.

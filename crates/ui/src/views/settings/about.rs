@@ -1,7 +1,7 @@
 //! The About page of Settings: what the app is, which build this is, and updating it.
 
 use gpui::{
-    AnyElement, App, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, App, Div, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, px,
 };
 use paperplane_core::UpdateState;
@@ -16,6 +16,9 @@ use crate::views::components::{Button, ButtonVariant, IconName, heading, icon, s
 use crate::views::compose::ComposeView;
 use crate::views::layout::{h_flex, v_flex};
 
+/// Leaves space only below, so that the notes start right under their title.
+const STYLE: &str = "p, ul, ol { margin: 0 0 8px } li { margin-bottom: 6px }";
+
 /// The release notes on the page, kept so that they are not read again for every frame.
 #[derive(Default)]
 pub(super) struct Notes {
@@ -28,7 +31,8 @@ impl Notes {
         if self.markdown != markdown {
             markdown.clone_into(&mut self.markdown);
             let measure = html::measure(cx.text_system().clone());
-            self.document = html::parse(&to_html(markdown), &measure);
+            let html = format!("<style>{STYLE}</style>{}", to_html(markdown));
+            self.document = html::parse(&html, &measure);
         }
         self.document.as_ref()
     }
@@ -88,30 +92,21 @@ fn notes(store: &AppStore) -> Option<(&str, &str)> {
 pub(super) fn page(read: &mut Notes, theme: &Theme, cx: &App) -> AnyElement {
     let store = AppStore::global(cx).read(cx);
     let notes = notes(store).and_then(|(version, markdown)| {
-        let document = html::render(read.read(markdown, cx)?, "release-notes", cx);
-        let title = format!("What's new in {version}");
+        let document = html::render_notes(read.read(markdown, cx)?, "release-notes", cx);
+        let title = if version == store.version() {
+            "What’s new".to_owned()
+        } else {
+            format!("What’s new in {version}")
+        };
         let notes = v_flex()
             .debug_selector(|| "release-notes".to_owned())
             .w_full()
             .max_w(OPTIONS_WIDTH)
-            .gap_1()
-            .child(div().px_1().font_weight(FontWeight::SEMIBOLD).child(title))
-            .child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(8.))
-                    .bg(theme.surface)
-                    .child(document),
-            );
+            .gap_2p5()
+            .child(heading(title))
+            .child(document);
         Some(notes)
     });
-    let app = app(store, theme, cx);
-    let Some(notes) = notes else {
-        // Sits a little above the middle, where the eye takes the middle to be.
-        let page = app.size_full().pb_16().justify_center();
-        return page.into_any_element();
-    };
     div()
         .id("about")
         .size_full()
@@ -119,35 +114,33 @@ pub(super) fn page(read: &mut Notes, theme: &Theme, cx: &App) -> AnyElement {
         .child(
             v_flex()
                 .w_full()
-                .pt_6()
+                .pl(px(44.))
+                .pt_8()
                 .pb_4()
-                .gap_8()
-                .items_center()
-                .child(app)
-                .child(notes),
+                .gap_6()
+                .child(app(store, theme))
+                .children(updates(store, theme, cx))
+                .children(notes),
         )
         .into_any_element()
 }
 
-fn app(store: &AppStore, theme: &Theme, cx: &App) -> Div {
-    v_flex()
-        .items_center()
-        .text_center()
+fn app(store: &AppStore, theme: &Theme) -> Div {
+    h_flex()
+        .flex_wrap()
+        .gap_x_3()
         .child(icon(IconName::PaperPlaneTilt, px(48.), theme.text))
-        .child(heading("Paperplane").pt_4().text_2xl())
+        .child(heading("Paperplane").text_2xl())
         .child(
             div()
                 .debug_selector(|| "build".to_owned())
-                .pt_2()
                 .child(format!("Version {}", store.version())),
         )
         .child(
             div()
-                .pt_1()
                 .text_color(theme.text_muted)
                 .child("Made with intention for human experience."),
         )
-        .children(updates(store, theme, cx))
 }
 
 /// What is known about updates, in a sentence. `None` while there is nothing to say.
@@ -175,7 +168,7 @@ fn summary(state: &UpdateState, installs: bool) -> Option<SharedString> {
     Some(text)
 }
 
-fn updates(store: &AppStore, theme: &Theme, cx: &App) -> Option<AnyElement> {
+fn updates(store: &AppStore, theme: &Theme, cx: &App) -> Option<Div> {
     let (state, installs) = (store.update_state(), store.installs_updates());
     let check = |label: &'static str| {
         Button::new("check-for-updates")
@@ -214,7 +207,6 @@ fn updates(store: &AppStore, theme: &Theme, cx: &App) -> Option<AnyElement> {
     let automatic = store.automatic_updates();
     let choice = installs.then(|| {
         h_flex()
-            .pt_4()
             .gap_3()
             .child("Download updates automatically")
             .child(
@@ -225,14 +217,15 @@ fn updates(store: &AppStore, theme: &Theme, cx: &App) -> Option<AnyElement> {
                 }),
             )
     });
-    let page = v_flex()
-        .pt_6()
-        .gap_3()
-        .items_center()
+    let status = h_flex()
+        .flex_wrap()
+        // As high as a button, so that nothing below moves when one comes or goes.
+        .min_h_7()
+        .gap_x_3()
+        .gap_y_2()
         .children(summary(state, installs))
-        .child(h_flex().gap_2().children(buttons))
-        .children(choice);
-    Some(page.into_any_element())
+        .children((!buttons.is_empty()).then(|| h_flex().gap_2().children(buttons)));
+    Some(v_flex().gap_3().child(status).children(choice))
 }
 
 /// Waits for a message that is being sent, as quitting could cut it off.
