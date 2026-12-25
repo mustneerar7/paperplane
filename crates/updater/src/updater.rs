@@ -302,11 +302,6 @@ mod tests {
             let progress: DownloadProgress = Arc::new(|_| {});
             let file = download(&feed.http, &release, dir.path(), &progress).await;
             let file = file.unwrap();
-            // The Release workflow runs the Windows installer itself.
-            #[cfg(target_os = "macos")]
-            if target == TARGET {
-                crate::install::macos::tests::updates_to(file.path(), &release.info);
-            }
             assert!(file.path().exists());
         }
     }

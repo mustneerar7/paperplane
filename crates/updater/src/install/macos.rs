@@ -222,7 +222,7 @@ impl StagedUpdate for Staged {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
     use tempfile::TempDir;
@@ -296,11 +296,21 @@ pub(crate) mod tests {
         }
     }
 
-    /// Replaces a small app with the one in a real release.
-    pub(crate) fn updates_to(dmg: &Path, update: &UpdateInfo) {
+    #[test]
+    #[ignore = "the Release workflow runs it on the DMG it has built"]
+    fn manual_built_dmg_replaces_an_installed_app() {
+        let var = |name| std::env::var(name).unwrap();
         let mut s = Setup::new();
+        let dmg = s.updates().join("built.download");
+        fs::copy(var("PAPERPLANE_BUILT_DMG"), &dmg).unwrap();
+        let update = UpdateInfo {
+            version: var("PAPERPLANE_BUILT_VERSION"),
+            notes_url: String::new(),
+            notes: None,
+            size: 1,
+        };
         s.installer.sign_ins = Arc::new(String::new);
-        let staged = s.installer.stage(dmg, update).unwrap();
+        let staged = s.installer.stage(&dmg, &update).unwrap();
         staged.install(true).unwrap();
         check(&s.installer.bundle, &update.version).unwrap();
     }

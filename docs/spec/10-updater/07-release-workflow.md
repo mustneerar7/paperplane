@@ -27,6 +27,8 @@
 - `scripts/build-windows.ps1` writes the installer's part of the feed, and the signing job adds it to the Mac's.
 - `scripts/release-feed.sh` checks that the app has the right version, and has the feed and the keys built in.
 - It then writes `latest.json` from the file's name, size and hash, and the notes.
+- Each build updates an installed app to what it made: `build-mac` replaces a small app with the one in the DMG.
+- Use a Mac or Windows only for these builds, and Linux for every other job, as GitHub is often short of Macs.
 
 ### 3. Signing
 - Start only when both builds have passed.
@@ -36,7 +38,6 @@
 
 ### 4. Publishing
 - Run the updater's own checks on the signed feed and the files, from a local server and without any secrets.
-- Replace a small app with the one in the DMG, the way an installed app does it.
 - Refuse a version that is not newer than the latest release.
 - Attest every file with `actions/attest-build-provenance`, once the repository is public.
 - Create the tag and the release with all its files at once, and make it the latest.

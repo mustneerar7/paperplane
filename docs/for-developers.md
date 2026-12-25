@@ -116,8 +116,8 @@ Windows.
 Installed apps find the release within 6 hours, download it, and offer **Restart to update**.
 
 CI tests the pull request, and the Release workflow does not repeat that. It checks that CI passed,
-builds and checks both apps, signs the feed, tests it and the DMG with the updater's own code, and
-publishes. A failure at any stage ends the release. A merge without the label publishes nothing.
+builds both apps and updates an installed app to each, signs the feed, checks it and the files with
+the updater's own code, and publishes. A failure at any stage ends the release. A merge without the label publishes nothing.
 
 Update the branch before you merge if `main` has moved, as CI only tested it with the older `main`.
 
