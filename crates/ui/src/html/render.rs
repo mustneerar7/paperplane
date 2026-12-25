@@ -22,21 +22,36 @@ const MONO_FONT: &str = "Menlo";
 
 /// Draws the document as wide as what it is in. `id` tells it from others in the window.
 pub(crate) fn render(document: &Document, id: &str, cx: &App) -> Div {
+    draw(document, id, false, cx)
+}
+
+/// Like `render`, for release notes: quieter text, and bullets at the left edge.
+pub(crate) fn render_notes(document: &Document, id: &str, cx: &App) -> Div {
+    draw(document, id, true, cx)
+}
+
+fn draw(document: &Document, id: &str, notes: bool, cx: &App) -> Div {
     let theme = *Theme::get(cx);
     let on_paper = document.coloured && theme.is_dark;
     let paper = document.background.or(on_paper.then(white));
     let colors = if on_paper { Theme::light() } else { theme };
+    let text = if notes {
+        colors.text_muted
+    } else {
+        colors.text
+    };
     let painter = Painter {
         id,
         count: StdCell::new(0),
-        text: colors.text,
+        notes,
+        text,
         border: colors.border,
         link: colors.link,
     };
     column()
         .w_full()
         .overflow_hidden()
-        .text_color(colors.text)
+        .text_color(text)
         .when_some(paper, |this, color| this.p_4().rounded(px(8.)).bg(color))
         .children(painter.blocks(&document.blocks))
 }
@@ -72,6 +87,7 @@ struct Painter<'a> {
     id: &'a str,
     /// Numbers the parts that take clicks, as GPUI tells them apart by id.
     count: StdCell<usize>,
+    notes: bool,
     text: Hsla,
     border: Hsla,
     link: Hsla,
@@ -195,7 +211,14 @@ impl Painter<'_> {
             Some(marker) => div()
                 .flex()
                 .items_start()
-                .child(self.text(marker).flex_none().w(px(MARKER_WIDTH)).pr_2())
+                .child(self.text(marker).flex_none().pr_2().map(|this| {
+                    if self.notes {
+                        // At least, as a number needs more room than a bullet.
+                        this.min_w(px(16.))
+                    } else {
+                        this.w(px(MARKER_WIDTH))
+                    }
+                }))
                 .child(column().flex_1().children(children)),
         };
         let content = self.boxed(content, &container.style, inline).when(

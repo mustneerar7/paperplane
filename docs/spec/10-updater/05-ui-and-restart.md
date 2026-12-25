@@ -19,11 +19,13 @@
 - Leave it out when the state is `Off`.
 
 ### 2. Settings → About
-- Below the version, show "Paperplane is up to date", the progress, the new version or the error.
+- Start with one row from the left: the logo, the name, the version and the tagline, which wraps in a small window.
+- Below that, show "Paperplane is up to date", the progress, the new version or the error.
 - Offer "Restart to update" when ready, "Download" when available, and "Try again" after a failure.
 - When the app only announces, ask the user to replace it by hand and link to the release's page.
 - Link "What's new" to `notes_url`, and open it in the browser.
-- Below all that, show the notes of the new version, or of the running one when there is none, as "What's new in" that version.
+- Below all that, show the running version's notes as "What’s new".
+- When there is a new version, show its notes instead, as "What’s new in" that version.
 - The running version's notes are built into the app through `PAPERPLANE_RELEASE_NOTES`, so they need no network.
 - Draw the notes with the renderer for HTML mail, which has no images, scripts or forms.
 - Leave the section out when there are no notes, as in a local build.
