@@ -56,12 +56,12 @@ jobs:
             exit 1
           fi
 
-  # Only on the Mac: on Windows it is a second compile of everything, for the few lines that only
-  # Windows has.
+  # On Linux, as GitHub has too few Macs to wait for one here. It leaves out the few lines that only
+  # a Mac or Windows has, which their tests still compile.
   lint:
     name: Lint
     needs: format
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,8 +78,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: macos-lint-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-          restore-keys: macos-lint-
+          key: linux-lint-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: linux-lint-
 
       - name: Lint
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
