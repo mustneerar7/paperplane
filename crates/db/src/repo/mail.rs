@@ -411,6 +411,17 @@ impl DieselMail {
         Ok(rows.into_iter().map(row_to_message).collect())
     }
 
+    fn oldest(&self, account: AccountId, label: LabelId) -> Result<Option<Timestamp>, DbError> {
+        let mut conn = self.pool.get()?;
+        let date = messages::table
+            .inner_join(message_labels::table)
+            .filter(messages::account_id.eq(account.get()))
+            .filter(message_labels::label_id.eq(label.get()))
+            .select(diesel::dsl::min(messages::date))
+            .first::<Option<i64>>(&mut conn)?;
+        Ok(date.map(Timestamp::from_millis))
+    }
+
     fn read_body(&self, account: AccountId, message: &str) -> Result<Option<MessageBody>, DbError> {
         let mut conn = self.pool.get()?;
         let row = bodies::table
@@ -568,6 +579,14 @@ impl MailRepository for DieselMail {
         limit: u32,
     ) -> CoreResult<Vec<MessageHeader>> {
         Ok(self.newest(account, label, limit)?)
+    }
+
+    fn oldest_message_at(
+        &self,
+        account: AccountId,
+        label: LabelId,
+    ) -> CoreResult<Option<Timestamp>> {
+        Ok(self.oldest(account, label)?)
     }
 
     fn get_body(&self, account: AccountId, message: &str) -> CoreResult<Option<MessageBody>> {
@@ -1521,6 +1540,34 @@ mod tests {
         let newest = mail.newest_messages(ann, SystemLabel::Inbox, 2).unwrap();
         let ids: Vec<_> = newest.iter().map(|m| m.remote_id.as_str()).collect();
         assert_eq!(ids, ["3", "4"]);
+    }
+
+    #[test]
+    fn the_oldest_message_is_one_accounts_under_one_label() {
+        let db = Database::open_in_memory().unwrap();
+        let ann = add_account(&db, "ann@example.com");
+        let bob = add_account(&db, "bob@example.com");
+        let mail = db.mail();
+        mail.upsert_messages(
+            ann,
+            &batch(&[
+                message("1", "t1", 3000, &["INBOX"]),
+                message("2", "t2", 1000, &["SENT"]),
+                message("3", "t1", 2000, &["INBOX", "UNREAD"]),
+                message("4", "t4", 1500, &["Label_7"]),
+            ]),
+        )
+        .unwrap();
+        mail.upsert_messages(bob, &batch(&[message("5", "t5", 500, &["INBOX"])]))
+            .unwrap();
+        let oldest = |remote_id| {
+            let label = label_id(&db, ann, remote_id);
+            mail.oldest_message_at(ann, label).unwrap()
+        };
+        assert_eq!(oldest("INBOX"), Some(Timestamp::from_millis(2000)));
+        assert_eq!(oldest("Label_7"), Some(Timestamp::from_millis(1500)));
+        mail.delete_messages(ann, &["4".to_owned()]).unwrap();
+        assert_eq!(oldest("Label_7"), None);
     }
 
     #[test]
