@@ -22,13 +22,18 @@ pub(super) struct MailState {
     threads: Loadable<Vec<ThreadSummary>>,
     /// The drafts saved here, which the provider does not know about.
     drafts: Vec<SavedDraft>,
-    /// Whether older threads may follow the loaded ones.
+    /// Whether older threads may follow the loaded ones in storage.
     has_more: bool,
     loading_more: bool,
+    /// Whether the provider may have older mail for the label than storage does.
+    has_older: bool,
+    fetching_older: bool,
     changing: HashMap<ThreadId, ThreadAction>,
     // The newest load of each; replacing one drops an older load that is still running.
     labels_task: Task<()>,
     threads_task: Task<()>,
+    // Apart from `threads_task`, as each reload of the list replaces that.
+    older_task: Task<()>,
     drafts_task: Task<()>,
 }
 
@@ -42,9 +47,12 @@ impl MailState {
             drafts: Vec::new(),
             has_more: false,
             loading_more: false,
+            has_older: true,
+            fetching_older: false,
             changing: HashMap::new(),
             labels_task: Task::ready(()),
             threads_task: Task::ready(()),
+            older_task: Task::ready(()),
             drafts_task: Task::ready(()),
         }
     }
@@ -170,6 +178,9 @@ impl AppStore {
         if self.mail.label != Some(id) {
             self.mail.label = Some(id);
             self.mail.threads = Loadable::Loading;
+            self.mail.has_older = true;
+            self.mail.fetching_older = false;
+            self.mail.older_task = Task::ready(());
             self.reload_threads(cx);
             cx.notify();
         }
@@ -401,10 +412,22 @@ impl AppStore {
     }
 
     pub(crate) fn can_load_more(&self) -> bool {
-        self.mail.has_more && !self.mail.loading_more
+        let busy = self.mail.loading_more || self.mail.fetching_older;
+        !busy && (self.mail.has_more || self.can_fetch_older())
     }
 
-    /// Loads the next page of the list, unless that is already under way or there is none.
+    // A sync may be storing older mail right now, so it goes first.
+    fn can_fetch_older(&self) -> bool {
+        self.mail.has_older && !self.is_syncing() && self.sync_problem().is_none()
+    }
+
+    /// Whether older mail is being downloaded for the end of the list.
+    pub(crate) fn is_fetching_older(&self) -> bool {
+        self.mail.fetching_older
+    }
+
+    /// Loads the next page of the list, unless that is already under way or there is none. Once
+    /// the stored mail runs out, the provider is asked for older mail.
     pub(crate) fn load_more(&mut self, cx: &mut Context<Self>) {
         let (Some(account), Some(label)) = (self.mail.account, self.mail.label) else {
             return;
@@ -412,13 +435,37 @@ impl AppStore {
         let Loadable::Ready(threads) = &self.mail.threads else {
             return;
         };
-        let Some(last) = threads.last().filter(|_| self.can_load_more()) else {
+        if !self.can_load_more() {
             return;
-        };
-        let before = Some(last.cursor());
+        }
+        if !self.mail.has_more {
+            let older = self.core.mail().fetch_older(account, label);
+            self.mail.fetching_older = true;
+            self.mail.older_task = bridge::run_core_with(cx, older, Self::apply_older);
+            cx.notify();
+            return;
+        }
+        let before = threads.last().map(ThreadSummary::cursor);
         let page = self.core.mail().threads(account, label, PAGE, before);
         self.mail.loading_more = true;
         self.mail.threads_task = bridge::run_core_with(cx, page, Self::apply_more_threads);
+    }
+
+    // What came is stored by now. The list shows it after the last thread it has.
+    fn apply_older(&mut self, result: CoreResult<bool>, cx: &mut Context<Self>) {
+        self.mail.fetching_older = false;
+        match result {
+            Ok(more) => {
+                self.mail.has_older = more;
+                self.mail.has_more = true;
+            }
+            Err(e) => {
+                // Or the list would ask again on every frame. Opening the label again retries.
+                self.mail.has_older = false;
+                self.apply_error(e.user_message().to_owned(), cx);
+            }
+        }
+        cx.notify();
     }
 
     /// Keeps the selected account while it exists, else moves to the first one.
@@ -504,7 +551,7 @@ impl AppStore {
 mod tests {
     use gpui::{Entity, TestAppContext};
     use paperplane_core::test_support::MailCall;
-    use paperplane_core::{CoreError, CoreEvent, MailChanges};
+    use paperplane_core::{CoreError, CoreEvent, MailChanges, NewMessage, Timestamp};
 
     use super::*;
     use crate::test_support::{
@@ -594,8 +641,9 @@ mod tests {
             });
             wait_for_threads(cx, &store, loaded).await;
         }
+        // Gmail is asked for older mail, and has none.
+        load_all(cx, &store).await;
         store.read_with(cx, |store, _| {
-            assert!(!store.can_load_more());
             let all: Vec<_> = (0..250).rev().map(|i| i.to_string()).collect();
             assert_eq!(subjects(store), all);
         });
@@ -603,6 +651,55 @@ mod tests {
         store.update(cx, |store, cx| store.reload_mail(cx));
         cx.run_until_parked();
         wait_for_threads(cx, &store, 250).await;
+    }
+
+    // Scrolls to the end of the list until there is no more.
+    async fn load_all(cx: &mut TestAppContext, store: &Entity<AppStore>) {
+        while store.read_with(cx, |store, _| store.can_load_more()) {
+            store.update(cx, |store, cx| store.load_more(cx));
+            let idle = |store: &AppStore| !store.mail.loading_more && !store.mail.fetching_older;
+            cx.condition(store, move |store, _| idle(store)).await;
+        }
+    }
+
+    #[gpui::test]
+    async fn mail_older_than_the_sync_comes_from_gmail_at_the_end_of_the_list(
+        cx: &mut TestAppContext,
+    ) {
+        let day = 24 * 60 * 60 * 1000;
+        // One a day, newest first, and the sync only stores the newest 100.
+        let messages = (0..250)
+            .rev()
+            .map(|i| NewMessage {
+                date: Timestamp::from_millis(i * day),
+                ..inbox_message(&format!("m{i}"), &format!("t{i}"), &format!("{i}"))
+            })
+            .collect();
+        let (core, provider) = core_with_mail(&["ada@example.com"], vec![]);
+        provider.set_messages(messages);
+        provider.set_now(Timestamp::from_millis(249 * day));
+        let store = start(cx, core);
+        wait_for_sync(cx, &store).await;
+        wait_for_threads(cx, &store, 100).await;
+        provider.take_calls();
+
+        load_all(cx, &store).await;
+        store.read_with(cx, |store, _| {
+            let all: Vec<_> = (0..250).rev().map(|i| i.to_string()).collect();
+            assert_eq!(subjects(store), all);
+        });
+        let asked: Vec<_> = provider
+            .take_calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                MailCall::ListOlder(label, before) => Some((label, before)),
+                _ => None,
+            })
+            .collect();
+        let at = |i| Some(Timestamp::from_millis(i * day));
+        let inbox = "INBOX".to_owned();
+        // Each time from the oldest one stored, which Gmail lists again.
+        assert_eq!(asked, [(inbox.clone(), at(150)), (inbox, at(51))]);
     }
 
     #[gpui::test]

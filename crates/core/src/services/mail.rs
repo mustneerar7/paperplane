@@ -47,6 +47,21 @@ impl<'a> MailService<'a> {
             .spawn_blocking(move || mail.list_threads(account, label, limit, before))
     }
 
+    /// Downloads the next page of the label's mail, older than any stored, for when
+    /// [`Self::threads`] has run out. Returns whether there may be more after it.
+    pub fn fetch_older(&self, account: AccountId, label: LabelId) -> CoreTask<bool> {
+        let mail = self.inner.mail.clone();
+        let sync = SyncPorts::new(self.inner);
+        self.inner.runtime.spawn(async move {
+            let label = blocking(move || mail.list_labels(account))
+                .await?
+                .into_iter()
+                .find(|l| l.id == label)
+                .ok_or(CoreError::NotFound("label"))?;
+            sync.prepare(account).await?.fetch_older(label).await
+        })
+    }
+
     pub fn thread(&self, id: ThreadId) -> CoreTask<Option<Thread>> {
         let mail = self.inner.mail.clone();
         self.inner

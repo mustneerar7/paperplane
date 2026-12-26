@@ -12,7 +12,7 @@ use std::time::Instant;
 use crate::error::CoreResult;
 use crate::model::{
     AccountId, LabelColor, MailChanges, MessageBody, NewAccount, NewLabel, NewMessage,
-    ProviderKind, Secret, SystemLabel, ThreadAction,
+    ProviderKind, Secret, SystemLabel, ThreadAction, Timestamp,
 };
 
 /// What provider methods return: a `Send` future that owns everything it needs.
@@ -124,6 +124,18 @@ pub trait MailProvider: Send + Sync {
         account: AccountId,
         tokens: Arc<dyn AccessTokens>,
         filter: MessageFilter,
+    ) -> ProviderFuture<Vec<String>>;
+
+    /// The remote ids of up to `limit` messages under the label with this remote id, newest
+    /// first. With `before`, only ones that arrived before then, give or take a second, so ones
+    /// from that very moment may be among them.
+    fn list_older(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        label: String,
+        before: Option<Timestamp>,
+        limit: usize,
     ) -> ProviderFuture<Vec<String>>;
 
     /// The messages without their bodies. Ones that no longer exist are left out.

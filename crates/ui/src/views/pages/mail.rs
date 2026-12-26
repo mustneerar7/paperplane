@@ -122,13 +122,20 @@ impl Render for MailPage {
                 .into_any_element()
             }
             Loadable::Ready(_) => {
+                let ask = store.can_load_more();
+                let fetching = ask || store.is_fetching_older();
                 let text = if let Some(problem) = store.sync_problem() {
                     problem.message().to_owned()
-                } else if store.is_syncing() {
+                } else if store.is_syncing() || fetching {
                     "Getting your mail…".into()
                 } else {
                     format!("Nothing in {name}")
                 };
+                // With no list to scroll to its end, older mail is asked for at once.
+                if ask {
+                    let store = self.store.clone();
+                    cx.defer(move |cx| store.update(cx, |store, cx| store.load_more(cx)));
+                }
                 let page = placeholder(icon, text, &theme);
                 pull_to_refresh(&self.refresh, || true, page, window, cx).into_any_element()
             }

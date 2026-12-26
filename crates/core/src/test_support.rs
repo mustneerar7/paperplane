@@ -533,6 +533,25 @@ impl MailRepository for InMemoryMail {
         Ok(messages)
     }
 
+    fn oldest_message_at(
+        &self,
+        account: AccountId,
+        label: LabelId,
+    ) -> CoreResult<Option<Timestamp>> {
+        let state = lock(&self.state);
+        let Some((_, label)) = state.labels.iter().find(|(_, l)| l.id == label) else {
+            return Ok(None);
+        };
+        let under =
+            |(a, m): &&(AccountId, NewMessage)| *a == account && has_label(m, &label.remote_id);
+        Ok(state
+            .messages
+            .iter()
+            .filter(under)
+            .map(|(_, m)| m.date)
+            .min())
+    }
+
     fn get_body(&self, account: AccountId, message: &str) -> CoreResult<Option<MessageBody>> {
         let key = (account, message.to_owned());
         Ok(lock(&self.state).bodies.get(&key).cloned())
@@ -913,6 +932,7 @@ struct FakeMailbox {
     labels: VecDeque<CoreResult<Vec<NewLabel>>>,
     changes: VecDeque<Option<MailChanges>>,
     history_id: String,
+    now: Option<Timestamp>,
     messages: Vec<NewMessage>,
     bodies: HashMap<String, MessageBody>,
     files: HashMap<String, Vec<Vec<u8>>>,
@@ -933,6 +953,8 @@ pub enum MailCall {
     HistoryId,
     ChangesSince(String),
     List(MessageFilter),
+    /// The label's remote id, and the time the messages are from before.
+    ListOlder(String, Option<Timestamp>),
     Fetch(Vec<String>),
     Body(String),
     /// The message, and the positions of its files.
@@ -981,6 +1003,11 @@ impl FakeMailProvider {
 
     pub fn set_history_id(&self, history_id: &str) {
         history_id.clone_into(&mut lock(&self.state).history_id);
+    }
+
+    /// Sets the time that a listing of recent mail counts back from.
+    pub fn set_now(&self, now: Timestamp) {
+        lock(&self.state).now = Some(now);
     }
 
     /// Sets what is in the mailbox, newest first.
@@ -1100,7 +1127,8 @@ impl MailProvider for FakeMailProvider {
         })
     }
 
-    /// Ignores the filter's age, as the fake has no clock. Leaves out trash, as Gmail does.
+    /// Counts the filter's age back from the time `set_now` gave, and ignores it before that.
+    /// Leaves out trash, as Gmail does.
     fn list_messages(
         &self,
         account: AccountId,
@@ -1110,10 +1138,43 @@ impl MailProvider for FakeMailProvider {
         self.answer(account, tokens, MailCall::List(filter), move |mailbox| {
             let matches = |m: &&NewMessage| {
                 let has = |l: SystemLabel| has_label(m, l.remote_id());
-                filter.label.is_none_or(has) && !has(SystemLabel::Trash)
+                let day = 24 * 60 * 60 * 1000;
+                let recent = |days: u32| {
+                    mailbox.now.is_none_or(|now| {
+                        m.date.as_millis() > now.as_millis() - i64::from(days) * day
+                    })
+                };
+                filter.label.is_none_or(has)
+                    && !has(SystemLabel::Trash)
+                    && filter.max_age_days.is_none_or(recent)
             };
             let found = mailbox.messages.iter().filter(matches).take(filter.limit);
             Ok(found.map(|m| m.remote_id.clone()).collect())
+        })
+    }
+
+    /// Rounds `before` to the second, as Gmail does.
+    fn list_older(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        label: String,
+        before: Option<Timestamp>,
+        limit: usize,
+    ) -> ProviderFuture<Vec<String>> {
+        let call = MailCall::ListOlder(label.clone(), before);
+        self.answer(account, tokens, call, move |mailbox| {
+            let second = |t: Timestamp| t.as_millis().div_euclid(1000);
+            let matches = |m: &&NewMessage| {
+                has_label(m, &label) && before.is_none_or(|b| second(m.date) <= second(b))
+            };
+            let mut found: Vec<_> = mailbox.messages.iter().filter(matches).collect();
+            found.sort_by_key(|m| Reverse(m.date));
+            Ok(found
+                .into_iter()
+                .take(limit)
+                .map(|m| m.remote_id.clone())
+                .collect())
         })
     }
 

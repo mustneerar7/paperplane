@@ -12,7 +12,7 @@ use crate::model::{
     DraftAttachmentId, DraftId, Label, LabelId, MessageBatch, MessageBody, MessageHeader,
     MessageKind, NewAccount, NewLabel, RichDoc, SavedDraft, Secret, SettingKey, Signature,
     SignatureId, SyncState, SystemLabel, Thread, ThreadAction, ThreadCursor, ThreadId,
-    ThreadSummary, UpdateInfo, UpdateSupport,
+    ThreadSummary, Timestamp, UpdateInfo, UpdateSupport,
 };
 use crate::provider::ProviderFuture;
 
@@ -67,6 +67,12 @@ pub trait MailRepository: Send + Sync {
         label: SystemLabel,
         limit: u32,
     ) -> CoreResult<Vec<MessageHeader>>;
+    /// When the oldest stored message under the label arrived, or `None` without one.
+    fn oldest_message_at(
+        &self,
+        account: AccountId,
+        label: LabelId,
+    ) -> CoreResult<Option<Timestamp>>;
     fn get_body(&self, account: AccountId, message: &str) -> CoreResult<Option<MessageBody>>;
     fn set_body(&self, account: AccountId, message: &str, body: &MessageBody) -> CoreResult<()>;
 }

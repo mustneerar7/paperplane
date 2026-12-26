@@ -32,6 +32,9 @@ const RECENT: MessageFilter = MessageFilter {
 
 const BATCH_SIZE: usize = 100;
 
+/// How many older messages one step down a list asks for.
+const OLDER_PAGE: usize = 100;
+
 const PREFETCH_COUNT: u32 = 50;
 
 /// Bigger messages are nearly all attachment, which is too much to download unasked.
@@ -407,6 +410,36 @@ impl AccountSync {
             .fetch_attachments(self.account, self.tokens.clone(), remote_id, positions)
             .await?
             .ok_or(CoreError::NotFound("message"))
+    }
+
+    /// Stores up to a page of the label's messages from before the oldest one stored, for a
+    /// list that reached the end of the stored mail. Returns whether the provider may have more.
+    pub(crate) async fn fetch_older(&self, label: Label) -> CoreResult<bool> {
+        let (account, mail) = (self.account, self.mail.clone());
+        let oldest = blocking(move || mail.oldest_message_at(account, label.id)).await?;
+        let listed = self
+            .provider
+            .list_older(
+                account,
+                self.tokens.clone(),
+                label.remote_id,
+                oldest,
+                OLDER_PAGE,
+            )
+            .await?;
+        let full = listed.len() >= OLDER_PAGE;
+        // Only the ones from the oldest one's second can be stored already. When nothing is
+        // new, asking again would bring the same.
+        let wanted = self.missing(listed).await?;
+        for batch in wanted.chunks(BATCH_SIZE) {
+            self.fetch(batch, None, None).await?;
+        }
+        tracing::debug!(
+            account = account.get(),
+            messages = wanted.len(),
+            "fetched older mail"
+        );
+        Ok(full && !wanted.is_empty())
     }
 
     /// Stores the message as it is now, with everything known about it.

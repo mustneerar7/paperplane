@@ -63,6 +63,25 @@ impl MailProvider for GmailApi {
         })
     }
 
+    fn list_older(
+        &self,
+        account: AccountId,
+        tokens: Arc<dyn AccessTokens>,
+        label: String,
+        before: Option<Timestamp>,
+        limit: usize,
+    ) -> ProviderFuture<Vec<String>> {
+        let mailbox = self.mailbox(account, tokens);
+        Box::pin(async move {
+            // Gmail counts `before:` in seconds. Going one past keeps the oldest one's second.
+            let search = before.map(|t| format!("before:{}", t.as_millis().div_euclid(1000) + 1));
+            let refs = mailbox
+                .message_refs(Some(&label), search.as_deref(), limit)
+                .await?;
+            Ok(refs.into_iter().map(|r| r.id).collect())
+        })
+    }
+
     fn fetch_messages(
         &self,
         account: AccountId,
@@ -339,7 +358,7 @@ fn unescape(snippet: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use wiremock::matchers::{method, path, query_param};
+    use wiremock::matchers::{method, path, query_param, query_param_is_missing};
     use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
     use super::*;
@@ -511,6 +530,29 @@ mod tests {
             Ok(vec!["a".to_owned()])
         );
         assert_eq!(list(None, Some(90)).await, Ok(vec!["b".to_owned()]));
+    }
+
+    #[tokio::test]
+    async fn older_mail_is_asked_for_from_the_second_of_the_oldest() {
+        let server = MockServer::start().await;
+        for (q, id) in [(None, "newest"), (Some("before:1765843201"), "older")] {
+            let body = format!(r#"{{"messages":[{{"id":"{id}","threadId":"t"}}]}}"#);
+            let mock = Mock::given(path("/me/messages")).and(query_param("labelIds", "Label_7"));
+            let mock = match q {
+                Some(q) => mock.and(query_param("q", q)),
+                None => mock.and(query_param_is_missing("q")),
+            };
+            mock.respond_with(ResponseTemplate::new(200).set_body_raw(body, "application/json"))
+                .mount(&server)
+                .await;
+        }
+        let list = |before| {
+            let label = "Label_7".to_owned();
+            api_for(&server).list_older(AccountId::new(1), tokens(), label, before, 100)
+        };
+        assert_eq!(list(None).await, Ok(vec!["newest".to_owned()]));
+        let oldest = Timestamp::from_millis(1_765_843_200_500);
+        assert_eq!(list(Some(oldest)).await, Ok(vec!["older".to_owned()]));
     }
 
     #[tokio::test]
