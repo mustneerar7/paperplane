@@ -31,6 +31,7 @@ pub(crate) enum IconName {
     NotePencilPencil,
     NotePencilSheet,
     PaperPlaneTilt,
+    PaperPlaneTiltFill,
     Paperclip,
     Plus,
     Quotes,
@@ -63,7 +64,7 @@ pub(crate) enum IconName {
 
 impl IconName {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 52] = [
+    pub(crate) const ALL: [Self; 53] = [
         Self::Archive,
         Self::ArrowBendDoubleUpLeft,
         Self::ArrowBendUpLeft,
@@ -88,6 +89,7 @@ impl IconName {
         Self::NotePencilPencil,
         Self::NotePencilSheet,
         Self::PaperPlaneTilt,
+        Self::PaperPlaneTiltFill,
         Self::Paperclip,
         Self::Plus,
         Self::Quotes,
@@ -144,6 +146,7 @@ impl IconName {
             Self::NotePencilPencil => "icons/note-pencil-pencil.svg",
             Self::NotePencilSheet => "icons/note-pencil-sheet.svg",
             Self::PaperPlaneTilt => "icons/paper-plane-tilt.svg",
+            Self::PaperPlaneTiltFill => "icons/paper-plane-tilt-fill.svg",
             Self::Paperclip => "icons/paperclip.svg",
             Self::Plus => "icons/plus.svg",
             Self::Quotes => "icons/quotes.svg",
