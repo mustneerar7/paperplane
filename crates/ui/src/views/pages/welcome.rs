@@ -1,63 +1,198 @@
-//! What the window shows until an account is signed in.
+//! What the window shows until an account is signed in: at first the flock, whose leading plane
+//! lands as the logo, and then the rest, which fades in under it.
 
-use gpui::{App, IntoElement, ParentElement, Styled, div, px};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::Instant;
+
+use gpui::{
+    AppContext, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Render,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window, canvas, div, px,
+};
 
 use crate::store::{AppStore, LoginState};
 use crate::theme::Theme;
 use crate::views::components::{Button, ButtonSize, IconName, heading, icon};
+use crate::views::flock::{FINISHED, Flock, LANDED, Paper};
 use crate::views::layout::v_flex;
 use crate::views::sign_in::styled_sign_in;
 use crate::window::{TITLE_BAR_HEIGHT, moves_window};
 
-pub(crate) fn welcome_page(cx: &App) -> impl IntoElement + use<> {
-    let theme = *Theme::get(cx);
-    let store = AppStore::global(cx);
-    let store = store.read(cx);
-    let offers_button = store.gmail_configured() && store.login_state() == &LoginState::Idle;
+const LOGO_SIZE: Pixels = px(72.);
 
-    let large = |button: Button| button.size(ButtonSize::Large).pill();
-    let sign_in = v_flex()
-        // Keeps the rest in place while the button makes way for how the sign-in is going.
-        .min_h(px(96.))
-        .max_w(px(400.))
-        .items_center()
-        .gap_3()
-        .text_center()
-        .child(styled_sign_in("sign-in", None, large, cx).items_center())
-        .children(offers_button.then(|| {
+/// When the heading starts to fade in, in seconds, how much later each thing under it does, and
+/// how long each takes.
+const FIRST_FADE: f32 = LANDED - 0.1;
+const NEXT_FADE: f32 = 0.18;
+const FADE: f32 = 0.7;
+const END: f32 = FIRST_FADE + 2. * NEXT_FADE + FADE;
+
+pub(crate) struct WelcomePage {
+    intro: Intro,
+    _store: Subscription,
+}
+
+enum Intro {
+    /// The flock is being made up.
+    Waiting(#[expect(dead_code, reason = "dropping it would stop it")] Task<()>),
+    Playing {
+        flock: Rc<Flock>,
+        /// When its first frame was drawn.
+        started: Option<Instant>,
+    },
+    Over,
+}
+
+impl WelcomePage {
+    pub(crate) fn new(with_intro: bool, window: &Window, cx: &mut Context<Self>) -> Self {
+        let intro = if with_intro && !cx.reduce_motion() {
+            let view = window.viewport_size();
+            let aspect = view.width / view.height;
+            let flock = cx.background_spawn(async move { Flock::new(aspect) });
+            Intro::Waiting(cx.spawn(async move |this, cx| {
+                let flock = Rc::new(flock.await);
+                let _ = this.update(cx, |this, cx| {
+                    if matches!(this.intro, Intro::Waiting(_)) {
+                        this.intro = Intro::Playing {
+                            flock,
+                            started: None,
+                        };
+                        cx.notify();
+                    }
+                });
+            }))
+        } else {
+            Intro::Over
+        };
+        Self {
+            intro,
+            _store: cx.observe(&AppStore::global(cx), |_, _, cx| cx.notify()),
+        }
+    }
+
+    /// The flock, and how long it has been flying, while it is.
+    fn playing(&mut self, window: &Window, cx: &Context<Self>) -> Option<(Rc<Flock>, f32)> {
+        let Intro::Playing { flock, started } = &mut self.intro else {
+            return None;
+        };
+        let now = cx.background_executor().now();
+        let elapsed = (now - *started.get_or_insert(now)).as_secs_f32();
+        if elapsed >= END {
+            self.intro = Intro::Over;
+            return None;
+        }
+        window.request_animation_frame();
+        Some((flock.clone(), elapsed))
+    }
+}
+
+/// How much of the thing that is `nth` to fade in shows.
+fn shown(elapsed: f32, nth: f32) -> f32 {
+    let start = FIRST_FADE + nth * NEXT_FADE;
+    gpui::ease_in_out(((elapsed - start) / FADE).clamp(0., 1.))
+}
+
+impl Render for WelcomePage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = *Theme::get(cx);
+        let playing = self.playing(window, cx);
+        let elapsed = match (&self.intro, &playing) {
+            (_, Some((_, elapsed))) => *elapsed,
+            (Intro::Over, _) => END,
+            _ => 0.,
+        };
+        let store = AppStore::global(cx);
+        let store = store.read(cx);
+        let offers_button = store.gmail_configured() && store.login_state() == &LoginState::Idle;
+
+        let large = |button: Button| button.size(ButtonSize::Large).pill();
+        let sign_in = v_flex()
+            // Keeps the rest in place while the button makes way for how the sign-in is going.
+            .min_h(px(96.))
+            .max_w(px(400.))
+            .items_center()
+            .gap_3()
+            .text_center()
+            .child(styled_sign_in("sign-in", None, large, cx).items_center())
+            .children(offers_button.then(|| {
+                div()
+                    .text_xs()
+                    .text_color(theme.text_muted)
+                    .child("Log in to Google to continue")
+            }));
+
+        // The leading plane flies to wherever the logo is laid out, which is known by the time
+        // the flock is painted.
+        let place = Rc::new(Cell::new(Bounds::default()));
+        let logo = div().size(LOGO_SIZE).child(if elapsed < FINISHED {
+            let place = place.clone();
+            canvas(move |bounds, _, _| place.set(bounds), |_, (), _, _| ())
+                .size_full()
+                .into_any_element()
+        } else {
+            icon(IconName::PaperPlaneTiltFill, LOGO_SIZE, theme.text).into_any_element()
+        });
+        let flock = playing.filter(|_| elapsed < FINISHED).map(|(flock, _)| {
+            let paper = Paper::of(&theme);
+            canvas(
+                |_, _, _| (),
+                move |page, (), window, _| flock.paint(elapsed, page, place.get(), &paper, window),
+            )
+            .absolute()
+            .inset_0()
+        });
+        // Over the page, so that nothing on it is clicked before it shows.
+        let skip = (elapsed < FIRST_FADE + 2. * NEXT_FADE).then(|| {
             div()
-                .text_xs()
-                .text_color(theme.text_muted)
-                .child("Log in to Google to continue")
-        }));
-
-    v_flex()
-        .relative()
-        .size_full()
-        .items_center()
-        .justify_center()
-        .child(
-            moves_window(div(), cx)
+                .id("welcome-intro")
+                .debug_selector(|| "welcome-intro".to_owned())
                 .absolute()
-                .top_0()
-                .left_0()
-                .w_full()
-                .h(TITLE_BAR_HEIGHT),
-        )
-        .child(icon(IconName::PaperPlaneTilt, px(56.), theme.text))
-        .child(heading("Welcome to Paperplane").pt_5().text_3xl())
-        .child(
-            div()
-                .pt_2()
-                .pb_8()
-                .text_color(theme.text_muted)
-                .child("The minimal email space"),
-        )
-        .child(sign_in)
+                .inset_0()
+                .occlude()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.intro = Intro::Over;
+                    cx.notify();
+                }))
+        });
+
+        v_flex()
+            .relative()
+            .size_full()
+            .items_center()
+            .justify_center()
+            .children(flock)
+            .child(logo)
+            .child(
+                heading("Welcome to Paperplane")
+                    .pt_5()
+                    .text_3xl()
+                    .opacity(shown(elapsed, 0.)),
+            )
+            .child(
+                div()
+                    .pt_2()
+                    .pb_8()
+                    .text_color(theme.text_muted)
+                    .opacity(shown(elapsed, 1.))
+                    .child("The minimal email space"),
+            )
+            .child(sign_in.opacity(shown(elapsed, 2.)))
+            .children(skip)
+            .child(
+                moves_window(div(), cx)
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(TITLE_BAR_HEIGHT),
+            )
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use gpui::{Entity, TestAppContext, VisualTestContext};
     use paperplane_core::CoreError;
     use paperplane_core::test_support::FakeAuthProvider;
@@ -72,6 +207,12 @@ mod tests {
     fn shows(cx: &mut VisualTestContext, selector: &'static str) -> bool {
         cx.run_until_parked();
         cx.debug_bounds(selector).is_some()
+    }
+
+    /// Clicks the intro away, as nothing under it can be clicked until then.
+    fn skip_intro(cx: &mut VisualTestContext) {
+        click(cx, "welcome-intro");
+        assert!(!shows(cx, "welcome-intro"));
     }
 
     async fn wait_for_accounts(cx: &mut TestAppContext, store: &Entity<AppStore>, n: usize) {
@@ -91,6 +232,7 @@ mod tests {
         let (_root, cx) = cx.add_window_view(RootView::new);
         wait_for_accounts(cx, &store, 0).await;
         assert!(!shows(cx, "compose"), "there is no sidebar");
+        skip_intro(cx);
 
         click(cx, "sign-in");
         assert!(shows(cx, "sign-in-cancel"));
@@ -112,6 +254,7 @@ mod tests {
         wait_for_accounts(cx, &store, 0).await;
         assert!(shows(cx, "sign-in"));
         assert!(!shows(cx, "compose"));
+        assert!(!shows(cx, "welcome-intro"), "it plays only once");
     }
 
     #[gpui::test]
@@ -121,6 +264,7 @@ mod tests {
         let store = start(cx, core);
         let (_root, cx) = cx.add_window_view(RootView::new);
         wait_for_accounts(cx, &store, 0).await;
+        skip_intro(cx);
 
         click(cx, "sign-in");
         wait_for_url(cx, FakeAuthProvider::LOGIN_URL).await;
@@ -146,5 +290,37 @@ mod tests {
         wait_for_accounts(cx, &store, 0).await;
         assert!(!shows(cx, "sign-in"));
         assert!(!shows(cx, "compose"));
+    }
+
+    #[gpui::test]
+    async fn the_intro_plays_through_and_makes_way_for_the_button(cx: &mut TestAppContext) {
+        let (core, provider) = core_with_provider();
+        let _finish = provider.expect_login();
+        let store = start(cx, core);
+        let (_root, cx) = cx.add_window_view(RootView::new);
+        wait_for_accounts(cx, &store, 0).await;
+        assert!(shows(cx, "welcome-intro"));
+
+        let mut frames = 0;
+        while shows(cx, "welcome-intro") {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.update(|window, cx| window.simulate_next_frame(cx));
+            frames += 1;
+            assert!(frames < 100, "it never ended");
+        }
+        assert!(frames > 40, "it was cut short");
+        click(cx, "sign-in");
+        assert!(shows(cx, "sign-in-cancel"));
+    }
+
+    #[gpui::test]
+    async fn with_less_motion_there_is_no_intro(cx: &mut TestAppContext) {
+        let (core, _provider) = core_with_provider();
+        let store = start(cx, core);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let (_root, cx) = cx.add_window_view(RootView::new);
+        wait_for_accounts(cx, &store, 0).await;
+        assert!(shows(cx, "sign-in"));
+        assert!(!shows(cx, "welcome-intro"));
     }
 }

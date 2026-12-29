@@ -14,7 +14,7 @@ use crate::views::account_menu::account_menu;
 use crate::views::components::{Dropdown, window_controls};
 use crate::views::layout::{h_flex, v_flex};
 use crate::views::new_label::{NewLabelEvent, NewLabelForm};
-use crate::views::pages::{MailPage, welcome_page};
+use crate::views::pages::{MailPage, WelcomePage};
 use crate::views::sidebar::sidebar;
 use crate::window::report_focus;
 
@@ -23,6 +23,9 @@ const MESSAGE_TIME: Duration = Duration::from_secs(6);
 pub(crate) struct RootView {
     focus_handle: FocusHandle,
     mail: Entity<MailPage>,
+    /// Made when it first shows. Its intro is for someone new, so not once mail has shown.
+    welcome: Option<Entity<WelcomePage>>,
+    mail_shown: bool,
     account_menu: Entity<Dropdown>,
     last_message: Option<SharedString>,
     forget_message: Task<()>,
@@ -55,6 +58,8 @@ impl RootView {
         Self {
             focus_handle,
             mail: cx.new(|cx| MailPage::new(window, cx)),
+            welcome: None,
+            mail_shown: false,
             account_menu: cx.new(|cx| account_menu(window, cx)),
             last_message: None,
             forget_message: Task::ready(()),
@@ -128,9 +133,14 @@ impl Render for RootView {
             // Not yet known, so either page could flash and go away.
             Loadable::Loading => (false, None),
             Loadable::Ready(accounts) if accounts.is_empty() => {
-                (false, Some(welcome_page(cx).into_any_element()))
+                let with_intro = !self.mail_shown;
+                let welcome = self
+                    .welcome
+                    .get_or_insert_with(|| cx.new(|cx| WelcomePage::new(with_intro, window, cx)));
+                (false, Some(welcome.clone().into_any_element()))
             }
             Loadable::Ready(_) | Loadable::Failed(_) => {
+                self.mail_shown = true;
                 (true, Some(self.mail.clone().into_any_element()))
             }
         };
