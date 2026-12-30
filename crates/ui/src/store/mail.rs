@@ -1015,4 +1015,68 @@ mod tests {
         cx.run_until_parked();
         wait_for_threads(cx, &store, 4).await;
     }
+
+    #[gpui::test]
+    async fn a_refused_change_comes_back_into_the_results(cx: &mut TestAppContext) {
+        let (store, provider) = planner(cx).await;
+        search(cx, &store, "other");
+        wait_for_threads(cx, &store, 5).await;
+        provider.expect_change(Err(CoreError::Network("offline".to_owned())));
+        store.update(cx, |store, cx| {
+            let Loadable::Ready(threads) = store.threads_state() else {
+                unreachable!("the results are loaded");
+            };
+            let id = threads[0].id;
+            store.change_thread(id, ThreadAction::Trash, cx);
+            assert_eq!(subjects(store).len(), 4);
+        });
+        wait_for_threads(cx, &store, 5).await;
+        store.read_with(cx, |store, _| {
+            assert_eq!(subjects(store), ["other"; 5]);
+            assert_eq!(store.search_query(), Some("other"));
+        });
+    }
+
+    #[gpui::test]
+    async fn loaded_results_stay_when_a_space_is_typed_or_mail_changes(cx: &mut TestAppContext) {
+        let (store, provider) = planner(cx).await;
+        let starts_with = |subject: &'static str| {
+            move |store: &mut AppStore, _: &mut Context<AppStore>| {
+                subjects(store).first().is_some_and(|s| s == subject)
+            }
+        };
+        search(cx, &store, "plan");
+        cx.condition(&store, starts_with("plan 249")).await;
+        store.update(cx, |store, cx| store.load_more(cx));
+        wait_for_threads(cx, &store, 200).await;
+
+        search(cx, &store, "plan ");
+        cx.run_until_parked();
+        store.read_with(cx, |store, _| assert_eq!(subjects(store).len(), 200));
+
+        provider.expect_changes(Some(MailChanges {
+            deleted: vec!["p249".to_owned()],
+            history_id: "101".to_owned(),
+            ..MailChanges::default()
+        }));
+        store.read_with(cx, |store, _| store.refresh());
+        cx.condition(&store, starts_with("plan 248")).await;
+        store.read_with(cx, |store, _| assert_eq!(subjects(store).len(), 200));
+    }
+
+    #[gpui::test]
+    async fn a_search_from_an_empty_label_waits_before_it_says_nothing_was_found(
+        cx: &mut TestAppContext,
+    ) {
+        let (store, _provider) = planner(cx).await;
+        store.update(cx, |store, cx| {
+            store.select_system_label(SystemLabel::Sent, cx);
+        });
+        wait_for_threads(cx, &store, 0).await;
+        search(cx, &store, "other");
+        store.read_with(cx, |store, _| {
+            assert!(matches!(store.threads_state(), Loadable::Loading));
+        });
+        wait_for_threads(cx, &store, 5).await;
+    }
 }

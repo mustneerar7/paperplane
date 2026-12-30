@@ -99,13 +99,19 @@ impl Render for SearchField {
 mod tests {
     use std::sync::Arc;
 
-    use gpui::{Modifiers, OperatingSystem, TestAppContext, VisualTestContext, point, size};
+    use futures::executor::block_on;
+    use gpui::{
+        EntityInputHandler, Modifiers, OperatingSystem, ScrollDelta, ScrollEvent, TestAppContext,
+        VisualTestContext, point, size,
+    };
     use paperplane_core::test_support::FakeMailProvider;
-    use paperplane_core::{AccountId, Label, SystemLabel};
+    use paperplane_core::{AccountId, Draft, Label, SystemLabel};
 
     use super::*;
+    use crate::store::Loadable;
     use crate::test_support::{
-        click, core_with_mail, finish_animations, inbox_message, run_on, start, wait_for_threads,
+        click, core_with_mail, finish_animations, inbox_message, memory_core, run_on, start,
+        wait_for_threads,
     };
     use crate::views::RootView;
 
@@ -138,6 +144,15 @@ mod tests {
 
     fn text(store: &Entity<AppStore>, cx: &mut VisualTestContext) -> Option<String> {
         store.read_with(cx, |store, _| store.search_text().map(str::to_owned))
+    }
+
+    /// The selector of the first row.
+    fn first_row(store: &Entity<AppStore>, cx: &mut VisualTestContext) -> &'static str {
+        let id = store.read_with(cx, |store, _| match store.threads_state() {
+            Loadable::Ready(threads) => threads[0].id.get(),
+            _ => unreachable!("the threads are loaded"),
+        });
+        format!("thread-{id}").leak()
     }
 
     fn open_label(store: &Entity<AppStore>, cx: &mut VisualTestContext) -> Option<SystemLabel> {
@@ -290,12 +305,8 @@ mod tests {
         cx.simulate_input("invoice");
         wait_for_threads(cx, &store, 1).await;
         cx.run_until_parked();
-        let row = store.read_with(cx, |store, _| match store.threads_state() {
-            crate::store::Loadable::Ready(threads) => threads[0].id.get(),
-            _ => unreachable!("the results are loaded"),
-        });
-        let [row, archive]: [&'static str; 2] =
-            [format!("thread-{row}"), format!("archive-{row}")].map(|s| &*s.leak());
+        let row = first_row(&store, cx);
+        let archive: &'static str = row.replace("thread", "archive").leak();
         let point_at_row = |cx: &mut VisualTestContext| {
             let target = cx.debug_bounds(row).expect(row).center();
             cx.simulate_mouse_move(target, None, Modifiers::none());
@@ -306,12 +317,117 @@ mod tests {
         click(cx, archive);
         cx.condition(&store, |store, _| {
             !store.is_changing()
-                && matches!(store.threads_state(), crate::store::Loadable::Ready(t)
+                && matches!(store.threads_state(), Loadable::Ready(t)
                     if t.len() == 1 && t[0].labels.is_empty())
         })
         .await;
         point_at_row(cx);
         assert!(!shows(cx, archive));
         assert!(shows(cx, row), "it stays in the results");
+    }
+
+    #[gpui::test]
+    async fn text_that_an_input_method_is_composing_waits(cx: &mut TestAppContext) {
+        let (core, _provider) = core_with_mail(&["ada@example.com"], vec![]);
+        let store = start(cx, core);
+        cx.condition(&store, |store, _| store.is_synced()).await;
+        let (field, cx) = cx.add_window_view(SearchField::new);
+        let input = field.read_with(cx, |field, _| field.input.clone());
+        input.update_in(cx, |input, window, cx| {
+            input.replace_and_mark_text_in_range(None, "qing", None, window, cx);
+        });
+        assert_eq!(text(&store, cx), None);
+        input.update_in(cx, |input, window, cx| {
+            input.replace_text_in_range(None, "請", window, cx);
+        });
+        assert_eq!(text(&store, cx).as_deref(), Some("請"));
+    }
+
+    #[gpui::test]
+    async fn each_search_starts_at_the_top(cx: &mut TestAppContext) {
+        let messages = (0..90)
+            .map(|i| inbox_message(&format!("m{i}"), &format!("t{i}"), "Weekly plan"))
+            .collect();
+        let (core, _provider) = core_with_mail(&["ada@example.com"], messages);
+        let store = start(cx, core);
+        let (_root, cx) = cx.add_window_view(RootView::new);
+        cx.condition(&store, |store, _| store.is_synced()).await;
+        wait_for_threads(cx, &store, 90).await;
+        let first = first_row(&store, cx);
+        let scroll_away = |cx: &mut VisualTestContext| {
+            cx.run_until_parked();
+            let list = cx.debug_bounds("threads").unwrap();
+            cx.simulate_event(ScrollEvent {
+                position: list.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+                ..Default::default()
+            });
+            finish_animations(cx);
+            assert!(!shows(cx, first));
+        };
+
+        scroll_away(cx);
+        cx.simulate_keystrokes("secondary-f");
+        assert!(!shows(cx, first), "opening the field leaves the list alone");
+        cx.simulate_input("plan");
+        assert!(shows(cx, first));
+        scroll_away(cx);
+        cx.simulate_input(" week");
+        assert!(shows(cx, first));
+    }
+
+    #[gpui::test]
+    async fn opening_a_result_keeps_the_search_and_escape_still_ends_it(cx: &mut TestAppContext) {
+        let (store, _provider, cx) = inbox(cx).await;
+        cx.simulate_keystrokes("secondary-f");
+        cx.simulate_input("invoice");
+        wait_for_threads(cx, &store, 1).await;
+        let row = first_row(&store, cx);
+        click(cx, row);
+        assert_eq!(cx.update(|_, cx| cx.windows().len()), 2, "it opened");
+        assert_eq!(text(&store, cx).as_deref(), Some("invoice"));
+
+        cx.update(|window, _| window.activate_window());
+        cx.simulate_keystrokes("escape");
+        assert!(!shows(cx, "search-field"));
+        wait_for_threads(cx, &store, 3).await;
+    }
+
+    #[gpui::test]
+    async fn drafts_saved_here_stay_out_of_the_results(cx: &mut TestAppContext) {
+        let messages = vec![inbox_message("1", "1", "March invoice")];
+        let (core, _provider) = core_with_mail(&["ada@example.com"], messages);
+        let draft = Draft {
+            subject: "Invoice".to_owned(),
+            ..Draft::new(AccountId::new(1))
+        };
+        block_on(core.compose().save_draft(None, draft)).unwrap();
+        let store = start(cx, core);
+        let (_root, cx) = cx.add_window_view(RootView::new);
+        cx.condition(&store, |store, _| store.is_synced()).await;
+        wait_for_threads(cx, &store, 1).await;
+        cx.simulate_keystrokes("secondary-4");
+        wait_for_threads(cx, &store, 0).await;
+        assert!(shows(cx, "draft-1"));
+
+        cx.simulate_keystrokes("secondary-f");
+        assert!(shows(cx, "draft-1"), "nothing is searched for yet");
+        cx.simulate_input("invoice");
+        wait_for_threads(cx, &store, 1).await;
+        assert!(!shows(cx, "draft-1"));
+        cx.simulate_keystrokes("escape");
+        wait_for_threads(cx, &store, 0).await;
+        assert_eq!(open_label(&store, cx), Some(SystemLabel::Draft));
+        assert!(shows(cx, "draft-1"));
+    }
+
+    #[gpui::test]
+    async fn there_is_nothing_to_search_while_signed_out(cx: &mut TestAppContext) {
+        let store = start(cx, memory_core());
+        let (_root, cx) = cx.add_window_view(RootView::new);
+        cx.run_until_parked();
+        cx.simulate_keystrokes("secondary-f");
+        assert!(!shows(cx, "search-field"));
+        assert_eq!(text(&store, cx), None);
     }
 }

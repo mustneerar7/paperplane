@@ -13,7 +13,7 @@
 
 ### 1. Query
 - One word, part of a word, and two words in either order find a title.
-- ASCII case does not matter.
+- ASCII case does not matter, while `école` does not find "ÉCOLE".
 - `%`, `_`, `\` and `'` match only themselves.
 - An empty query and one of spaces return nothing.
 - Pages cover every match once, also when threads share a time.
@@ -21,6 +21,7 @@
 - A thread with one message in Trash and another in the Inbox is found.
 - An archived thread is found.
 - A thread is found by the title its row shows, and not by a reply's different subject.
+- A title that changes when an older message arrives is found by its new words only.
 - With 50,000 messages, a search takes under 100 ms, both when every title matches and when none does.
 
 ### 2. Store
@@ -30,6 +31,9 @@
 - `MailChanged` updates the results, and neither ends the search nor opens the Inbox.
 - The end of the results never asks the provider for older mail.
 - Deleting removes a thread from the results, while archiving and taking off a label keep it.
+- A deletion that Gmail refuses brings the thread back into the results.
+- Loaded pages stay when mail changes, and when only a space is typed.
+- From an empty label, the list waits for the results before it says that nothing was found.
 
 ### 3. View
 - `secondary-f` and the button open the field with the focus in it.
@@ -38,6 +42,12 @@
 - `secondary-2` works right after Escape.
 - A search without results shows both lines of text.
 - Changing the account closes the search and clears the field.
+- Text that an input method is still composing is not searched for.
+- Each search starts at the top of the list, while opening the field leaves the list where it was.
+- Opening a result keeps the search, and Escape still closes it afterwards.
+- Drafts saved here stay out of the results, and are back once the search ends.
+- While signed out, the shortcut does nothing.
+- The field is in the middle of the page, clear of the buttons, on the Mac and on Windows.
 
 ### 4. By hand
 - Search a real mailbox while a sync runs, and see that typing stays smooth.

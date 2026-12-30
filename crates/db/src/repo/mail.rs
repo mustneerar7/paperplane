@@ -1817,6 +1817,47 @@ mod tests {
     }
 
     #[test]
+    fn search_follows_a_title_that_changes() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let store = |id: &str, subject: &str, date| {
+            let message = NewMessage {
+                subject: subject.to_owned(),
+                ..message(id, "t1", date, &["INBOX"])
+            };
+            db.mail()
+                .upsert_messages(account, &batch(&[message]))
+                .unwrap();
+        };
+        store("m2", "Re: budget", 2);
+        assert_eq!(found(&db, account, "budget"), ["Re: budget"]);
+
+        // The message that began the thread arrives after its reply.
+        store("m1", "Plan", 1);
+        assert_eq!(found(&db, account, "plan"), ["Plan"]);
+        assert!(found(&db, account, "budget").is_empty());
+
+        db.mail()
+            .delete_messages(account, &strings(&["m1"]))
+            .unwrap();
+        assert!(found(&db, account, "plan").is_empty());
+        assert_eq!(found(&db, account, "budget"), ["Re: budget"]);
+    }
+
+    #[test]
+    fn search_ignores_case_for_ascii_letters_only() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let message = titled("m1", "ÉCOLE Lyon", 1, &["INBOX"]);
+        db.mail()
+            .upsert_messages(account, &batch(&[message]))
+            .unwrap();
+        for (query, count) in [("lyon", 1), ("École", 1), ("école", 0)] {
+            assert_eq!(found(&db, account, query).len(), count, "{query}");
+        }
+    }
+
+    #[test]
     fn search_pages_cover_every_match_once_even_when_times_are_equal() {
         let db = Database::open_in_memory().unwrap();
         let account = add_account(&db, "a@example.com");
