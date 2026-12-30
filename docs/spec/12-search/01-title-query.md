@@ -19,6 +19,7 @@
 ### 2. Words
 - Split the query at whitespace, and require every word to be in the title.
 - A query without words returns no threads, and does not reach the database.
+- Neither does one of more than 1,000 bytes, which no title contains and SQLite may refuse.
 - Escape `\`, `%` and `_`, so that `50%` finds only titles with "50%".
 - Move the escaping out of `find_contacts` into a function that both use.
 

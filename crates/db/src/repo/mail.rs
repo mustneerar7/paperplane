@@ -42,6 +42,9 @@ const LIST_THREADS: &str = "
     ORDER BY t.last_message_at DESC, t.id
     LIMIT ?5";
 
+/// In bytes. SQLite refuses a pattern or a list of conditions that is far longer than this.
+const MAX_QUERY: usize = 1000;
+
 const ROLL_UP_THREAD: &str = "
     UPDATE threads SET
         subject = (
@@ -358,7 +361,8 @@ impl DieselMail {
         before: Option<ThreadCursor>,
     ) -> Result<Vec<ThreadSummary>, DbError> {
         let mut words = query.split_whitespace().peekable();
-        if words.peek().is_none() {
+        // No title is that long, so nothing has all of it.
+        if words.peek().is_none() || query.len() > MAX_QUERY {
             return Ok(vec![]);
         }
         let mut conn = self.pool.get()?;
@@ -1769,6 +1773,11 @@ mod tests {
             assert_eq!(found(&db, account, query), [subjects[3]], "{query}");
         }
         assert_eq!(found(&db, account, "案内"), [subjects[5]]);
+        for query in ["word ".repeat(10_000), "w".repeat(100_000)] {
+            assert!(found(&db, account, &query).is_empty());
+        }
+        let longest = "a ".repeat(MAX_QUERY / 2);
+        assert_eq!(found(&db, account, &longest).len(), 3);
         for query in ["", " \t ", "invoice lunch", "snippet0", "bob"] {
             assert!(found(&db, account, query).is_empty(), "{query}");
         }

@@ -2,12 +2,14 @@ use std::time::Duration;
 
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, Styled, Subscription, Task, Window, div, px,
+    KeyDownEvent, ParentElement, Render, SharedString, Styled, Subscription, Task, Window, div, px,
 };
 
 use paperplane_core::{Label, LabelId, SystemLabel};
 
-use crate::actions::{NewLabel, RenameLabel, ShowDrafts, ShowImportant, ShowInbox, ShowSent};
+use crate::actions::{
+    NewLabel, RenameLabel, Search, ShowDrafts, ShowImportant, ShowInbox, ShowSent,
+};
 use crate::store::{AppStore, Loadable, StoreEvent};
 use crate::theme::{BODY_FONT, Theme};
 use crate::views::account_menu::account_menu;
@@ -56,8 +58,8 @@ impl RootView {
         let focus_handle = cx.focus_handle();
         focus_handle.focus(window, cx);
         Self {
+            mail: cx.new(|cx| MailPage::new(focus_handle.clone(), window, cx)),
             focus_handle,
-            mail: cx.new(|cx| MailPage::new(window, cx)),
             welcome: None,
             mail_shown: false,
             account_menu: cx.new(|cx| account_menu(window, cx)),
@@ -175,6 +177,15 @@ impl Render for RootView {
             .on_action(|_: &ShowSent, _, cx| show_label(SystemLabel::Sent, cx))
             .on_action(|_: &ShowImportant, _, cx| show_label(SystemLabel::Important, cx))
             .on_action(|_: &ShowDrafts, _, cx| show_label(SystemLabel::Draft, cx))
+            .on_action(cx.listener(|this, _: &Search, window, cx| {
+                this.mail.update(cx, |mail, cx| mail.search(window, cx));
+            }))
+            // Here and not in the field, which loses the focus when a result is clicked.
+            .on_key_down(|event: &KeyDownEvent, _, cx| {
+                if event.keystroke.key == "escape" {
+                    AppStore::global(cx).update(cx, |store, cx| store.close_search(cx));
+                }
+            })
             .on_action(cx.listener(Self::new_label))
             .on_action(cx.listener(Self::rename_label))
             .size_full()
