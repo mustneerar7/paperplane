@@ -17,7 +17,7 @@ use crate::models::{
     NewMessageAttachmentRow, NewMessageRow, NewThreadRow, ThreadRow,
 };
 use crate::pool::DbPool;
-use crate::repo::{search, sync_state};
+use crate::repo::{escape_like, search, sync_state};
 use crate::schema::{bodies, labels, message_attachments, message_labels, messages, threads};
 
 // CROSS JOIN fixes the join order. With a plain JOIN, SQLite rescans the whole label for
@@ -347,15 +347,52 @@ impl DieselMail {
             .bind::<BigInt, _>(trash.copied().unwrap_or(0))
             .bind::<BigInt, _>(spam.copied().unwrap_or(0))
             .load::<ThreadRow>(&mut conn)?;
-        let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
-        let mut labels = thread_labels(&mut conn, &ids)?;
-        Ok(rows
-            .into_iter()
-            .map(|row| {
-                let labels = labels.remove(&row.id).unwrap_or_default();
-                row_to_summary(row, labels)
-            })
-            .collect())
+        Ok(summaries(&mut conn, rows)?)
+    }
+
+    fn with_subject(
+        &self,
+        account: AccountId,
+        query: &str,
+        limit: u32,
+        before: Option<ThreadCursor>,
+    ) -> Result<Vec<ThreadSummary>, DbError> {
+        let mut words = query.split_whitespace().peekable();
+        if words.peek().is_none() {
+            return Ok(vec![]);
+        }
+        let mut conn = self.pool.get()?;
+        let ids = LabelIds::load(&mut conn, account.get())?.ids;
+        let hidden: Vec<i64> = [SystemLabel::Trash, SystemLabel::Spam]
+            .iter()
+            .filter_map(|label| ids.get(label.remote_id()).copied())
+            .collect();
+        let is_hidden = message_labels::table
+            .filter(message_labels::message_id.eq(messages::id))
+            .filter(message_labels::label_id.eq_any(hidden));
+        let visible = messages::table
+            .filter(messages::thread_id.eq(threads::id))
+            .filter(not(exists(is_hidden)));
+        let mut found = threads::table
+            .filter(threads::account_id.eq(account.get()))
+            .filter(exists(visible))
+            .order((threads::last_message_at.desc(), threads::id))
+            .limit(i64::from(limit))
+            .select(ThreadRow::as_select())
+            .into_boxed();
+        if let Some(before) = before {
+            let (time, id) = (before.last_message_at.as_millis(), before.id.get());
+            found = found
+                .filter(threads::last_message_at.le(time))
+                .filter(threads::last_message_at.lt(time).or(threads::id.gt(id)));
+        }
+        // LIKE ignores case for ASCII only, so words in other scripts match as typed.
+        for word in words {
+            let pattern = format!("%{}%", escape_like(word));
+            found = found.filter(threads::subject.like(pattern).escape('\\'));
+        }
+        let rows = found.load(&mut conn)?;
+        Ok(summaries(&mut conn, rows)?)
     }
 
     fn find_thread(&self, id: ThreadId) -> Result<Option<Thread>, DbError> {
@@ -566,6 +603,16 @@ impl MailRepository for DieselMail {
         before: Option<ThreadCursor>,
     ) -> CoreResult<Vec<ThreadSummary>> {
         Ok(self.page(account, label, limit, before)?)
+    }
+
+    fn search_threads(
+        &self,
+        account: AccountId,
+        query: &str,
+        limit: u32,
+        before: Option<ThreadCursor>,
+    ) -> CoreResult<Vec<ThreadSummary>> {
+        Ok(self.with_subject(account, query, limit, before)?)
     }
 
     fn get_thread(&self, id: ThreadId) -> CoreResult<Option<Thread>> {
@@ -872,6 +919,18 @@ fn thread_labels(
         labels.entry(thread).or_default().push(LabelId::new(label));
     }
     Ok(labels)
+}
+
+fn summaries(conn: &mut SqliteConnection, rows: Vec<ThreadRow>) -> QueryResult<Vec<ThreadSummary>> {
+    let ids: Vec<i64> = rows.iter().map(|row| row.id).collect();
+    let mut labels = thread_labels(conn, &ids)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let labels = labels.remove(&row.id).unwrap_or_default();
+            row_to_summary(row, labels)
+        })
+        .collect())
 }
 
 fn row_to_summary(row: ThreadRow, labels: Vec<LabelId>) -> ThreadSummary {
@@ -1669,6 +1728,124 @@ mod tests {
         assert_eq!(paged, inbox(&db, account));
     }
 
+    /// A message in a thread of its own.
+    fn titled(id: &str, subject: &str, date: i64, labels: &[&str]) -> NewMessage {
+        NewMessage {
+            subject: subject.to_owned(),
+            ..message(id, id, date, labels)
+        }
+    }
+
+    fn found(db: &Database, account: AccountId, query: &str) -> Vec<String> {
+        let threads = db.mail().search_threads(account, query, 100, None).unwrap();
+        threads.into_iter().map(|t| t.subject).collect()
+    }
+
+    #[test]
+    fn search_finds_titles_with_every_word_newest_first() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let subjects = [
+            "March invoice",
+            "Invoice for March",
+            "Lunch in March",
+            r"50% off_now C:\new it's",
+            "500 offers now",
+            "請求書のご案内",
+        ];
+        let messages: Vec<_> = (0..)
+            .zip(subjects)
+            .map(|(i, subject)| titled(&i.to_string(), subject, i, &["INBOX"]))
+            .collect();
+        db.mail()
+            .upsert_messages(account, &batch(&messages))
+            .unwrap();
+
+        let both = ["Invoice for March", "March invoice"];
+        for query in ["invoice march", " MARCH\tinvoice ", "voice arc"] {
+            assert_eq!(found(&db, account, query), both, "{query}");
+        }
+        for query in ["50%", "f_n", r":\n", "it's", "%", "_", r"\"] {
+            assert_eq!(found(&db, account, query), [subjects[3]], "{query}");
+        }
+        assert_eq!(found(&db, account, "案内"), [subjects[5]]);
+        for query in ["", " \t ", "invoice lunch", "snippet0", "bob"] {
+            assert!(found(&db, account, query).is_empty(), "{query}");
+        }
+    }
+
+    #[test]
+    fn search_covers_one_account_outside_trash_and_spam() {
+        let db = Database::open_in_memory().unwrap();
+        let ann = add_account(&db, "a@example.com");
+        let ben = add_account(&db, "b@example.com");
+        assert!(found(&db, ann, "plan").is_empty(), "no labels yet");
+        let reply = NewMessage {
+            subject: "Re: plan, now a budget".to_owned(),
+            ..message("half2", "half", 7, &["INBOX"])
+        };
+        let messages = [
+            titled("inbox", "plan inbox", 1, &["INBOX"]),
+            titled("archived", "plan archived", 2, &[]),
+            titled("trash", "plan trash", 3, &["TRASH"]),
+            titled("spam", "plan spam", 4, &["SPAM"]),
+            titled("half", "plan half", 5, &["TRASH"]),
+            reply,
+        ];
+        db.mail().upsert_messages(ann, &batch(&messages)).unwrap();
+        let other = titled("other", "plan of ben", 1, &["INBOX"]);
+        db.mail().upsert_messages(ben, &batch(&[other])).unwrap();
+
+        let expected = ["plan half", "plan archived", "plan inbox"];
+        assert_eq!(found(&db, ann, "plan"), expected);
+        assert_eq!(found(&db, ben, "plan"), ["plan of ben"]);
+        assert!(
+            found(&db, ann, "budget").is_empty(),
+            "the row does not show a reply's subject"
+        );
+        let threads = db.mail().search_threads(ann, "inbox", 1, None).unwrap();
+        assert_eq!(threads[0].labels, [label_id(&db, ann, "INBOX")]);
+    }
+
+    #[test]
+    fn search_pages_cover_every_match_once_even_when_times_are_equal() {
+        let db = Database::open_in_memory().unwrap();
+        let account = add_account(&db, "a@example.com");
+        let messages: Vec<_> = [5000, 4000, 4000, 4000, 3000, 2000, 2000]
+            .iter()
+            .enumerate()
+            .map(|(i, date)| titled(&i.to_string(), "plan", *date, &["INBOX"]))
+            .collect();
+        db.mail()
+            .upsert_messages(account, &batch(&messages))
+            .unwrap();
+
+        let (mut paged, mut before) = (vec![], None);
+        loop {
+            let page = db
+                .mail()
+                .search_threads(account, "plan", 2, before)
+                .unwrap();
+            let Some(last) = page.last() else { break };
+            before = Some(last.cursor());
+            paged.extend(page);
+        }
+        assert_eq!(paged.len(), messages.len());
+        assert_eq!(paged, inbox(&db, account));
+    }
+
+    #[test]
+    fn search_stays_fast_with_50_000_messages() {
+        let (db, account) = big_mailbox();
+        for (query, expected) in [("subj", 100), ("subj zebra", 0)] {
+            let started = std::time::Instant::now();
+            let threads = db.mail().search_threads(account, query, 100, None);
+            let took = started.elapsed();
+            assert_eq!(threads.unwrap().len(), expected);
+            assert!(took.as_millis() < 100, "{query} took {took:?}");
+        }
+    }
+
     #[test]
     fn listing_a_label_walks_threads_newest_first() {
         let db = Database::open_in_memory().unwrap();
@@ -1682,9 +1859,8 @@ mod tests {
         assert!(!plan.contains("TEMP B-TREE"), "{plan}");
     }
 
-    // A plan can look right and still be slow, so this also times it.
-    #[test]
-    fn listing_stays_fast_with_50_000_messages() {
+    /// 25,000 threads of two messages each.
+    fn big_mailbox() -> (Database, AccountId) {
         let db = Database::open_in_memory().unwrap();
         let account = add_account(&db, "a@example.com");
         db.pool
@@ -1707,6 +1883,13 @@ mod tests {
                  INSERT INTO message_labels SELECT i, 2 FROM n WHERE i <= 10;",
             )
             .unwrap();
+        (db, account)
+    }
+
+    // A plan can look right and still be slow, so this also times it.
+    #[test]
+    fn listing_stays_fast_with_50_000_messages() {
+        let (db, account) = big_mailbox();
         for (label, expected) in [(1, 100), (2, 5), (3, 0)] {
             let started = std::time::Instant::now();
             let threads = db

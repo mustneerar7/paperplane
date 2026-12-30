@@ -509,6 +509,43 @@ impl MailRepository for InMemoryMail {
         Ok(threads)
     }
 
+    fn search_threads(
+        &self,
+        account: AccountId,
+        query: &str,
+        limit: u32,
+        before: Option<ThreadCursor>,
+    ) -> CoreResult<Vec<ThreadSummary>> {
+        let query = query.to_ascii_lowercase();
+        let words: Vec<_> = query.split_whitespace().collect();
+        if words.is_empty() {
+            return Ok(vec![]);
+        }
+        let state = lock(&self.state);
+        let hidden = [SystemLabel::Trash, SystemLabel::Spam].map(SystemLabel::remote_id);
+        let visible = |thread: &Thread| {
+            state.messages.iter().any(|(a, m)| {
+                *a == account
+                    && m.thread_remote_id == thread.remote_id
+                    && !hidden.iter().any(|id| has_label(m, id))
+            })
+        };
+        let matches = |thread: &ThreadSummary| {
+            let subject = thread.subject.to_ascii_lowercase();
+            words.iter().all(|word| subject.contains(word))
+        };
+        let order = |c: ThreadCursor| (Reverse(c.last_message_at), c.id);
+        let mut threads: Vec<_> = (0..state.threads.len())
+            .filter_map(|i| state.thread(i))
+            .filter(|t| t.account == account && visible(t))
+            .map(|t| t.summary)
+            .filter(|t| matches(t) && before.is_none_or(|b| order(t.cursor()) > order(b)))
+            .collect();
+        threads.sort_by_key(|t| order(t.cursor()));
+        threads.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        Ok(threads)
+    }
+
     fn get_thread(&self, id: ThreadId) -> CoreResult<Option<Thread>> {
         let index = usize::try_from(id.get() - 1).ok();
         Ok(index.and_then(|i| lock(&self.state).thread(i)))

@@ -47,6 +47,21 @@ impl<'a> MailService<'a> {
             .spawn_blocking(move || mail.list_threads(account, label, limit, before))
     }
 
+    /// One page of the account's stored threads with every word of `query` in their subject,
+    /// newest first. Trash and Spam are left out, and a query without words finds nothing.
+    pub fn search(
+        &self,
+        account: AccountId,
+        query: String,
+        limit: u32,
+        before: Option<ThreadCursor>,
+    ) -> CoreTask<Vec<ThreadSummary>> {
+        let mail = self.inner.mail.clone();
+        self.inner
+            .runtime
+            .spawn_blocking(move || mail.search_threads(account, &query, limit, before))
+    }
+
     /// Downloads the next page of the label's mail, older than any stored, for when
     /// [`Self::threads`] has run out. Returns whether there may be more after it.
     pub fn fetch_older(&self, account: AccountId, label: LabelId) -> CoreTask<bool> {
@@ -371,7 +386,7 @@ mod tests {
     use super::*;
     use crate::error::AuthError;
     use crate::events::CoreEvent;
-    use crate::model::{Attachment, LabelKind, NewLabel};
+    use crate::model::{Attachment, LabelKind, NewLabel, SystemLabel};
     use crate::ports::MailRepository;
     use crate::services::fixture::{Fixture, mailbox, signed_in};
     use crate::test_support::MailCall;
@@ -381,6 +396,40 @@ mod tests {
             text: text.to_owned(),
             ..MessageBody::default()
         }
+    }
+
+    #[test]
+    fn search_finds_stored_titles_a_page_at_a_time_without_the_provider() {
+        let f = Fixture::new();
+        let account = signed_in(&f);
+        let mut messages = mailbox(4);
+        for (message, subject) in messages.iter_mut().zip([
+            "March invoice",
+            "Invoice for March",
+            "Invoice for May",
+            "march INVOICE",
+        ]) {
+            message.subject = subject.to_owned();
+        }
+        messages[3].label_remote_ids = vec![SystemLabel::Trash.remote_id().to_owned()];
+        f.store(account, messages);
+        f.mail_provider.take_calls();
+        let search = |query: &str, limit, before| {
+            block_on(
+                f.core
+                    .mail()
+                    .search(account, query.to_owned(), limit, before),
+            )
+            .unwrap()
+        };
+
+        let all = search("invoice march", 10, None);
+        assert_eq!(all.len(), 2);
+        let first = search("invoice march", 1, None);
+        let second = search("invoice march", 1, Some(first[0].cursor()));
+        assert_eq!([first, second].concat(), all);
+        assert_eq!(search("  ", 10, None), []);
+        assert_eq!(f.mail_provider.take_calls(), []);
     }
 
     #[test]
