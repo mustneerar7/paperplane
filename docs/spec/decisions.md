@@ -108,5 +108,15 @@
 - `File::try_lock` is in std since Rust 1.89, so one running copy needs no crate and no unsafe code.
 - Not yet checked: that `activate_window` brings the app to the front when another program has the focus.
 
+## Search (checked 2026-12-30)
+- Title search uses `LIKE` on `threads.subject`, and not the `messages_fts` index.
+- Timed in the `sqlite3` 3.54 shell with 25,000 threads and 50,000 messages, on the tables of the first mail migration.
+- `LIKE` took under 1 ms when every title matched, as it stops at a full page, and 10 ms when none did.
+- FTS5 took 40 ms for a word in every title, since it collects all matches before it sorts them by date.
+- FTS5 found "Café" for `cafe` and "ÉCOLE" for `école`, which `LIKE` does not.
+- FTS5 only matches from the start of a word, so it missed `案内` in "請求書のご案内".
+- FTS5 indexes each message's subject, which can differ from the title that the thread shows.
+- `messages_fts` stays for a later search of senders and text.
+
 ## Crate names
 - Package names carry a prefix (`paperplane-core`), because a crate called `core` would shadow std's `core`.
