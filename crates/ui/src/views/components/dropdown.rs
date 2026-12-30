@@ -143,6 +143,8 @@ impl Dropdown {
             .on_mouse_down_out(cx.listener(|this, _, window, cx| this.close(window, cx)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
+                    // Or it would close the search as well.
+                    cx.stop_propagation();
                     this.close(window, cx);
                 }
             }))

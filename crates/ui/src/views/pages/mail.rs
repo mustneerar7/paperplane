@@ -2,9 +2,9 @@ use std::time::Duration;
 
 use gpui::prelude::FluentBuilder;
 use gpui::{
-    AnimationExt, AnyElement, App, AppContext, Context, Entity, FontWeight, InteractiveElement,
-    IntoElement, ParentElement, Pixels, PromptLevel, Render, RenderOnce, Rgba, SharedString,
-    SpringAnimation, StatefulInteractiveElement, Styled, Subscription, Task,
+    AnimationExt, AnyElement, App, AppContext, Context, Entity, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, ParentElement, Pixels, PromptLevel, Render, RenderOnce, Rgba,
+    SharedString, SpringAnimation, StatefulInteractiveElement, Styled, Subscription, Task,
     UniformListScrollHandle, Window, div, px, uniform_list,
 };
 use jiff::ZonedDateTime;
@@ -13,17 +13,21 @@ use paperplane_core::{
     ThreadAction, ThreadId, ThreadSummary, Timestamp,
 };
 
-use crate::actions::ToggleTheme;
+use crate::actions::{Search, ToggleTheme};
 use crate::dates;
+use crate::keys;
 use crate::store::{AppStore, Loadable};
 use crate::theme::Theme;
-use crate::views::components::{Button, ButtonVariant, Dropdown, IconName, NavIcon, icon};
+use crate::views::components::{
+    BarContent, Button, ButtonVariant, Dropdown, IconName, NavIcon, icon,
+};
 use crate::views::compose::ComposeView;
 use crate::views::label_menu::{LabelMenu, label_button};
 use crate::views::layout::{SLIDE, h_flex, page_layout, v_flex};
 use crate::views::list_options::list_options;
 use crate::views::navigation::label_look;
 use crate::views::pull_to_refresh::{PullToRefresh, pull_to_refresh};
+use crate::views::search_field::{FIELD_WIDTH, SearchField};
 use crate::views::sync_warning::SyncWarning;
 use crate::views::thread::{ThreadView, subject_label};
 
@@ -64,9 +68,12 @@ const ACTIONS_GAP: Pixels = px(8.);
 
 const SCROLL_END: Duration = Duration::from_millis(120);
 
-/// The threads of the selected label. Drafts saved here go above those of the provider.
+/// The threads of the selected label, or those that a search found. Drafts saved here go above
+/// those of the provider.
 pub(crate) struct MailPage {
     store: Entity<AppStore>,
+    /// In place of the title while a search is open.
+    search: Option<Entity<SearchField>>,
     warning: Entity<SyncWarning>,
     options: Entity<Dropdown>,
     refresh: Entity<PullToRefresh>,
@@ -74,20 +81,43 @@ pub(crate) struct MailPage {
 }
 
 impl MailPage {
-    pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    /// `home` gets the focus back from a search that ends.
+    pub(crate) fn new(home: FocusHandle, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let store = AppStore::global(cx);
         let refresh = cx.new(PullToRefresh::new);
         let subscriptions = vec![
-            cx.observe(&store, |_, _, cx| cx.notify()),
+            cx.observe_in(&store, window, move |this, store, window, cx| {
+                if store.read(cx).search_text().is_none()
+                    && let Some(field) = this.search.take()
+                    && field.read(cx).is_focused(window, cx)
+                {
+                    home.focus(window, cx);
+                }
+                cx.notify();
+            }),
             cx.observe(&refresh, |_, _, cx| cx.notify()),
         ];
         Self {
             store,
+            search: None,
             warning: cx.new(|cx| SyncWarning::new(window, cx)),
             options: cx.new(|cx| list_options(window, cx)),
             refresh,
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Opens the search field, or goes back to it with its text selected.
+    pub(crate) fn search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.store.update(cx, |store, cx| store.open_search(cx)) {
+            return;
+        }
+        let field = self
+            .search
+            .get_or_insert_with(|| cx.new(|cx| SearchField::new(window, cx)))
+            .clone();
+        field.update(cx, |field, cx| field.focus(window, cx));
+        cx.notify();
     }
 }
 
@@ -103,10 +133,13 @@ impl Render for MailPage {
         let drafts = store.listed_drafts().len();
         let content = match store.threads_state() {
             Loadable::Ready(threads) if drafts + threads.len() > 0 => {
-                // An id for each label gives each its own scroll position.
-                let label = store.selected_label().map_or(0, |l| l.id.get());
+                // An id for each label and search gives each its own scroll position.
+                let id = match (store.search_query(), store.selected_label()) {
+                    (Some(query), _) => format!("search-{query}"),
+                    (None, label) => format!("threads-{}", label.map_or(0, |l| l.id.get())),
+                };
                 let list = ThreadList {
-                    id: format!("threads-{label}").into(),
+                    id: id.into(),
                     store: self.store.clone(),
                     refresh: self.refresh.clone(),
                     label: store.selected_label().and_then(Label::system),
@@ -120,6 +153,9 @@ impl Render for MailPage {
                     ..list
                 })
                 .into_any_element()
+            }
+            Loadable::Ready(_) if let Some(query) = store.search_query() => {
+                nothing_found(query, &theme).into_any_element()
             }
             Loadable::Ready(_) => {
                 let ask = store.can_load_more();
@@ -149,11 +185,26 @@ impl Render for MailPage {
             .flex_none()
             .gap_1()
             .child(self.warning.clone())
+            .children(self.search.is_none().then(|| {
+                let tooltip = keys::label(&Search, cx)
+                    .map_or_else(|| "Search".to_owned(), |keys| format!("Search ({keys})"));
+                div().occlude().child(
+                    Button::new("search")
+                        .icon(IconName::MagnifyingGlass)
+                        .variant(ButtonVariant::Ghost)
+                        .tooltip(tooltip)
+                        .on_click(cx.listener(|this, _, window, cx| this.search(window, cx))),
+                )
+            }))
             // Pressing it must not drag the window.
             .child(div().occlude().child(theme_toggle(&theme)))
             .child(self.options.clone())
             .into_any_element();
-        page_layout(name, Some(trailing), v_flex().child(content), window, cx)
+        let bar = match &self.search {
+            Some(field) => BarContent::Centered(field.clone().into_any_element(), FIELD_WIDTH),
+            None => BarContent::Title(name),
+        };
+        page_layout(bar, Some(trailing), v_flex().child(content), window, cx)
     }
 }
 
@@ -166,6 +217,30 @@ fn placeholder(icon: NavIcon, text: impl Into<SharedString>, theme: &Theme) -> g
         .text_color(theme.text_muted)
         .child(icon.render(px(40.), theme.text_muted))
         .child(text.into())
+}
+
+fn nothing_found(query: &str, theme: &Theme) -> gpui::Div {
+    let glass = icon(IconName::MagnifyingGlass, px(40.), theme.text_muted);
+    v_flex()
+        .debug_selector(|| "nothing-found".to_owned())
+        .flex_1()
+        .items_center()
+        .justify_center()
+        .gap_3()
+        .px_8()
+        .text_color(theme.text_muted)
+        .child(glass)
+        .child(
+            div()
+                .max_w_full()
+                .truncate()
+                .child(format!("No titles match “{query}”")),
+        )
+        .child(
+            div()
+                .text_sm()
+                .child("Only mail on this computer is searched."),
+        )
 }
 
 #[derive(IntoElement)]
@@ -637,8 +712,8 @@ fn thread_actions(
         let read = button("read", "Mark as unread", IconName::EnvelopeSimple);
         change(read, ThreadAction::MarkUnread)
     };
-    let archive =
-        (label == Some(SystemLabel::Inbox)).then(|| change(archive, ThreadAction::Archive));
+    let can_archive = label == Some(SystemLabel::Inbox) || was_found_in_inbox(thread, cx);
+    let archive = can_archive.then(|| change(archive, ThreadAction::Archive));
     [Some(delete_or_restore), Some(reply), archive]
         .into_iter()
         .flatten()
@@ -646,6 +721,14 @@ fn thread_actions(
         .chain([label_button(thread, ACTION_SIZE, menu, cx)])
         .chain([star, read].map(IntoElement::into_any_element))
         .collect()
+}
+
+/// Whether a search found the thread, and it is in the inbox.
+fn was_found_in_inbox(thread: &ThreadSummary, cx: &App) -> bool {
+    let store = AppStore::global(cx).read(cx);
+    let mut labels = store.labels().iter();
+    let inbox = labels.find(|l| l.system() == Some(SystemLabel::Inbox));
+    store.search_query().is_some() && inbox.is_some_and(|l| thread.labels.contains(&l.id))
 }
 
 /// The width of the column of label dots before the sender, none when the account has no labels

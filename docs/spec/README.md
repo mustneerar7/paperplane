@@ -43,6 +43,7 @@
 - [09-attachments](09-attachments/README.md) — attach, send, open, save and forward files.
 - [10-updater](10-updater/README.md) — find, verify and install new versions on macOS, Windows and Linux.
 - [11-windows](11-windows/README.md) — make the app usable on Windows.
+- [12-search](12-search/README.md) — find threads by their title.
 
 ## Milestones
 - M0 Scaffold: modules 01 to 05.
@@ -52,7 +53,8 @@
 - M4 Attachments: module 09.
 - M5 Updater: module 10.
 - M6 Windows port: module 11.
-- Later: search UI, more providers, packaging.
+- M7 Search: module 12.
+- Later: full-text search, more providers, packaging.
 
 ## Decisions and verified facts
 - Read [decisions.md](decisions.md) before starting, since it records versions and why each was picked.

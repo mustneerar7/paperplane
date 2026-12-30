@@ -17,7 +17,7 @@ mod tooltip;
 mod window_controls;
 
 pub(crate) use animated_icon::AnimatedIcon;
-pub(crate) use app_bar::app_bar;
+pub(crate) use app_bar::{BarContent, app_bar};
 pub(crate) use avatar::avatar;
 pub(crate) use button::{Button, ButtonSize, ButtonVariant};
 pub(crate) use collapsing_title::CollapsingTitle;

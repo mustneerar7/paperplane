@@ -60,6 +60,15 @@ pub trait MailRepository: Send + Sync {
         limit: u32,
         before: Option<ThreadCursor>,
     ) -> CoreResult<Vec<ThreadSummary>>;
+    /// The account's threads with every word of `query` in their subject, outside Trash and
+    /// Spam. Paged like `list_threads`; a query without words finds nothing.
+    fn search_threads(
+        &self,
+        account: AccountId,
+        query: &str,
+        limit: u32,
+        before: Option<ThreadCursor>,
+    ) -> CoreResult<Vec<ThreadSummary>>;
     fn get_thread(&self, id: ThreadId) -> CoreResult<Option<Thread>>;
     fn newest_messages(
         &self,

@@ -431,7 +431,12 @@ impl TextInput {
         self.select_to(self.editing.text().len(), window, cx);
     }
 
-    fn select_all(&mut self, _: &SelectAll, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn select_all(
+        &mut self,
+        _: &SelectAll,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.editing.select_all();
         self.selection_changed(window, cx);
     }

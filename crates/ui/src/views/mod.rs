@@ -13,6 +13,7 @@ mod new_label;
 mod pages;
 mod pull_to_refresh;
 mod root;
+mod search_field;
 mod send_off;
 mod settings;
 mod sidebar;

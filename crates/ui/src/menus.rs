@@ -17,8 +17,8 @@ use paperplane_core::UpdateState;
 
 use crate::actions::{
     AttachFiles, CheckForUpdates, CloseWindow, Compose, Copy, Cut, Hide, HideOthers, Minimize,
-    OpenSettings, Paste, Quit, Redo, Refresh, SelectAll, ShowAll, ShowDrafts, ShowImportant,
-    ShowInbox, ShowSent, SignIn, TogglePreviews, ToggleTheme, Undo, Zoom,
+    OpenSettings, Paste, Quit, Redo, Refresh, Search, SelectAll, ShowAll, ShowDrafts,
+    ShowImportant, ShowInbox, ShowSent, SignIn, TogglePreviews, ToggleTheme, Undo, Zoom,
 };
 use crate::store::AppStore;
 use crate::theme::Theme;
@@ -122,6 +122,7 @@ fn menus(ticks: Ticks, updates: bool) -> Vec<Menu> {
         ]),
         Menu::new("Mailbox").items([
             MenuItem::action("Check for New Mail", Refresh),
+            MenuItem::action("Search…", Search),
             separator(),
             MenuItem::action("Inbox", ShowInbox),
             MenuItem::action("Sent", ShowSent),
@@ -296,7 +297,13 @@ mod tests {
     async fn an_item_is_live_only_where_its_action_is_answered(cx: &mut TestAppContext) {
         start_with_menus(cx);
         let main = cx.add_window(RootView::new);
-        for name in ["New Message", "Check for New Mail", "Inbox", "Close Window"] {
+        for name in [
+            "New Message",
+            "Check for New Mail",
+            "Search…",
+            "Inbox",
+            "Close Window",
+        ] {
             assert!(is_live(name, main.into(), cx), "{name} in the main window");
         }
         for name in ["Send", "Reply", "Bold", "Copy", "Attach Files…"] {
@@ -311,7 +318,7 @@ mod tests {
         for name in ["Send", "Add Cc", "Attach Files…", "Copy", "Paste", "Undo"] {
             assert!(is_live(name, compose.into(), cx), "{name} while writing");
         }
-        for name in ["Reply", "Inbox", "Bold"] {
+        for name in ["Reply", "Inbox", "Search…", "Bold"] {
             assert!(!is_live(name, compose.into(), cx), "{name} while writing");
         }
         // To, then the subject, then the body.

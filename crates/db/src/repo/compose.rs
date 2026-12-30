@@ -21,6 +21,7 @@ use crate::models::{
     SignatureRow,
 };
 use crate::pool::DbPool;
+use crate::repo::escape_like;
 use crate::schema::{draft_attachments, drafts, signatures};
 
 pub(crate) struct DieselCompose {
@@ -302,11 +303,7 @@ impl DieselCompose {
         query: &str,
         limit: u32,
     ) -> Result<Vec<Contact>, DbError> {
-        let escaped = query
-            .to_lowercase()
-            .replace('\\', "\\\\")
-            .replace('%', "\\%")
-            .replace('_', "\\_");
+        let escaped = escape_like(&query.to_lowercase());
         let (starts, word_starts) = (format!("{escaped}%"), format!("% {escaped}%"));
         let mut conn = self.pool.get()?;
         // LIKE ignores case for ASCII only, so names in other scripts match as typed.

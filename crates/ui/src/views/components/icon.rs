@@ -26,6 +26,7 @@ pub(crate) enum IconName {
     LinkSimple,
     ListBullets,
     ListNumbers,
+    MagnifyingGlass,
     Moon,
     NotePencil,
     NotePencilPencil,
@@ -64,7 +65,7 @@ pub(crate) enum IconName {
 
 impl IconName {
     #[cfg(test)]
-    pub(crate) const ALL: [Self; 53] = [
+    pub(crate) const ALL: [Self; 54] = [
         Self::Archive,
         Self::ArrowBendDoubleUpLeft,
         Self::ArrowBendUpLeft,
@@ -84,6 +85,7 @@ impl IconName {
         Self::LinkSimple,
         Self::ListBullets,
         Self::ListNumbers,
+        Self::MagnifyingGlass,
         Self::Moon,
         Self::NotePencil,
         Self::NotePencilPencil,
@@ -141,6 +143,7 @@ impl IconName {
             Self::LinkSimple => "icons/link-simple.svg",
             Self::ListBullets => "icons/list-bullets.svg",
             Self::ListNumbers => "icons/list-numbers.svg",
+            Self::MagnifyingGlass => "icons/magnifying-glass.svg",
             Self::Moon => "icons/moon.svg",
             Self::NotePencil => "icons/note-pencil.svg",
             Self::NotePencilPencil => "icons/note-pencil-pencil.svg",
