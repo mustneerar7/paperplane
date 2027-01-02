@@ -30,6 +30,7 @@
 ### 4. UI store tests
 - The login states move from `Idle` to `WaitingForBrowser`, then back to `Idle` with one account.
 - Cancel returns to `Idle` and leaves no account behind.
+- Each link at the bottom of the welcome page opens its own address.
 
 ### 5. Manual end-to-end
 - An `#[ignore]` test runs a real sign-in with a test user and prints only the email.

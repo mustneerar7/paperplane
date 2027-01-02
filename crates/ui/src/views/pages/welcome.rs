@@ -6,19 +6,32 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    AppContext, Bounds, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Render,
-    StatefulInteractiveElement, Styled, Subscription, Task, Window, canvas, div, px,
+    AppContext, Bounds, Context, Div, InteractiveElement, IntoElement, ParentElement, Pixels,
+    Render, StatefulInteractiveElement, Styled, Subscription, Task, Window, canvas, div, px,
 };
 
 use crate::store::{AppStore, LoginState};
 use crate::theme::Theme;
 use crate::views::components::{Button, ButtonSize, IconName, heading, icon};
 use crate::views::flock::{FINISHED, Flock, LANDED, Paper};
-use crate::views::layout::v_flex;
+use crate::views::layout::{h_flex, v_flex};
 use crate::views::sign_in::styled_sign_in;
 use crate::window::{TITLE_BAR_HEIGHT, moves_window};
 
 const LOGO_SIZE: Pixels = px(72.);
+
+const LEGAL_LINKS: [(&str, &str, &str); 2] = [
+    (
+        "privacy-policy",
+        "Privacy Policy",
+        "https://mustneerahmad.com/paperplane/privacy",
+    ),
+    (
+        "license",
+        "License",
+        "https://github.com/mustneerar7/paperplane/blob/main/LICENSE",
+    ),
+];
 
 /// When the heading starts to fade in, in seconds, how much later each thing under it does, and
 /// how long each takes.
@@ -90,6 +103,29 @@ impl WelcomePage {
 fn shown(elapsed: f32, nth: f32) -> f32 {
     let start = FIRST_FADE + nth * NEXT_FADE;
     gpui::ease_in_out(((elapsed - start) / FADE).clamp(0., 1.))
+}
+
+fn legal_links(theme: &Theme) -> Div {
+    let text = theme.text;
+    h_flex()
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .w_full()
+        .pb_6()
+        .justify_center()
+        .gap_5()
+        .text_xs()
+        .text_color(theme.text_muted)
+        .children(LEGAL_LINKS.map(|(id, label, url)| {
+            div()
+                .id(id)
+                .debug_selector(|| id.to_owned())
+                .cursor_pointer()
+                .hover(move |style| style.text_color(text))
+                .on_click(move |_, _, cx| cx.open_url(url))
+                .child(label)
+        }))
 }
 
 impl Render for WelcomePage {
@@ -177,6 +213,7 @@ impl Render for WelcomePage {
                     .child("The minimal email space"),
             )
             .child(sign_in.opacity(shown(elapsed, 2.)))
+            .child(legal_links(&theme).opacity(shown(elapsed, 2.)))
             .children(skip)
             .child(
                 moves_window(div(), cx)
@@ -311,6 +348,19 @@ mod tests {
         assert!(frames > 40, "it was cut short");
         click(cx, "sign-in");
         assert!(shows(cx, "sign-in-cancel"));
+    }
+
+    #[gpui::test]
+    async fn the_legal_links_open_their_pages(cx: &mut TestAppContext) {
+        let store = start(cx, memory_core());
+        let (_root, cx) = cx.add_window_view(RootView::new);
+        wait_for_accounts(cx, &store, 0).await;
+        skip_intro(cx);
+
+        for (id, _, url) in LEGAL_LINKS {
+            click(cx, id);
+            wait_for_url(cx, url).await;
+        }
     }
 
     #[gpui::test]
